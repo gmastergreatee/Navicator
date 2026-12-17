@@ -1,0 +1,110 @@
+/**
+ * Settings merge/migration tests (docs/roadmap/m1-app-shell.md acceptance:
+ * "settings migration"). The stored document may be older, malformed, or
+ * entirely absent — merging must never throw and must always produce a
+ * complete, valid UiSettings.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { DEFAULT_SETTINGS, mergeSettings } from "./settings";
+
+describe("mergeSettings", () => {
+  it("null, undefined and garbage inputs all yield defaults", () => {
+    expect(mergeSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(mergeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
+    expect(mergeSettings("oops")).toEqual(DEFAULT_SETTINGS);
+    expect(mergeSettings(42)).toEqual(DEFAULT_SETTINGS);
+    expect(mergeSettings([])).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("defaults are deep-copied per call (no shared mutation)", () => {
+    const a = mergeSettings(null);
+    a.theme.schemes.push({ id: "x", name: "x", tokens: {} });
+    a.theme.overrides["window:main"] = { accent: "#000000" };
+    expect(DEFAULT_SETTINGS.theme.schemes).toHaveLength(0);
+    expect(Object.keys(DEFAULT_SETTINGS.theme.overrides)).toHaveLength(0);
+  });
+
+  it("valid stored data round-trips", () => {
+    const stored = {
+      mode: "advanced",
+      theme: {
+        base: "harbor",
+        variant: "light",
+        schemes: [],
+        overrides: { "window:main": { accent: "#111111" } },
+      },
+      fonts: { ui: "Inter", editor: "Mono", editorSize: 14, lineHeight: 1.4 },
+      density: "comfortable",
+    };
+    const m = mergeSettings(stored);
+    expect(m.mode).toBe("advanced");
+    expect(m.theme.base).toBe("harbor");
+    expect(m.theme.variant).toBe("light");
+    expect(m.theme.overrides["window:main"].accent).toBe("#111111");
+    expect(m.fonts.ui).toBe("Inter");
+    expect(m.fonts.editorSize).toBe(14);
+    expect(m.density).toBe("comfortable");
+  });
+
+  it("invalid theme base and variant fall back to defaults", () => {
+    const m = mergeSettings({
+      theme: { base: "nope", variant: "weird" },
+    });
+    expect(m.theme.base).toBe(DEFAULT_SETTINGS.theme.base);
+    expect(m.theme.variant).toBe(DEFAULT_SETTINGS.theme.variant);
+  });
+
+  it("empty mode string falls back to the default mode", () => {
+    expect(mergeSettings({ mode: "" }).mode).toBe(DEFAULT_SETTINGS.mode);
+  });
+
+  it("malformed schemes are dropped, valid ones kept", () => {
+    const m = mergeSettings({
+      theme: {
+        schemes: [
+          null,
+          5,
+          { id: "a" }, // no name -> dropped
+          { id: "b", name: "ok" },
+          { id: "c", name: "f", tokens: "not-an-object", density: "compact" },
+        ],
+      },
+    });
+    expect(m.theme.schemes).toHaveLength(2);
+    expect(m.theme.schemes[0].id).toBe("b");
+    expect(m.theme.schemes[0].tokens).toEqual({});
+    expect(m.theme.schemes[1].id).toBe("c");
+    expect(m.theme.schemes[1].tokens).toEqual({});
+    expect(m.theme.schemes[1].density).toBe("compact");
+  });
+
+  it("non-object override scopes are ignored", () => {
+    const m = mergeSettings({
+      theme: { overrides: { "window:main": 5, "tab:x": { accent: "#222222" } } },
+    });
+    expect(Object.keys(m.theme.overrides)).toEqual(["tab:x"]);
+    expect(m.theme.overrides["tab:x"].accent).toBe("#222222");
+  });
+
+  it("font values are clamped to sane ranges", () => {
+    const m = mergeSettings({
+      fonts: { editorSize: 500, lineHeight: -2, ui: "   ", editor: "x" },
+    });
+    expect(m.fonts.editorSize).toBe(DEFAULT_SETTINGS.fonts.editorSize);
+    expect(m.fonts.lineHeight).toBe(DEFAULT_SETTINGS.fonts.lineHeight);
+    expect(m.fonts.ui).toBe(DEFAULT_SETTINGS.fonts.ui);
+    expect(m.fonts.editor).toBe("x");
+  });
+
+  it("unknown top-level fields are ignored", () => {
+    const m = mergeSettings({ futureField: true, mode: "advanced" });
+    expect(m.mode).toBe("advanced");
+    expect((m as unknown as Record<string, unknown>).futureField).toBeUndefined();
+  });
+
+  it("invalid density falls back to the default", () => {
+    expect(mergeSettings({ density: "huge" }).density).toBe(DEFAULT_SETTINGS.density);
+  });
+});

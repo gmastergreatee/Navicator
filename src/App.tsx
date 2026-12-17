@@ -1,51 +1,58 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+/**
+ * Navicator app root: boots the store (settings + connections + modes),
+ * starts the OS color-scheme watcher, and wires global keyboard shortcuts
+ * (Ctrl+K palette; Escape closes overlays). Layout itself lives in
+ * AppShell and is driven by the active UI mode.
+ */
+
+import { useEffect } from "react";
 import "./App.css";
+import {
+  closeManager,
+  closePalette,
+  closeSettings,
+  loadAll,
+  openPalette,
+  startSystemWatch,
+  useApp,
+} from "./state/store";
+import AppShell from "./components/AppShell";
+import { Icon } from "./components/icons";
+import { en as t } from "./i18n/en";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+export default function App() {
+  const state = useApp();
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+  useEffect(() => {
+    startSystemWatch();
+    void loadAll();
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openPalette();
+        return;
+      }
+      if (e.key === "Escape") {
+        closePalette();
+        closeSettings();
+        closeManager();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  if (!state.loaded) {
+    return (
+      <div className="nv-boot">
+        <Icon name="compass" size={32} />
+        <span>{t.app.name}</span>
+      </div>
+    );
   }
 
-  return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
-  );
+  return <AppShell />;
 }
-
-export default App;

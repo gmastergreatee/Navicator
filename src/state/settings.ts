@@ -1,0 +1,125 @@
+/**
+ * The persisted UI settings document (docs/ui-design.md, "Settings model").
+ * One JSON document under the SQLite key `ui.settings`. This module is pure:
+ * defaults + validation-merging of whatever comes back from storage.
+ */
+
+import { BUILTIN_THEMES, type ThemeId } from "../theme/builtin";
+import { DEFAULT_FONTS, type FontSettings } from "../theme/engine";
+import type { Density } from "../theme/modes";
+import type { TokenOverrides } from "../theme/tokens";
+import type { VariantPref } from "../theme/resolve";
+import { DEFAULT_MODE_ID } from "../theme/modes";
+
+export const SETTINGS_KEY = "ui.settings";
+
+export interface SavedScheme {
+  id: string;
+  name: string;
+  tokens: TokenOverrides;
+  fonts?: FontSettings;
+  density?: Density;
+}
+
+export interface UiSettings {
+  mode: string;
+  theme: {
+    base: ThemeId;
+    variant: VariantPref;
+    schemes: SavedScheme[];
+    /** Scope key (`window:<id>` / `tab:<id>`) -> token overrides. */
+    overrides: Record<string, TokenOverrides>;
+  };
+  fonts: FontSettings;
+  density: Density;
+}
+
+export const DEFAULT_SETTINGS: UiSettings = {
+  mode: DEFAULT_MODE_ID,
+  theme: {
+    base: "slate",
+    variant: "system",
+    schemes: [],
+    overrides: {},
+  },
+  fonts: { ...DEFAULT_FONTS },
+  density: "compact",
+};
+
+const THEME_IDS = new Set<string>(BUILTIN_THEMES.map((t) => t.id));
+
+/**
+ * Merge a stored value (possibly from an older app version, possibly
+ * malformed) onto the defaults. Never throws; unknown fields are ignored,
+ * invalid ids fall back to defaults.
+ */
+export function mergeSettings(stored: unknown): UiSettings {
+  const d = DEFAULT_SETTINGS;
+  if (stored === null || stored === undefined || typeof stored !== "object") {
+    return structuredClone(d);
+  }
+  const raw = stored as Record<string, unknown>;
+
+  const mode = typeof raw.mode === "string" && raw.mode.length > 0 ? raw.mode : d.mode;
+
+  const themeRaw = (raw.theme ?? {}) as Record<string, unknown>;
+  const base =
+    typeof themeRaw.base === "string" && THEME_IDS.has(themeRaw.base)
+      ? (themeRaw.base as ThemeId)
+      : d.theme.base;
+  const variant: VariantPref =
+    themeRaw.variant === "dark" || themeRaw.variant === "light" || themeRaw.variant === "system"
+      ? themeRaw.variant
+      : d.theme.variant;
+
+  const schemes: SavedScheme[] = Array.isArray(themeRaw.schemes)
+    ? themeRaw.schemes.flatMap((s) => {
+        if (typeof s !== "object" || s === null) return [];
+        const rec = s as Record<string, unknown>;
+        if (typeof rec.id !== "string" || typeof rec.name !== "string") return [];
+        const tokens =
+          typeof rec.tokens === "object" && rec.tokens !== null
+            ? (rec.tokens as TokenOverrides)
+            : {};
+        const out: SavedScheme = { id: rec.id, name: rec.name, tokens };
+        if (typeof rec.fonts === "object" && rec.fonts !== null) {
+          out.fonts = mergeFonts(rec.fonts as Record<string, unknown>);
+        }
+        if (rec.density === "compact" || rec.density === "comfortable") {
+          out.density = rec.density;
+        }
+        return [out];
+      })
+    : [];
+
+  const overrides: Record<string, TokenOverrides> = {};
+  if (typeof themeRaw.overrides === "object" && themeRaw.overrides !== null) {
+    for (const [scope, value] of Object.entries(themeRaw.overrides as Record<string, unknown>)) {
+      if (typeof value === "object" && value !== null) {
+        overrides[scope] = value as TokenOverrides;
+      }
+    }
+  }
+
+  return {
+    mode,
+    theme: { base, variant, schemes, overrides },
+    fonts: mergeFonts(raw.fonts as Record<string, unknown> | undefined),
+    density:
+      raw.density === "compact" || raw.density === "comfortable" ? raw.density : d.density,
+  };
+}
+
+function mergeFonts(raw: Record<string, unknown> | undefined): FontSettings {
+  const f = { ...DEFAULT_FONTS };
+  if (!raw) return f;
+  if (typeof raw.ui === "string" && raw.ui.trim()) f.ui = raw.ui;
+  if (typeof raw.editor === "string" && raw.editor.trim()) f.editor = raw.editor;
+  if (typeof raw.editorSize === "number" && raw.editorSize >= 8 && raw.editorSize <= 48) {
+    f.editorSize = raw.editorSize;
+  }
+  if (typeof raw.lineHeight === "number" && raw.lineHeight >= 1 && raw.lineHeight <= 3) {
+    f.lineHeight = raw.lineHeight;
+  }
+  return f;
+}

@@ -1,0 +1,459 @@
+/**
+ * Connection manager: a slide-over panel (no modal storms) holding the full
+ * engine form. M1 ships the SQL Server form end to end — host/port/instance,
+ * auth mode, TLS group, transport, timeouts, color tag, note — plus Test
+ * (unsaved config), Save, and Delete-with-confirm.
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  CONFIG_SCHEMA_VERSION,
+  type ConnectTest,
+  type MssqlConfig,
+} from "../api";
+import { en as t } from "../i18n/en";
+import {
+  deleteConnection,
+  saveConnection,
+  testConfig,
+  useApp,
+} from "../state/store";
+import { Icon } from "./icons";
+
+const DEFAULT_CONFIG: MssqlConfig = {
+  engine: "mssql",
+  version: CONFIG_SCHEMA_VERSION,
+  host: "",
+  port: null,
+  instance: null,
+  database: null,
+  auth: { mode: "windows" },
+  tls: { encrypt: true, trust_cert: true, ca_file: null },
+  transport: { kind: "tcp" },
+  query_timeout_secs: null,
+  application_name: "Navicator",
+};
+
+const COLOR_PRESETS = [
+  "#4f8cff", "#3fb950", "#d29922", "#f85149",
+  "#a371f7", "#30c7dd", "#e8a33d", "#8b949e",
+];
+
+interface FormState {
+  name: string;
+  host: string;
+  port: string;
+  instance: string;
+  database: string;
+  authMode: "sql" | "windows";
+  user: string;
+  password: string;
+  encrypt: boolean;
+  trustCert: boolean;
+  caFile: string;
+  transport: "tcp" | "named_pipe";
+  queryTimeout: string;
+  applicationName: string;
+  color: string;
+  note: string;
+}
+
+function configToForm(config: MssqlConfig): FormState {
+  const auth = config.auth;
+  return {
+    name: "",
+    host: config.host,
+    port: config.port === null ? "" : String(config.port),
+    instance: config.instance ?? "",
+    database: config.database ?? "",
+    authMode: auth.mode,
+    // Never pre-fill the password: empty means "keep the stored secret".
+    user: auth.mode === "sql" ? auth.user : "",
+    password: "",
+    encrypt: config.tls.encrypt,
+    trustCert: config.tls.trust_cert,
+    caFile: config.tls.ca_file ?? "",
+    transport: config.transport.kind,
+    queryTimeout:
+      config.query_timeout_secs === null ? "" : String(config.query_timeout_secs),
+    applicationName: config.application_name,
+    color: "",
+    note: "",
+  };
+}
+
+function formToConfig(f: FormState): MssqlConfig {
+  const port = f.port.trim() === "" ? null : Number(f.port);
+  const timeout = f.queryTimeout.trim() === "" ? null : Number(f.queryTimeout);
+  return {
+    engine: "mssql",
+    version: CONFIG_SCHEMA_VERSION,
+    host: f.host.trim(),
+    port: port !== null && Number.isFinite(port) ? port : null,
+    instance: f.instance.trim() === "" ? null : f.instance.trim(),
+    database: f.database.trim() === "" ? null : f.database.trim(),
+    auth:
+      f.authMode === "sql"
+        ? { mode: "sql", user: f.user.trim(), password: f.password }
+        : { mode: "windows" },
+    tls: {
+      encrypt: f.encrypt,
+      trust_cert: f.trustCert,
+      ca_file: f.caFile.trim() === "" ? null : f.caFile.trim(),
+    },
+    transport: { kind: f.transport },
+    query_timeout_secs: timeout !== null && Number.isFinite(timeout) ? timeout : null,
+    application_name: f.applicationName.trim() === "" ? "Navicator" : f.applicationName.trim(),
+  };
+}
+
+/** Client-side pre-validation; the backend still validates authoritatively. */
+function localErrors(f: FormState): string[] {
+  const errs: string[] = [];
+  if (f.name.trim() === "") errs.push(t.form.name);
+  if (f.host.trim() === "") errs.push(t.form.host);
+  if (f.authMode === "sql" && f.user.trim() === "") errs.push(t.form.user);
+  if (f.port.trim() !== "" && !(Number(f.port) >= 1 && Number(f.port) <= 65535)) {
+    errs.push(t.form.port);
+  }
+  if (f.queryTimeout.trim() !== "" && !(Number(f.queryTimeout) > 0)) {
+    errs.push(t.form.queryTimeout);
+  }
+  return errs;
+}
+
+export default function ConnectionManager({ onClose }: { onClose: () => void }) {
+  const state = useApp();
+  const editing = state.connections.find((c) => c.id === state.editingId) ?? null;
+
+  const initial = useMemo<FormState>(() => {
+    const base = configToForm(editing ? (editing.config as MssqlConfig) : DEFAULT_CONFIG);
+    return editing
+      ? { ...base, name: editing.name, color: editing.color ?? "", note: editing.note ?? "" }
+      : base;
+  }, [state.editingId, editing]);
+
+  const [form, setForm] = useState<FormState>(initial);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [testResult, setTestResult] = useState<ConnectTest | string | null>(null);
+  const [busy, setBusy] = useState<"test" | "save" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setForm(initial);
+    setErrors([]);
+    setTestResult(null);
+    setConfirmDelete(false);
+  }, [initial]);
+
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
+    setForm((prev) => ({ ...prev, [key]: value }));
+
+  async function runTest() {
+    setBusy("test");
+    setTestResult(null);
+    try {
+      const result = await testConfig({
+        id: editing ? editing.id : null,
+        name: form.name.trim() || "unsaved",
+        config: formToConfig(form),
+        password: form.password === "" ? null : form.password,
+        color: form.color || null,
+        note: form.note || null,
+      });
+      setTestResult(result);
+    } catch (e) {
+      setTestResult(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runSave() {
+    const errs = localErrors(form);
+    setErrors(errs);
+    if (errs.length > 0) return;
+    setBusy("save");
+    try {
+      await saveConnection({
+        id: editing ? editing.id : null,
+        name: form.name.trim(),
+        config: formToConfig(form),
+        password: form.password === "" ? null : form.password,
+        color: form.color || null,
+        note: form.note || null,
+      });
+      // Store closes the manager on success.
+    } catch (e) {
+      setErrors([typeof e === "string" ? e : e instanceof Error ? e.message : String(e)]);
+      setBusy(null);
+    }
+  }
+
+  const engines = state.engines;
+
+  return (
+    <div className="nv-overlay" onClick={onClose}>
+      <div
+        className="nv-slide-over"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={editing ? t.connections.edit : t.connections.add}
+      >
+        <header className="nv-slide-head">
+          <h2>{editing ? t.connections.edit : t.connections.add}</h2>
+          <button className="nv-icon-btn" onClick={onClose} aria-label={t.settings.close}>
+            <Icon name="x" />
+          </button>
+        </header>
+
+        <div className="nv-slide-body">
+          <label className="nv-field">
+            <span>{t.form.name}</span>
+            <input value={form.name} onChange={(e) => set("name", e.currentTarget.value)} autoFocus />
+          </label>
+
+          <label className="nv-field">
+            <span>{t.form.engine}</span>
+            <select
+              value="mssql"
+              onChange={() => undefined}
+              title={engines.map((e) => e.display_name).join(", ")}
+            >
+              {engines.length > 0
+                ? engines.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.display_name}
+                    </option>
+                  ))
+                : <option value="mssql">SQL Server</option>}
+            </select>
+          </label>
+
+          <div className="nv-field-row">
+            <label className="nv-field">
+              <span>{t.form.host}</span>
+              <input value={form.host} onChange={(e) => set("host", e.currentTarget.value)} />
+            </label>
+            <label className="nv-field">
+              <span>{t.form.port}</span>
+              <input
+                value={form.port}
+                onChange={(e) => set("port", e.currentTarget.value)}
+                placeholder={t.form.portPlaceholder}
+                inputMode="numeric"
+              />
+            </label>
+          </div>
+
+          <div className="nv-field-row">
+            <label className="nv-field">
+              <span>{t.form.instance}</span>
+              <input
+                value={form.instance}
+                onChange={(e) => set("instance", e.currentTarget.value)}
+                placeholder={t.form.instancePlaceholder}
+              />
+            </label>
+            <label className="nv-field">
+              <span>{t.form.database}</span>
+              <input
+                value={form.database}
+                onChange={(e) => set("database", e.currentTarget.value)}
+                placeholder={t.form.databasePlaceholder}
+              />
+            </label>
+          </div>
+
+          <fieldset className="nv-fieldset">
+            <legend>{t.form.auth}</legend>
+            <label>
+              <input
+                type="radio"
+                name="auth"
+                checked={form.authMode === "windows"}
+                onChange={() => set("authMode", "windows")}
+              />{" "}
+              {t.form.authWindows}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="auth"
+                checked={form.authMode === "sql"}
+                onChange={() => set("authMode", "sql")}
+              />{" "}
+              {t.form.authSql}
+            </label>
+
+            {form.authMode === "sql" && (
+              <>
+                <label className="nv-field">
+                  <span>{t.form.user}</span>
+                  <input value={form.user} onChange={(e) => set("user", e.currentTarget.value)} />
+                </label>
+                <label className="nv-field">
+                  <span>{t.form.password}</span>
+                  <input
+                    type="password"
+                    value={form.password}
+                    onChange={(e) => set("password", e.currentTarget.value)}
+                    placeholder={t.form.passwordPlaceholder}
+                    autoComplete="off"
+                  />
+                </label>
+              </>
+            )}
+          </fieldset>
+
+          <fieldset className="nv-fieldset">
+            <legend>{t.form.tls}</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={form.encrypt}
+                onChange={(e) => set("encrypt", e.currentTarget.checked)}
+              />{" "}
+              {t.form.encrypt}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={form.trustCert}
+                onChange={(e) => set("trustCert", e.currentTarget.checked)}
+              />{" "}
+              {t.form.trustCert}
+            </label>
+            <p className="nv-hint">{t.form.trustCertHint}</p>
+            {form.encrypt && (
+              <label className="nv-field">
+                <span>{t.form.caFile}</span>
+                <input value={form.caFile} onChange={(e) => set("caFile", e.currentTarget.value)} />
+              </label>
+            )}
+          </fieldset>
+
+          <div className="nv-field-row">
+            <fieldset className="nv-fieldset">
+              <legend>{t.form.transport}</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="transport"
+                  checked={form.transport === "tcp"}
+                  onChange={() => set("transport", "tcp")}
+                />{" "}
+                {t.form.tcp}
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="transport"
+                  checked={form.transport === "named_pipe"}
+                  onChange={() => set("transport", "named_pipe")}
+                />{" "}
+                {t.form.namedPipe}
+              </label>
+            </fieldset>
+            <label className="nv-field">
+              <span>{t.form.queryTimeout}</span>
+              <input
+                value={form.queryTimeout}
+                onChange={(e) => set("queryTimeout", e.currentTarget.value)}
+                inputMode="numeric"
+              />
+              <span className="nv-hint">{t.form.queryTimeoutHint}</span>
+            </label>
+          </div>
+
+          <label className="nv-field">
+            <span>{t.form.applicationName}</span>
+            <input
+              value={form.applicationName}
+              onChange={(e) => set("applicationName", e.currentTarget.value)}
+            />
+          </label>
+
+          <fieldset className="nv-fieldset">
+            <legend>{t.connections.color}</legend>
+            <div className="nv-color-row">
+              {COLOR_PRESETS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={form.color === c ? "nv-color-swatch selected" : "nv-color-swatch"}
+                  style={{ background: c }}
+                  onClick={() => set("color", c)}
+                  aria-label={c}
+                />
+              ))}
+              <input
+                type="color"
+                value={form.color || "#4f8cff"}
+                onChange={(e) => set("color", e.currentTarget.value)}
+                aria-label={t.connections.color}
+              />
+            </div>
+          </fieldset>
+
+          <label className="nv-field">
+            <span>{t.connections.note}</span>
+            <textarea
+              value={form.note}
+              onChange={(e) => set("note", e.currentTarget.value)}
+              rows={2}
+            />
+          </label>
+
+          {errors.length > 0 && (
+            <div className="nv-conn-result err">
+              <Icon name="alert" size={12} /> {errors.join(" · ")}
+            </div>
+          )}
+
+          {typeof testResult === "object" && testResult !== null && (
+            <div className="nv-conn-result ok">
+              <Icon name="check" size={12} /> {testResult.server_version} ·{" "}
+              {testResult.latency_ms}ms
+            </div>
+          )}
+          {typeof testResult === "string" && (
+            <div className="nv-conn-result err">
+              <Icon name="alert" size={12} /> {testResult}
+            </div>
+          )}
+        </div>
+
+        <footer className="nv-slide-foot">
+          {editing && (
+            <div className="nv-confirm inline">
+              {confirmDelete ? (
+                <>
+                  <span>{t.connections.deleteConfirm}</span>
+                  <button
+                    className="nv-btn danger sm"
+                    onClick={() => void deleteConnection(editing.id).then(onClose)}
+                  >
+                    {t.connections.delete}
+                  </button>
+                </>
+              ) : (
+                <button className="nv-btn danger sm" onClick={() => setConfirmDelete(true)}>
+                  <Icon name="trash" size={12} /> {t.connections.delete}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="nv-slide-foot-actions">
+            <button className="nv-btn" onClick={() => void runTest()} disabled={busy !== null}>
+              <Icon name="play" /> {busy === "test" ? t.connections.testing : t.connections.test}
+            </button>
+            <button className="nv-btn primary" onClick={() => void runSave()} disabled={busy !== null}>
+              <Icon name="check" /> {busy === "save" ? "…" : t.connections.save}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}
