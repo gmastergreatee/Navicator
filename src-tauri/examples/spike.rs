@@ -152,6 +152,7 @@ struct Options {
     connstring: String,
     force_integrated: bool,
     sql_auth: Option<(String, String)>,
+    trust_cert: bool,
     skip_bulk: bool,
     rows: usize,
     latency_samples: usize,
@@ -164,6 +165,8 @@ fn usage() -> String {
        --integrated            try only Windows integrated auth (SSPI);\n\
                                mutually exclusive with --sql-auth\n\
        --sql-auth USER PASS    force SQL Server auth with these credentials\n\
+       --trust-cert            accept the server certificate without validation\n\
+                               (needed for self-signed certs, e.g. local Express)\n\
        --skip-bulk             skip the bulk-insert benchmark\n\
        --rows N                rows for the large-fetch test (1..=100000)\n\
        --latency N             latency samples (default 10, 0 skips)\n\
@@ -218,6 +221,7 @@ fn parse_args_from(
     let mut connstring: Option<String> = None;
     let mut force_integrated = false;
     let mut sql_auth: Option<(String, String)> = None;
+    let mut trust_cert = false;
     let mut skip_bulk = false;
     let mut rows: usize = MAX_GENERATED_ROWS;
     let mut latency_samples: usize = 10;
@@ -236,6 +240,7 @@ fn parse_args_from(
                 let pass = args.next().ok_or_else(|| "--sql-auth requires PASS".to_string())?;
                 sql_auth = Some((user, pass));
             }
+            "--trust-cert" => trust_cert = true,
             "--rows" => {
                 let raw = args.next().ok_or_else(|| "--rows requires N".to_string())?;
                 let v = raw
@@ -318,6 +323,7 @@ fn parse_args_from(
         connstring,
         force_integrated,
         sql_auth,
+        trust_cert,
         skip_bulk,
         rows,
         latency_samples,
@@ -454,6 +460,11 @@ async fn run(options: Options) -> tiberius::Result<bool> {
             Variant::AsProvided => {}
             Variant::Sql(u, p) => config.authentication(AuthMethod::sql_server(u, p)),
             Variant::Integrated => config.authentication(AuthMethod::Integrated),
+        }
+        if options.trust_cert {
+            // Self-signed certificates (local Express installs) fail strict
+            // validation; this flag accepts them for the whole run.
+            config.trust_cert();
         }
 
         println!("\n## auth: {name}");
@@ -1522,6 +1533,15 @@ mod tests {
 
         assert!(parse_args_from(vec!["--sql-auth".into(), "u".into()], None).is_err());
         assert!(parse_args_from(vec!["--sql-auth".into()], None).is_err());
+    }
+
+    #[test]
+    fn parse_trust_cert_flag() {
+        let o = parse_args_from(vec!["--trust-cert".into(), "cs".into()], None).unwrap();
+        assert!(o.trust_cert);
+
+        let o = parse_args_from(vec!["cs".into()], None).unwrap();
+        assert!(!o.trust_cert);
     }
 
     #[test]
