@@ -456,6 +456,15 @@ async fn run(options: Options) -> tiberius::Result<bool> {
         };
 
         let mut config = Config::from_ado_string(&options.connstring)?;
+        // Wait indefinitely for command responses. Under OS memory pressure,
+        // SQL Server can stall memory grants for minutes (see
+        // docs/spike-results.md), and once a command times out the connection
+        // is left mid-response and out of sync anyway (tiberius 0.13 doc for
+        // `Config::command_timeout`), so a bounded timeout here would only
+        // turn slow successes into failures. The connect phase keeps its own
+        // `CONNECT_TIMEOUT` bound. Make this per-connection configurable in
+        // M1/M3 (with pool-level connection discard on timeout).
+        config.command_timeout(None);
         match variant {
             Variant::AsProvided => {}
             Variant::Sql(u, p) => config.authentication(AuthMethod::sql_server(u, p)),
@@ -549,6 +558,7 @@ async fn run(options: Options) -> tiberius::Result<bool> {
 
     multi_result_batch(&mut client, &mut checks).await?;
     go_split_script(&mut client, &mut checks).await?;
+    temp_table_scope(&mut client, &mut checks).await?;
     type_roundtrip(&mut client, &mut checks).await?;
     large_fetch(&mut client, &mut checks, options.rows).await?;
     if options.skip_bulk {
@@ -582,6 +592,8 @@ async fn tls_check(options: &Options, checks: &mut Vec<Check>) -> tiberius::Resu
     let mut config = Config::from_ado_string(&options.connstring)?;
     config.encryption(EncryptionLevel::Required);
     config.trust_cert();
+    // Indefinite command responses for the same reason as the auth matrix.
+    config.command_timeout(None);
 
     match tokio::time::timeout(CONNECT_TIMEOUT, connect_any(config, &options.transport)).await {
         Err(_) => checks.push(Check {
@@ -727,14 +739,79 @@ async fn go_split_script(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius
 }
 
 // ---------------------------------------------------------------------------
+// Temp table scope (RPC vs plain batch)
+// ---------------------------------------------------------------------------
+
+/// Pins down the SQL Server scoping rule that shapes Navicator's execution
+/// model: local temp tables created inside dynamic SQL (sp_executesql-style
+/// RPC — what tiberius `query`/`execute` send) are dropped when that call
+/// returns, while tables created in a plain batch (`simple_query`) are
+/// session-scoped and survive across calls.
+async fn temp_table_scope(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius::Result<()> {
+    println!("\n## temp table scope");
+
+    // 1. Plain batch: session-scoped, visible to later RPC queries.
+    client
+        .simple_query("CREATE TABLE #scope_batch (x INT); INSERT INTO #scope_batch VALUES (1);")
+        .await?
+        .into_results()
+        .await?;
+    let visible: Option<i32> = client
+        .query("SELECT COUNT(*) FROM #scope_batch", &[])
+        .await?
+        .into_first_result()
+        .await?
+        .first()
+        .and_then(|r| r.get(0));
+
+    // 2. RPC: scoped to the call — gone by the next statement.
+    client
+        .execute("CREATE TABLE #scope_rpc (x INT);", &[])
+        .await?;
+    let rpc_oid: Option<i32> = client
+        .query("SELECT OBJECT_ID('tempdb..#scope_rpc') AS oid", &[])
+        .await?
+        .into_first_result()
+        .await?
+        .first()
+        .and_then(|r| r.get(0));
+
+    // Cleanup (the session-scoped table would die with the connection anyway).
+    client
+        .simple_query("DROP TABLE #scope_batch;")
+        .await?
+        .into_results()
+        .await?;
+
+    let ok = visible == Some(1) && rpc_oid.is_none();
+    let detail = format!(
+        "batch-created visible via RPC: {:?} | rpc-created oid after call: {:?} (None = dropped)",
+        visible, rpc_oid
+    );
+    println!("{detail}");
+    checks.push(Check {
+        name: "temp table scope".into(),
+        status: if ok { Status::Pass } else { Status::Fail },
+        detail,
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Type round-trips
 // ---------------------------------------------------------------------------
 
 async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius::Result<()> {
     println!("\n## type round-trips");
 
+    // NOTE: create+insert go through `simple_query` (a plain SQL batch), NOT
+    // `execute`/`query` (RPC). tiberius routes query/execute through an
+    // sp_executesql-style RPC, and SQL Server scopes local temp tables
+    // created inside dynamic SQL to that call — the table is dropped when
+    // sp_executesql returns. Plain batches keep the table session-scoped, so
+    // subsequent RPC queries can still see it (verified below).
     client
-        .execute(
+        .simple_query(
             r#"
             CREATE TABLE #types (
                 c_bit          BIT,
@@ -765,13 +842,19 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
                 '2024-01-15T10:30:00', '2024-01-15T10:30:00.123', '2024-01-15', '10:30:00.123',
                 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
                 'varchar-test', N'unicode-äöü-テスト',
-                REPLICATE(N'x', 50000),
+                -- REPLICATE over a <=4000-char literal caps the result at
+                -- 4000 chars (nvarchar's max non-MAX length); the CAST to
+                -- NVARCHAR(MAX) is required to actually store 50000. Verified:
+                -- LEN(REPLICATE(N'x', 50000)) = 4000, but
+                -- LEN(REPLICATE(CAST(N'x' AS NVARCHAR(MAX)), 50000)) = 50000.
+                REPLICATE(CAST(N'x' AS NVARCHAR(MAX)), 50000),
                 0xDEADBEEF,
                 N'<root><item>42</item></root>'
             );
             "#,
-            &[],
         )
+        .await?
+        .into_results()
         .await?;
 
     let rows = client.query("SELECT * FROM #types", &[]).await?.into_first_result().await?;
@@ -835,12 +918,21 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
         client_ok = false;
         client_notes.push("nvarchar");
     }
-    // NVARCHAR(MAX): verify length and content.
+    // NVARCHAR(MAX): verify length and content. On mismatch, print the
+    // received length so truncation vs. corruption is distinguishable.
     match v_nvarchar_max {
         Some(s) if s.len() == 50000 && s.chars().all(|c| c == 'x') => {}
         _ => {
             client_ok = false;
             client_notes.push("nvarchar_max");
+            match v_nvarchar_max {
+                Some(s) => println!(
+                    "  [diag] c_nvarchar_max received len={} expected=50000 all_x={}",
+                    s.len(),
+                    s.chars().all(|c| c == 'x')
+                ),
+                None => println!("  [diag] c_nvarchar_max received None"),
+            }
         }
     }
 
@@ -858,16 +950,21 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
               AND c_date = '2024-01-15' AND c_time = '10:30:00.123'
               AND c_guid = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
               AND c_varchar = 'varchar-test' AND c_nvarchar = N'unicode-äöü-テスト'
-              AND c_nvarchar_max = REPLICATE(N'x', 50000)
+              -- Same CAST as the insert: without it both sides truncate to
+              -- 4000 chars and the comparison passes even if the column is
+              -- wrong, masking the truncation.
+              AND c_nvarchar_max = REPLICATE(CAST(N'x' AS NVARCHAR(MAX)), 50000)
               AND c_varbinary = 0xDEADBEEF
-              AND c_xml = N'<root><item>42</item></root>'
+              AND CAST(c_xml AS NVARCHAR(MAX)) = N'<root><item>42</item></root>'
             "#,
             &[],
         )
         .await?
         .into_first_result()
         .await?;
-    let server_count: Option<i64> = verify.first().and_then(|r| r.get(0));
+    // COUNT(*) returns INT (I32 token); reading it as i64 panics because
+    // FromSql<i64> only accepts I64.
+    let server_count: Option<i32> = verify.first().and_then(|r| r.get(0));
     let server_ok = server_count == Some(1);
 
     let detail = format!(
@@ -898,8 +995,11 @@ async fn large_fetch(client: &mut Conn, checks: &mut Vec<Check>, rows: usize) ->
     println!("\n## large fetch ({rows} rows)");
 
     let t_create = Instant::now();
+    // NOTE: plain batch (`simple_query`), not `execute` — see the type
+    // round-trip note: RPC-created local temp tables do not survive across
+    // calls, and the INSERT below is a separate call.
     client
-        .execute(
+        .simple_query(
             r#"
             CREATE TABLE #big (
                 id     BIGINT PRIMARY KEY,
@@ -908,30 +1008,41 @@ async fn large_fetch(client: &mut Conn, checks: &mut Vec<Check>, rows: usize) ->
                 note   NVARCHAR(200)
             );
             "#,
-            &[],
         )
+        .await?
+        .into_results()
         .await?;
     println!("  create #big: {:.1}ms", ms(t_create.elapsed()));
 
-    let rows_param: i64 = rows as i64;
+    // The row count is inlined instead of bound via @P1: simple_query takes
+    // no parameters. `rows` is a parsed usize (1..=100000), so formatting
+    // it directly is injection-safe.
+    // Sort-free generator: id is a base-10 digit combination over five 10-row
+    // VALUES CROSS JOINs, so every row is unique without a sort or window
+    // function. Measured on the dev box, the ROW_NUMBER() shape stalled for
+    // 380s+ on RESOURCE_SEMAPHORE memory grants under OS memory pressure,
+    // while this shape inserts 100k rows in ~0.4s (server was on SQL Server
+    // 2025 Express; see docs/spike-results.md for the full finding).
+    let insert_sql = format!(
+        r#"
+        INSERT INTO #big (id, name, amount, note)
+        SELECT TOP ({rows})
+               a.i + b.i * 10 + c.i * 100 + d.i * 1000 + e.i * 10000,
+               CONCAT(N'row-', a.i + b.i * 10 + c.i * 100 + d.i * 1000 + e.i * 10000),
+               CAST((a.i + b.i * 10 + c.i * 100 + d.i * 1000 + e.i * 10000) % 997 AS MONEY),
+               REPLICATE(N'y', 120)
+        FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS a(i)
+        CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS b(i)
+        CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS c(i)
+        CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(i)
+        CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS e(i)
+        "#
+    );
     let t_insert = Instant::now();
     client
-        .execute(
-            r#"
-            INSERT INTO #big (id, name, amount, note)
-            SELECT TOP (@P1)
-                   ROW_NUMBER() OVER (ORDER BY a.i, b.i, c.i, d.i, e.i) - 1,
-                   CONCAT(N'row-', ROW_NUMBER() OVER (ORDER BY a.i, b.i, c.i, d.i, e.i) - 1),
-                   CAST((ROW_NUMBER() OVER (ORDER BY a.i, b.i, c.i, d.i, e.i) - 1) % 997 AS MONEY),
-                   REPLICATE(N'y', 120)
-            FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS a(i)
-            CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS b(i)
-            CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS c(i)
-            CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(i)
-            CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS e(i)
-            "#,
-            &[&rows_param],
-        )
+        .simple_query(insert_sql)
+        .await?
+        .into_results()
         .await?;
     let insert_elapsed = t_insert.elapsed();
     println!(
@@ -1021,8 +1132,14 @@ async fn large_fetch(client: &mut Conn, checks: &mut Vec<Check>, rows: usize) ->
         let t0 = Instant::now();
         let fetched = client
             .query(
+                // NOTE: `OFFSET 0 ROWS` is required before a parameterized
+                // `FETCH NEXT`: T-SQL only accepts a literal row count without
+                // an OFFSET clause — `FETCH NEXT @P ROWS ONLY` alone fails with
+                // error 153 ("Invalid usage of the option NEXT in the FETCH
+                // statement"), verified against SQL Server 2025.
                 "SELECT id, name, amount, note FROM #big \
-                 WHERE id > @P1 ORDER BY id FETCH NEXT @P2 ROWS ONLY",
+                 WHERE id > @P1 ORDER BY id OFFSET 0 ROWS \
+                 FETCH NEXT @P2 ROWS ONLY",
                 &[&last_id, &size],
             )
             .await?
@@ -1063,8 +1180,11 @@ async fn bulk_insert_benchmark(client: &mut Conn, checks: &mut Vec<Check>) -> ti
     println!("\n## bulk insert");
     const N: i64 = 10_000;
 
+    // NOTE: plain batch (`simple_query`), not `execute` — RPC-created local
+    // temp tables are dropped when the call returns (see temp_table_scope),
+    // and every subsequent call below references #bulk.
     client
-        .execute(
+        .simple_query(
             r#"
             CREATE TABLE #bulk (
                 id     BIGINT PRIMARY KEY,
@@ -1073,8 +1193,9 @@ async fn bulk_insert_benchmark(client: &mut Conn, checks: &mut Vec<Check>) -> ti
                 note   NVARCHAR(200)
             );
             "#,
-            &[],
         )
+        .await?
+        .into_results()
         .await?;
 
     // -- native bulk copy ----------------------------------------------------
@@ -1105,8 +1226,9 @@ async fn bulk_insert_benchmark(client: &mut Conn, checks: &mut Vec<Check>) -> ti
         .await?
         .into_first_result()
         .await?;
-    let native_count: Option<i64> = count.first().and_then(|r| r.get(0));
-    let native_count_ok = native_count == Some(N);
+    // COUNT(*) returns INT (I32); see the note in type_roundtrip.
+    let native_count: Option<i32> = count.first().and_then(|r| r.get(0));
+    let native_count_ok = native_count == Some(N as i32);
     checks.push(Check {
         name: "native bulk_insert".into(),
         status: if native_count_ok { Status::Pass } else { Status::Fail },

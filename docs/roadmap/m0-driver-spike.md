@@ -1,6 +1,6 @@
 # M0 — Driver spike (tiberius)
 
-**Status:** 🚧 in progress · **Depends on:** nothing · **Blocks:** M1–M8
+**Status:** ✅ complete (PASS, 12/12 checks — see [`docs/spike-results.md`](../spike-results.md)) · **Depends on:** nothing · **Blocks:** M1–M8
 
 ## Goal
 
@@ -45,4 +45,15 @@ answers.
 
 - Tauri v2 runs on tokio, so tiberius features must be tokio-based
   (`runtime-tokio-rustls`).
-- MARS (multiple active result sets) must be on for multi-statement batches.
+- ~~MARS must be on for multi-statement batches~~ **Corrected (verified):**
+  tiberius exposes no MARS knob and results are consumed sequentially. A
+  multi-statement batch sent as one call returns multiple result sets in
+  order (verified: 3 sets from a single call), but they cannot be interleaved
+  or held open concurrently — M3 must not assume concurrent open result sets
+  on one connection.
+- **RPC vs. plain-batch temp-table scoping (verified):** `query`/`execute`
+  send an `sp_executesql`-style RPC; local temp tables created inside are
+  dropped when the call returns. `simple_query` sends a plain batch whose
+  temp tables are session-scoped and survive across calls. M3's execution
+  model must send ad-hoc editor SQL as plain batches to match SSMS behavior.
+  Details in `docs/spike-results.md`.

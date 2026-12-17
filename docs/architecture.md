@@ -29,7 +29,7 @@ core logic.
 |---|---|---|
 | Desktop shell | Tauri v2 | Small binaries, Rust backend, future macOS/Linux free |
 | Frontend | React + TS + Vite | Ecosystem, hiring, Monaco/React Flow integration |
-| SQL Server driver | `tiberius` | Maintained Rust TDS driver (SSPI, TLS, MARS) |
+| SQL Server driver | `tiberius` | Maintained Rust TDS driver (SSPI, TLS, bulk copy, named-pipe transport; sequential result sets — no MARS knob, M0-verified) |
 | Future drivers | `sqlx` (Postgres), `mongodb`, `redis`, `rusqlite` | Each behind the same `Driver` trait |
 | Editor | Monaco | VS Code-grade editing, completion API |
 | Diagrams | `@xyflow/react` + `elkjs` | Standard graph rendering + auto-layout |

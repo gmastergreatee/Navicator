@@ -31,7 +31,9 @@ milestone builds on it.
    later `history`, `snippets`); keyring integration for passwords; connection
    CRUD commands; scheme export/import.
 6. **Connection manager UI:** list with name/host badges; add/edit dialog
-   (host, port, database, user, auth mode SQL/Windows, TLS toggle); test
+   (host, port, database, user, auth mode SQL/Windows, TLS toggle incl. a
+   per-connection "trust server certificate" option wired to tiberius
+   `trust_cert`/`trust_cert_ca`/`trust_cert_ca_bundle` — M0 gotcha #9); test
    button (connect + `SELECT @@VERSION` + latency); delete with confirm;
    color tag.
 7. **Driver interface:** define `Driver`/`Session`/`Capabilities` traits and
@@ -60,3 +62,14 @@ milestone builds on it.
 - Custom design system (no heavyweight UI kit) keeps the theme fully ours and
   supports the legal-separation goal.
 - i18n-ready: all user-facing strings in one locale file from the start.
+- **Timeout policy (M0-verified, see [spike-results.md](../spike-results.md)
+  gotcha #7):** keep a bounded connect phase (~15–20s); make the query
+  command timeout per-connection configurable with a generous/off default;
+  on query timeout the connection is mid-response — discard it from the pool
+  instead of reusing it.
+- **Named-pipe transport (M0 gotcha #11):** the driver's stream type must
+  accept a custom `AsyncRead + AsyncWrite` transport so pipes work when TCP
+  is disabled; nothing platform-specific may live in core logic.
+- M0 is complete and PASS — reuse its validated tiberius wiring
+  (`Config::from_ado_string`, auth variants, `trust_cert`) as the baseline
+  for `MssqlDriver`.

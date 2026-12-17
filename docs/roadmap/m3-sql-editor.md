@@ -56,5 +56,18 @@ tabs, formatting, execution plans, pagination, export.
 
 - Keep execution state in Rust per session; the frontend never re-parses SQL
   for correctness, only for highlighting/completion.
+- **Execution model (M0-verified, see [spike-results.md](../spike-results.md)):**
+  send ad-hoc editor SQL as **plain batches** (`simple_query` path), not as
+  `sp_executesql`-style RPCs — local `#temp` tables created inside an RPC are
+  dropped when the call returns, while plain-batch temp tables are
+  session-scoped and survive (SSMS parity). Result sets from one batch arrive
+  sequentially (no MARS knob); drain them in order, never assume concurrent
+  open sets on one connection.
+- **Query timeout policy:** make the per-connection command timeout
+  configurable (default generous/off — `command_timeout(None)` is valid);
+  on timeout the connection is out of sync mid-response, so **discard the
+  pooled connection**, never reuse it. Keep a separate connect-phase bound.
+- **Keyset pagination:** emit `OFFSET 0 ROWS FETCH NEXT @p ROWS ONLY` —
+  a parameterized `FETCH` without an `OFFSET` clause fails (error 153).
 - The results grid component is shared with M4's CRUD grid — build it well
   (staged edits + diff-review land in M4; M3 ships read-only + copy/export).
