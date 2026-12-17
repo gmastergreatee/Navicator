@@ -147,7 +147,7 @@ struct Check {
     detail: String,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Options {
     connstring: String,
     force_integrated: bool,
@@ -161,7 +161,8 @@ struct Options {
 fn usage() -> String {
     "usage: cargo run --example spike -- \"<ADO connstring>\" [OPTIONS]\n\n\
      options:\n\
-       --integrated            force Windows integrated auth (SSPI)\n\
+       --integrated            try only Windows integrated auth (SSPI);\n\
+                               mutually exclusive with --sql-auth\n\
        --sql-auth USER PASS    force SQL Server auth with these credentials\n\
        --skip-bulk             skip the bulk-insert benchmark\n\
        --rows N                rows for the large-fetch test (1..=100000)\n\
@@ -300,6 +301,10 @@ fn parse_args_from(
         return Err("connection string is empty".to_string());
     }
 
+    if force_integrated && sql_auth.is_some() {
+        return Err("--integrated and --sql-auth are mutually exclusive".to_string());
+    }
+
     // Resolve an unnamed pipe request now, while the connection string is
     // at hand.
     let transport = match transport {
@@ -422,12 +427,17 @@ async fn run(options: Options) -> tiberius::Result<bool> {
         Integrated,
     }
     let mut variants: Vec<Variant> = Vec::new();
-    match &options.sql_auth {
-        Some((u, p)) => variants.push(Variant::Sql(u.clone(), p.clone())),
-        None => variants.push(Variant::AsProvided),
+    if options.force_integrated {
+        // `--integrated` forces SSPI only — no fallback variants.
+        variants.push(Variant::Integrated);
+    } else {
+        match &options.sql_auth {
+            Some((u, p)) => variants.push(Variant::Sql(u.clone(), p.clone())),
+            None => variants.push(Variant::AsProvided),
+        }
+        // Always also try integrated auth, to validate both paths locally.
+        variants.push(Variant::Integrated);
     }
-    // Always also try integrated auth, to validate both paths locally.
-    variants.push(Variant::Integrated);
 
     let mut working: Option<Conn> = None;
     let mut auth_any_ok = false;
@@ -1512,6 +1522,24 @@ mod tests {
 
         assert!(parse_args_from(vec!["--sql-auth".into(), "u".into()], None).is_err());
         assert!(parse_args_from(vec!["--sql-auth".into()], None).is_err());
+    }
+
+    #[test]
+    fn parse_integrated_and_sql_auth_conflict() {
+        // `--integrated` forces SSPI only; combining it with `--sql-auth`
+        // is a parse error rather than a silent preference.
+        let err = parse_args_from(
+            vec![
+                "--integrated".into(),
+                "--sql-auth".into(),
+                "u".into(),
+                "p".into(),
+                "cs".into(),
+            ],
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("mutually exclusive"), "got: {err}");
     }
 
     #[test]
