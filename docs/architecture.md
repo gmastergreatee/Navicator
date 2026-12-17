@@ -113,49 +113,63 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 
 | Command | Purpose |
 |---|---|
-| `connections_list/save/delete` | Connection CRUD (SQLite) |
-| `connection_test` | Connect + `SELECT @@VERSION`, report latency |
-| `connection_open/close` | Manage live sessions |
-| `browse(parent)` | Generic object tree fetch |
-| `query_execute(session, sql, opts)` | Run batches, return `RowSet[]` |
-| `query_page(session, rowset, offset)` | Paginate large results |
-| `table_open(session, node, page)` | Grid data + edit metadata (PK, nullability, defaults) |
-| `table_save(session, changes)` | Transactional diff-save with conflict check |
-| `csv_export(rows, opts, path)` | Streaming CSV writer |
-| `csv_import(session, node, path, mapping)` | Chunked insert with progress events |
-| `diagram_graph(session, db)` | Tables + FK edges for the diagram |
-| `history_save/list/search/delete` | Query history (SQLite) |
-| `snippets_list/save/delete` | Snippet library (SQLite) |
-| `modes_list/save/delete` | UI modes (Minimal/Advanced/custom) (SQLite) |
-| `settings_get/save` | Theme, schemes, layout, fonts, prefs (SQLite) |
-| `keyring_get/set/delete` | Password storage |
+| `connections_list/save/delete` | Connection CRUD (SQLite) — **done (M1)** |
+| `connections_connect` | Connect + `SELECT @@VERSION`, report version + latency — **done (M1)** |
+| `connections_test_config` | Test an unsaved connection-form config without persisting — **done (M1)** |
+| `engines_list` | Registered engines + capabilities for the connection form — **done (M1)** |
+| `connection_open/close` | Manage live sessions (M2) |
+| `browse(parent)` | Generic object tree fetch (M2) |
+| `query_execute(session, sql, opts)` | Run batches, return `RowSet[]` (M3) |
+| `query_page(session, rowset, offset)` | Paginate large results (M3) |
+| `table_open(session, node, page)` | Grid data + edit metadata (PK, nullability, defaults) (M4) |
+| `table_save(session, changes)` | Transactional diff-save with conflict check (M4) |
+| `csv_export(rows, opts, path)` | Streaming CSV writer (M5) |
+| `csv_import(session, node, path, mapping)` | Chunked insert with progress events (M5) |
+| `diagram_graph(session, db)` | Tables + FK edges for the diagram (M6) |
+| `history_save/list/search/delete` | Query history (SQLite) (M3) |
+| `snippets_list/save/delete` | Snippet library (SQLite) (M4) |
+| `modes_list/save/delete` | UI modes (Minimal/Advanced/custom) (SQLite) — **done (M1)** |
+| `settings_get/set/delete/list` | Theme, schemes, layout, fonts, prefs (SQLite) — **done (M1)** |
+| keyring | Password storage behind the `SecretStore` trait: `KeyringSecretStore` (OS credential store, probed at startup) with `FallbackSecretStore` over the file backend (M1; `os-keyring` feature marker until the crate is fetchable — retry log #5) |
 
 Long operations (import, large queries) emit Tauri **events** for progress;
 commands themselves stay request/response.
 
 ## Storage layout
 
-App data dir (`tauri-plugin-path`), e.g. `%APPDATA%/navicator/`:
+App data dir (Tauri core `app.path().app_data_dir()`, no plugin needed),
+e.g. `%APPDATA%/dev.navicator.app/`:
 
-- `navicator.db` (SQLite): `connections`, `history`, `snippets`,
-  `ui_settings`, `ui_modes`
-- Passwords: OS keyring, keyed by `navicator:<connection-id>`
-- No plaintext passwords anywhere; export feature can emit connection JSON
-  *without* secrets.
+- `navicator.db` (SQLite, `rusqlite` bundled — `tauri-plugin-sql` deferred,
+  see docs/internet-retry-log.md): `connections`, `history`, `snippets`,
+  `ui_settings`, `ui_modes`. `history`/`snippets` tables are created at
+  first run so later milestones need no migration.
+- Passwords: OS keyring (`KeyringSecretStore`, service `navicator`, account
+  = connection id) keyed by `navicator:<connection-id>`, probed with a real
+  round-trip at startup. `FallbackSecretStore` keeps the keyring first and
+  falls back to a tested `FileSecretStore` (JSON in the app data dir, atomic
+  writes, 0600 on unix) on miss or backend error — so file-era secrets stay
+  readable and the app survives a broken/headless credential store.
+- No plaintext passwords in the database or config files: `connections`
+  stores the full `ConnectionConfig` as `config_json` **with the password
+  blanked**; the secret store re-injects it at connect time.
+- Export feature can emit connection JSON *without* secrets.
 
-Schema (abridged):
+Schema (as implemented):
 
 ```sql
 connections(id TEXT PK, name TEXT, engine TEXT, host TEXT, port INT,
             database TEXT, user TEXT, auth_mode TEXT, tls INTEGER,
-            color TEXT, note TEXT, created_at INT, updated_at INT)
+            color TEXT, note TEXT, config_json TEXT,   -- full ConnectionConfig,
+            created_at INT, updated_at INT)            -- password blanked
 history(id INTEGER PK, connection_id TEXT, sql TEXT, started_at INT,
         duration_ms INT, row_count INT, status TEXT)
 snippets(id TEXT PK, title TEXT, sql TEXT, tags TEXT, created_at INT)
 ui_settings(key TEXT PK, value TEXT)   -- global UI settings JSON (theme,
                                        -- schemes, fonts, density, mode id)
 ui_modes(id TEXT PK, name TEXT, mode_json TEXT, version INT,
-         created_at INT, updated_at INT)  -- saved UI modes (see ui-design.md)
+         created_at INT)  -- saved custom UI modes; the two built-in modes
+                          -- (Minimal/Advanced) live in frontend code
 ```
 
 ## Security model
