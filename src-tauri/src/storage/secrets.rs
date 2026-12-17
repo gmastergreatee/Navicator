@@ -186,10 +186,9 @@ impl KeyringSecretStore {
         }))
     }
 
-    /// Without the `os-keyring` feature (the `keyring` crate is not yet in
-    /// the offline cargo cache — docs/internet-retry-log.md #5) the probe
-    /// fails, so callers degrade to the file backend exactly as they would
-    /// against an unavailable OS store.
+    /// Without the `os-keyring` feature (e.g. `--no-default-features` builds)
+    /// the probe fails, so callers degrade to the file backend exactly as
+    /// they would against an unavailable OS store.
     #[cfg(not(feature = "os-keyring"))]
     pub fn try_new() -> Result<Self, StorageError> {
         Err(StorageError::Secret(
@@ -197,7 +196,7 @@ impl KeyringSecretStore {
         ))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "os-keyring"))]
     fn try_new_with(backend: Box<dyn KeyringBackend>) -> Result<Self, StorageError> {
         let store = Self { backend };
         store.probe()?;
