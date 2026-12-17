@@ -39,13 +39,29 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 tokio-util = { version = "0.7", features = ["compat"] }
 # M1: draining QueryStream (Stream<Item = Result<QueryItem>>) result-by-result
 futures-util = "0.3"
+# M1: local app storage. `bundled` compiles the SQLite amalgamation with the
+# local C compiler (offline: no system sqlite dependency); decision recorded in
+# docs/internet-retry-log.md (tauri-plugin-sql not cacheable).
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+# M1: connection ids (uuid v4; `rng` -> getrandom, both cached offline).
+uuid = { version = "1", features = ["v4"] }
+# M1: OS credential store for passwords (Windows Credential Manager; Secret
+# Service on Linux). The `keyring` crate is NOT in the offline cargo cache, so
+# the dep stays commented out and the default build runs offline-green on the
+# file backend (docs/internet-retry-log.md #5). All keyring code is gated
+# behind the `os-keyring` feature. To re-enable: uncomment the dep below and
+# set `os-keyring = ["dep:keyring"]`, then make it a default feature.
+# keyring = { version = "3", optional = true }
+
+[features]
+# Marker until the `keyring` dep can be fetched; flip to ["dep:keyring"].
+os-keyring = []
 
 # M1: integrated auth on unix needs GSSAPI; on Windows the default `winauth`
 # feature provides it. Cargo resolves the whole dependency graph regardless of
-# target, so this entry also pulls `libgssapi` on Windows — which is NOT in the
-# offline cargo cache yet. Uncomment once connectivity is back (see
-# docs/internet-retry-log.md entry #8); until then unix integrated auth is
-# unavailable (SQL auth still works everywhere).
+# target, so this entry also pulls `libgssapi` on Windows (retry log #8) —
+# still commented out until connectivity allows `cargo fetch`. Verify a unix
+# build when one is available (libgssapi needs system GSSAPI headers there).
 # [target.'cfg(unix)'.dependencies]
 # tiberius = { version = "0.13", features = ["integrated-auth-gssapi"] }
 
