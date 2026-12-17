@@ -242,6 +242,9 @@ impl SecretStore for KeyringSecretStore {
 /// Keyring-first store with a file fallback: on a primary miss or error the
 /// fallback is consulted, and writes degrade to the fallback when the
 /// primary fails. Deletes clear both stores so stale copies never resurface.
+/// A fallback hit is promoted into the primary on a best-effort basis
+/// (legacy migration; also keeps a keyring that was wiped externally from
+/// resurfacing a stale file-era copy after it recovers).
 pub struct FallbackSecretStore {
     primary: Box<dyn SecretStore>,
     fallback: Box<dyn SecretStore>,
@@ -256,11 +259,20 @@ impl FallbackSecretStore {
 impl SecretStore for FallbackSecretStore {
     fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
         match self.primary.get(key) {
-            // Primary hit wins.
+            // Primary hit wins — including an empty-string password (valid
+            // for SQL auth), which must not be treated as a miss.
             Ok(found @ Some(_)) => Ok(found),
             // Primary miss (legacy file-era secret) or backend failure:
-            // consult the fallback.
-            Ok(None) | Err(_) => self.fallback.get(key),
+            // consult the fallback and promote whatever it found into the
+            // primary so the keyring converges. Promotion is best-effort:
+            // a broken primary must not turn a successful read into an error.
+            Ok(None) | Err(_) => {
+                let found = self.fallback.get(key)?;
+                if let Some(value) = found.as_deref() {
+                    let _ = self.primary.set(key, value);
+                }
+                Ok(found)
+            }
         }
     }
 
@@ -563,6 +575,44 @@ mod tests {
     }
 
     #[test]
+    fn fallback_promotes_a_legacy_secret_into_the_primary_on_read() {
+        let primary = std::sync::Arc::new(InMemorySecretStore::default());
+        let fallback = std::sync::Arc::new(InMemorySecretStore::new_with_value("k", "file-era"));
+        let store = FallbackSecretStore::new(
+            Box::new(std::sync::Arc::clone(&primary)),
+            Box::new(std::sync::Arc::clone(&fallback)),
+        );
+        assert_eq!(store.get("k").expect("get").as_deref(), Some("file-era"));
+        // The read must have converged the primary, so subsequent reads come
+        // from the keyring alone — a stale fallback copy cannot resurface
+        // after the keyring was wiped and recovered.
+        assert_eq!(primary.get("k").expect("get").as_deref(), Some("file-era"));
+        let before = fallback.calls();
+        assert_eq!(store.get("k").expect("get again").as_deref(), Some("file-era"));
+        assert_eq!(fallback.calls(), before, "promoted secret is read from the primary");
+    }
+
+    #[test]
+    fn empty_password_is_a_hit_not_a_miss() {
+        // FileSecretStore: an empty password round-trips as Some("").
+        let dir = TempDir::new("empty-pw");
+        let files = FileSecretStore::new(dir.0.join("secrets.json"));
+        files.set("navicator:c1", "").expect("set");
+        assert_eq!(files.get("navicator:c1").expect("get").as_deref(), Some(""));
+
+        // FallbackSecretStore: Some("") on the primary is a hit and must not
+        // fall through to the fallback (SQL auth with an empty password).
+        let primary = std::sync::Arc::new(InMemorySecretStore::new_with_value("k", ""));
+        let fallback = std::sync::Arc::new(InMemorySecretStore::new_with_value("k", "other"));
+        let store = FallbackSecretStore::new(
+            Box::new(std::sync::Arc::clone(&primary)),
+            Box::new(std::sync::Arc::clone(&fallback)),
+        );
+        assert_eq!(store.get("k").expect("get").as_deref(), Some(""));
+        assert_eq!(fallback.calls(), 0);
+    }
+
+    #[test]
     fn fallback_survives_a_broken_primary_on_read() {
         let primary = std::sync::Arc::new(InMemorySecretStore::broken());
         let fallback = std::sync::Arc::new(InMemorySecretStore::new_with_value("k", "file"));
@@ -583,8 +633,9 @@ mod tests {
         );
         store.set("k", "v").expect("set via fallback");
         assert_eq!(store.get("k").expect("get").as_deref(), Some("v"));
-        // The primary was tried exactly once for set and once for get.
-        assert_eq!(primary.calls(), 2);
+        // Primary was tried for set, for get, and once more for the
+        // best-effort promotion on read — all fail and are ignored.
+        assert_eq!(primary.calls(), 3);
     }
 
     #[test]
