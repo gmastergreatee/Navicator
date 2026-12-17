@@ -5,7 +5,7 @@ deferred to network restore) · **Depends on:** M0 · **Blocks:** M2–M7
 
 ## Progress (2026-12-17)
 
-- **Tasks 1–7 implemented** (see per-task notes below). Backend: 52/52 Rust
+- **Tasks 1–7 implemented** (see per-task notes below). Backend: 65/65 Rust
   tests pass, `cargo clippy --all-targets -D warnings` clean. Frontend:
   `tsc --noEmit` and `vite build` green; `npm run tauri dev` smoke-tested
   (Vite up, cargo dev build 7.25 s, window launches).

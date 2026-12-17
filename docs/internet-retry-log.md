@@ -23,7 +23,7 @@ prefers the keyring. The `keyring` crate itself is still unfetchable, so it
 stays commented out in `Cargo.toml` behind the `os-keyring` feature marker
 (even *optional* deps need index resolution, so an unfetched optional dep
 breaks `cargo build`). With the feature off, `try_new()` fails and every
-caller degrades to the file backend — the offline build is green (63/63
+caller degrades to the file backend — the offline build is green (65/65
 tests, clippy `-D warnings` clean). On restore: uncomment `keyring =
 { version = "3", optional = true }`, set `os-keyring = ["dep:keyring"]`,
 make it a default feature, `cargo fetch && cargo test && cargo clippy`, then
@@ -76,7 +76,7 @@ Work completed while waiting for stable connectivity:
   miss/error, legacy file secrets stay readable) implemented in
   `storage/secrets.rs` with 11 unit tests; `Storage::open` prefers the
   keyring. The `keyring` dep stays commented out behind the `os-keyring`
-  feature marker (offline-green default build: 63/63 tests, clippy clean).
+  feature marker (offline-green default build: 65/65 tests, clippy clean).
   Remaining: uncomment the dep + fetch once the network is back.
 - **Retry #8 (libgssapi):** the `[target.'cfg(unix)'.dependencies]` tiberius
   entry is prepared and re-commented (uncommenting it without `libgssapi`
