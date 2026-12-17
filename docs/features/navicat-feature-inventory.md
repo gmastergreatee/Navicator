@@ -183,7 +183,8 @@ have an explicit decision about it.
 | Navicat feature | Disposition | Notes |
 |---|---|---|
 | Windows | ✅ v1 | Primary target |
-| macOS / Linux | 🔜 v1.x | Tauri makes this cheap after the fact |
+| Linux | ✅ v1 (untested for now) | Tauri supports it; driver feature matrix differs (see M0 spike doc: `sspi-rs` or `integrated-auth-gssapi` for integrated auth, OpenSSL/schannel TLS notes) |
+| macOS | 🔜 v1.x | Cheap post-hoc via Tauri; use `rustls` instead of `native-tls` there |
 | Encrypted SQLite connections (ChaCha20/AES) | ❌ | tiberius/SQLite encryption deferred |
 | Portable mode (no install) | 🔜 v1.x | Zip distribution |
 | Auto-update | 🔜 v1.x | Tauri updater |

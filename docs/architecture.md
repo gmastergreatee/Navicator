@@ -126,7 +126,8 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 | `diagram_graph(session, db)` | Tables + FK edges for the diagram |
 | `history_save/list/search/delete` | Query history (SQLite) |
 | `snippets_list/save/delete` | Snippet library (SQLite) |
-| `settings_get/save` | Theme, layout, prefs (SQLite) |
+| `modes_list/save/delete` | UI modes (Minimal/Advanced/custom) (SQLite) |
+| `settings_get/save` | Theme, schemes, layout, fonts, prefs (SQLite) |
 | `keyring_get/set/delete` | Password storage |
 
 Long operations (import, large queries) emit Tauri **events** for progress;
@@ -136,7 +137,8 @@ commands themselves stay request/response.
 
 App data dir (`tauri-plugin-path`), e.g. `%APPDATA%/navicator/`:
 
-- `navicator.db` (SQLite): `connections`, `history`, `snippets`, `settings`
+- `navicator.db` (SQLite): `connections`, `history`, `snippets`,
+  `ui_settings`, `ui_modes`
 - Passwords: OS keyring, keyed by `navicator:<connection-id>`
 - No plaintext passwords anywhere; export feature can emit connection JSON
   *without* secrets.
@@ -150,7 +152,10 @@ connections(id TEXT PK, name TEXT, engine TEXT, host TEXT, port INT,
 history(id INTEGER PK, connection_id TEXT, sql TEXT, started_at INT,
         duration_ms INT, row_count INT, status TEXT)
 snippets(id TEXT PK, title TEXT, sql TEXT, tags TEXT, created_at INT)
-settings(key TEXT PK, value TEXT)
+ui_settings(key TEXT PK, value TEXT)   -- global UI settings JSON (theme,
+                                       -- schemes, fonts, density, mode id)
+ui_modes(id TEXT PK, name TEXT, mode_json TEXT, version INT,
+         created_at INT, updated_at INT)  -- saved UI modes (see ui-design.md)
 ```
 
 ## Security model
@@ -161,8 +166,11 @@ settings(key TEXT PK, value TEXT)
 - Secrets in keyring; TLS via rustls with configurable trust (cert store vs
   custom CA file) — spike-validated in M0.
 - No telemetry, no network calls except to the databases themselves.
-- Windows-first, but nothing platform-specific in core logic (Tauri handles
-  the rest; macOS/Linux keyring works out of the box).
+- **Platform targets: Windows and Linux (v1), macOS (v1.x).** Nothing
+  platform-specific in core logic. Driver feature matrix differs per OS —
+  see [roadmap/m0-driver-spike.md](roadmap/m0-driver-spike.md) §Platform
+  matrix (integrated auth needs `sspi-rs`/GSSAPI on Linux; TLS library choice
+  per platform). Keyring works on both out of the box.
 
 ## Testing strategy
 

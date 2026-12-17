@@ -1,112 +1,310 @@
-# UI Design — "Revamped & Customizable"
+# UI Design — Premium, Calm, and Fully Customizable
 
-Navicator's UI is designed from scratch: modern, themeable, rearrangeable —
-and deliberately **not** a Navicat skin. This matters twice: better UX, and
-clean separation from Navicat's trade dress (see "Legal separation" below).
+Navicator's UI is designed from scratch: a **premium editing and querying
+experience** wrapped in a **calm, uncluttered shell** that users can reshape —
+layout, density, fonts, and colors are all user settings, saved as reusable
+**modes** and **schemes**. It is deliberately **not** a Navicat skin, which
+matters twice: better UX, and clean separation from Navicat's trade dress (see
+"Legal separation" below).
 
 ## Design principles
 
-1. **Customizable beats opinionated.** Theme, accent color, density, font
-   size, and panel layout are user settings, not constants.
-2. **Dark-first, light fully supported.** Three modes: dark, light, system
-   auto. All colors come from CSS variables — no hardcoded hex in components.
-3. **Keyboard-first.** Every action reachable by keyboard; sensible defaults;
-   shortcut list documented in-app.
-4. **Calm density.** Information-dense but not noisy; tables get room to
-   breathe; chrome stays out of the way.
-5. **No modal storms.** Side panels and inline editors instead of nested
-   dialogs wherever possible.
+1. **The editor is the product.** The premium experience wins or loses in the
+   SQL editor and the results grid. Everything else stays out of the way.
+2. **Calm by default.** Two built-in modes — **Minimal** (chrome-free, focus
+   on content) and **Advanced** (full tooling visible). Custom modes let users
+   save any combination they like. No permanent toolbar spam.
+3. **Customizable beats opinionated.** Layout, density, fonts, and every color
+   are settings, not constants — saved as named schemes users can keep and
+   switch between.
+4. **Keyboard-first.** Every action reachable by keyboard; a command palette
+   for everything; shortcuts shown in-context (tooltips on hover).
+5. **Dark-first, light fully supported.** Dark, light, and system-follow modes,
+   each with multiple base color themes; per-tab and per-window color and font
+   overrides.
+6. **No modal storms.** Side panels, inline editors, and the command palette
+   replace nested dialogs wherever possible.
+7. **Nothing platform-specific in the UI.** Same layout and shortcuts on
+   Windows and Linux (v1 targets); modifier keys resolve per platform.
 
-## Design tokens (theme engine)
+## UI modes (the "look" presets)
 
-All styling consumes variables defined once per theme:
+A **mode** is a saved combination of layout + density + feature visibility.
+Two defaults ship in the box; users can save as many custom modes as they want.
+
+### Minimal (default)
+
+The calm, focus-first mode. Nothing visible that isn't being used.
+
+- Single pane: editor + results only. Sidebar and status bar hidden.
+- Editor takes the full window; results area appears only after running.
+- No status bar; run state shown as a transient progress pill near the Run
+  button (hover to expand details).
+- Command palette (⌘K/Ctrl+K) is the primary navigation — schema tree,
+  connections, history, settings all reachable from it.
+- Contextual affordances on hover/selection (toolbar appears when text is
+  selected; connection indicator is a subtle dot, tooltip on hover).
+- Density: compact chrome, generous content spacing.
+
+### Advanced (power mode)
+
+Everything visible for heavy daily use.
+
+- Three-pane layout: **schema tree** (left) · **editor** (center) · **inspector**
+  (right, collapsible) + persistent **status bar** (connection, timer, rows).
+- Editor toolbar with visible execution controls, format button, and result-set
+  navigation.
+- Query history, snippets, and connection list accessible without the palette.
+- Density: comfortable; all panels pinned and resizable.
+- Extra diagnostics available: execution plan, server messages, timing breakdown.
+
+### Custom modes
+
+- Users can duplicate either default, tweak anything (layout, visibility,
+  density, fonts, colors), and **save it as a named mode**.
+- Modes are stored in the local SQLite store (`ui_modes` table, see
+  `architecture.md`) and synced across windows via the theme service.
+- Switching modes is instant (one command in the palette, or a toolbar
+  dropdown in Advanced mode) and never loses open tabs or unsaved edits.
+- Mode scope: **global** (applies to all windows). Per-tab overrides layer on
+  top (see themes below).
+
+## Theme system
+
+Three independent layers, each overridable at different scopes:
+
+1. **Base color themes** — a set of named palettes (see below). Every base
+   theme ships in **dark** and **light** variants.
+2. **Per-scope overrides** — colors and fonts can be overridden **per tab** or
+   **per window**, layered on top of the active base theme.
+3. **Saved schemes** — the current combination (base theme + overrides + font
+   settings + density + accent) can be saved under a **custom name** and
+   recalled later, from any window.
+
+### Base color themes (ship with the app)
+
+Each theme defines the full token set (below) in dark + light. All are
+original, tuned for long editing sessions:
+
+| Theme | Character | Dark | Light |
+|---|---|---|---|
+| **Slate** (default) | neutral cool gray, blue accent | ✅ | ✅ |
+| **Obsidian** | near-black, amber accent | ✅ | ✅ |
+| **Harbor** | deep teal-navy, cyan accent | ✅ | ✅ |
+| **Paper** | warm off-white, ink text | ✅ | ✅ |
+| **Contrast** | high-contrast, accessibility-tuned (WCAG AAA) | ✅ | ✅ |
+| **Solarized** | classic low-contrast dual palette | ✅ | ✅ |
+
+Users can **edit any theme's colors** (full token editor with live preview)
+and save the result as a custom base theme. Built-ins are never mutated —
+editing a built-in creates a derived custom theme.
+
+### Per-tab and per-window overrides
+
+- **Per tab**: any open editor tab can carry its own color scheme and font
+  (e.g., a "prod" tab in a red-tinted theme, a "reading" tab in large serif-ish
+  mono). Set via the palette (`Theme: this tab…`) or the tab context menu.
+- **Per window**: window-level override applies to everything in that window
+  except tabs that carry their own override.
+- **Resolution order** (most specific wins): tab → window → global mode →
+  base theme. Inherited values show as "inherited" in the editor and can be
+  cleared to fall back.
+- Overrides are stored per window/tab in the SQLite store and restored on
+  reopen; per-tab overrides survive tab re-open from history.
+
+### Fonts
+
+- Editor font: any installed monospace font, size, line height, ligatures
+  toggle. Live preview in settings.
+- UI font: any installed font (separate from editor font).
+- Font settings are part of a saved scheme (so "my scheme" = colors + fonts +
+  density + layout in one named package).
+
+### Theme tokens (the contract)
+
+Every component consumes CSS variables; **no hardcoded colors anywhere**.
+Light/dark and all custom themes are just different token values:
 
 ```css
 :root {
-  --nv-bg, --nv-bg-raised, --nv-border, --nv-text, --nv-text-muted,
-  --nv-accent, --nv-accent-hover, --nv-accent-contrast,
-  --nv-success, --nv-warning, --nv-danger,
-  --nv-sidebar-bg, --nv-toolbar-bg,
-  --nv-font-mono, --nv-radius, --nv-density-row-h, --nv-density-pad;
+  /* surfaces */
+  --nv-bg, --nv-bg-raised, --nv-bg-sunken, --nv-border, --nv-border-strong,
+  /* text */
+  --nv-text, --nv-text-muted, --nv-text-faint,
+  /* accents & semantics */
+  --nv-accent, --nv-accent-hover, --nv-accent-text,
+  --nv-success, --nv-warning, --nv-danger, --nv-info,
+  /* editor-specific */
+  --nv-editor-bg, --nv-editor-selection, --nv-editor-caret,
+  --nv-syntax-keyword, --nv-syntax-string, --nv-syntax-number,
+  --nv-syntax-comment, --nv-syntax-type, --nv-syntax-function,
+  --nv-syntax-variable, --nv-syntax-operator,
+  /* grid-specific */
+  --nv-grid-header-bg, --nv-grid-row-alt, --nv-grid-cell-edited,
+  --nv-grid-selection, --nv-grid-null,
+  /* chrome */
+  --nv-scrollbar, --nv-scrollbar-hover, --nv-focus-ring
 }
 ```
 
-Customization settings (stored in `settings` table, applied instantly, no
-reload):
+- Themes are applied by swapping a token block on `<html>` (one class or
+  inline custom properties) — instant, no re-render flash.
+- System-follow mode listens to the OS color-scheme preference and switches
+  the active variant of the current base theme.
+- The token editor validates contrast (WCAG AA minimum between text and
+  background pairs) and warns before saving inaccessible combinations.
 
-| Setting | Options |
-|---|---|
-| Theme | Dark / Light / System |
-| Accent color | Preset palette (teal, violet, amber, rose, lime, sky…) + custom hex picker |
-| Density | Compact / Comfortable / Relaxed |
-| Font size | 12–18 px (UI + editor scale together) |
-| Mono font | System mono / user-selected installed font |
-| Layout preset | "Classic" (sidebar left) / "Wide" (sidebar right) / "Focus" (sidebar hidden, tabs prominent) |
-| Panel sizes | Draggable, persisted per layout preset |
-| Reduce motion | On/off |
+## Layout model
 
-## Layout
+- **Window → workspace.** One window can hold multiple **tabs**, each a
+  document (SQL editor, table data grid, ER diagram — all tabs are documents).
+- **Panes** are collapsible and resizable; in Advanced mode panels can be
+  detached into separate windows (drag out), re-attached by dragging back.
+- **Tab bar**: compact, overflow scrolls; pinned tabs supported; each tab has
+  an unsaved-dot and an optional per-tab theme dot.
+- **Command palette** (Ctrl/⌘+K): fuzzy search over connections, schemas,
+  tables, saved queries, history, modes, themes, and every command. The single
+  most important navigation surface in Minimal mode.
+- **Status bar** (Advanced mode): connection, database, execution timer, row
+  count, mode indicator. In Minimal mode it collapses to a hover pill.
 
+## The premium editor experience (M3 focus)
+
+The SQL editor is where Navicator must be best-in-class. Target parity with
+DataGrip/TablePlus-grade intelligence, in a Tauri webview.
+
+### Editor core
+
+- **Monaco Editor** (`monaco-editor`) as the editing engine — it is the VS Code
+  engine and gives us:
+  - T-SQL syntax highlighting (custom monarch tokenizer for T-SQL: keywords,
+    types, functions, system objects, bracket matching).
+  - **IntelliSense**: context-aware completions fed from live schema metadata
+    (databases, schemas, tables, columns, views, procedures, functions) via a
+    Monaco completion-item provider; snippet completions; quick suggestions.
+  - **Multi-cursor**, column (box) selection, **vim mode** (optional),
+    find/replace with regex, folding, minimap (off by default), bracket guides.
+  - **Signature help** and parameter hints for built-in and user functions.
+- **Execution**:
+  - Run all / run selection / run statement-at-caret; Ctrl+Enter and
+    Ctrl+Alt+Enter equivalents.
+  - **Multi-statement batches** with per-statement results (tabs per result
+    set), executed sequentially over the TDS connection (verified in M0).
+  - Cancellation mid-flight (top K / attention-drain cancel path).
+  - Progress pill with elapsed time; row counts and duration per result.
+  - **Explain / show execution plan** (graphical plan view in Advanced mode).
+- **Formatting**: T-SQL-aware formatter. Strategy: use `sql-formatter`
+  (`mssql` dialect) as the baseline; evaluate a CST-based formatter
+  (`prettier-plugin-sql-cst`) later for correctness on complex T-SQL. Format
+  selection, format document, and format-on-paste are all settings.
+- **Query safety**: configurable auto-rollback / confirm-before-DML on
+  non-SELECT statements; "affected rows" shown after DML with an undo hint
+  where the driver supports it.
+- **Persistence**: every tab auto-saves its text, cursor, selection, and
+  scroll position (debounced) into the SQLite store; restoring a window
+  reopens tabs exactly.
+- **History**: per-connection query history (M7) with re-run, copy, and
+  "open in new tab"; statement-level history extracted by splitting on
+  batch separators.
+
+### Results grid (premium table experience)
+
+- **Virtualized rendering** (windowed rows) — smooth at 100k+ rows; the M0
+  fetch spike informs paging strategy (fetch-ahead + incremental render).
+- Column headers: resize, reorder, sort (single/multi), hide, pin.
+- **Cell editing with diff-review-before-save** (the CRUD-grid differentiator,
+  M4): edits are staged locally, shown with a visual diff, reviewed in a
+  side panel, then committed in one transaction with conflict detection
+  (`WHERE <pk> AND <original values>`); on conflict, the user chooses
+  overwrite / merge / skip per row.
+- Nulls rendered distinctly (`NULL` ghost text, not empty cells); data types
+  color-coded (numbers right-aligned, dates, GUIDs, booleans with toggles).
+- **Copy** selection as CSV / TSV / JSON / Markdown table / SQL INSERT;
+  **paste** from clipboard into the grid.
+- **Export** result set to CSV/JSON/SQL file (M6) and **import** via the
+  native bulk-copy path (M0 verifies `bulk_insert` throughput).
+- Aggregation bar: sum/avg/min/max/count over selected cells (status area).
+- Row details: click a row → side panel with all columns, editable (the
+  TablePlus-style inline sidebar editor).
+- Result tabs: each statement in a batch gets its own results tab; a "messages"
+  tab shows server messages, notices, and affected-row counts.
+
+### Editor quality-of-life
+
+- SQL snippets with `${cursor}` placeholders (M7); snippet library per
+  connection and global.
+- Comment toggling, line duplication, case-toggle for keywords (settings).
+- "Copy as" for any selection: as SQL, as CSV, as JSON, as Markdown.
+- Drag-and-drop tables from the schema tree into the editor to insert
+  `SELECT … FROM …` or generate an INSERT template.
+- Auto-format on paste (opt-in), trailing-whitespace trim, consistent
+  indentation settings per user.
+
+## Keyboard & accessibility
+
+- **Command palette** (Ctrl/⌘+K) — search everything, run every command.
+- Editor: Ctrl+Enter (run), Ctrl+Alt+Enter (run all), Ctrl+S (save tab),
+  Ctrl+P (goto object), Ctrl+/ (toggle comment), Ctrl+D (multi-cursor),
+  Alt+Up/Down (move line), Ctrl+Shift+F (format) — plus vim mode for those
+  who want it.
+- Grid: arrows navigate, Ctrl+arrows extend selection, Ctrl+C/V, F2 edit,
+  Esc cancel, Enter commit cell.
+- Modes/themes switchable from the palette without opening settings.
+- Accessibility: full keyboard path for every feature, focus rings from
+  tokens, screen-reader labels on all controls, high-contrast theme, reduced-
+  motion option (respects OS preference where available).
+
+## Settings model
+
+All UI state is one JSON document per scope, stored in SQLite:
+
+```jsonc
+// global settings (ui_settings row)
+{
+  "mode": "minimal",              // active UI mode id
+  "modes": [ /* saved mode definitions */ ],
+  "theme": {
+    "base": "slate-dark",         // base color theme id
+    "scheme": null,               // saved scheme id (overrides base if set)
+    "schemes": [ /* saved schemes: colors+fonts+density+layout */ ],
+    "overrides": {                // per-scope overrides
+      "window:<id>": { "…": "…" },
+      "tab:<id>":    { "…": "…" }
+    }
+  },
+  "fonts": { "ui": "…", "editor": "…", "editorSize": 13, "lineHeight": 1.5 },
+  "density": "compact"
+}
 ```
-┌────────────────────────────────────────────────────────────┐
-│ Titlebar: app icon · connection badge · global search      │  (draggable region)
-├──────────────┬─────────────────────────────────────────────┤
-│ Sidebar      │ Workspace                                   │
-│ • Connections│ • Tab bar (queries, tables, diagrams)       │
-│ • Objects    │ • Active pane: editor / grid / diagram /    │
-│   (tree)     │   form / settings                           │
-│              │ • Status bar: connection, rows, timing      │
-└──────────────┴─────────────────────────────────────────────┘
-```
 
-- Sidebar is collapsible and can move to the right (layout preset).
-- Workspace tabs are closable, reorderable, and restore on restart.
-- Status bar shows connection name, latency, row counts, query timing.
+- Mode and scheme definitions are versioned and migratable (schema `version`
+  column), so saved customizations survive upgrades.
+- Export/import of schemes as files (share a theme with a teammate).
+- Reset-to-default is one action per scope (never silently resets).
 
-Distinctive elements vs. Navicat: rounded card-style tables, accent-colored
-active-tab underline (not the classic blue tab), pill-shaped connection
-badges, Lucide iconography, floating action buttons instead of dense
-toolbars.
+## Implementation notes
 
-## Component inventory (custom design system)
+- Theme engine: a small TS module owning the token map; applies tokens as CSS
+  custom properties on `<html>`; exposes `applyTheme(tokens)`, `applyScope(scope)`.
+  Components only ever reference `var(--nv-*)`.
+- Monaco is lazy-loaded (code-split) so app start stays fast; its theme is
+  generated from the same token map (single source of truth).
+- Mode/scheme persistence via `tauri-plugin-sql` (SQLite) — same store as
+  connection metadata; no separate config files.
+- All settings changes are instant (no restart); theme swap is a class/property
+  toggle with a 120ms cross-fade (respecting reduced-motion).
 
-Built as small internal components (no heavy UI framework) so the theme is
-fully ours:
+## Legal separation from Navicat (trade dress)
 
-- `Tree` — generic node tree (drives schema browser; engine-agnostic per
-  architecture doc)
-- `DataTable` — virtualized, editable cells, column resize/reorder
-- `EditorPane` — Monaco wrapper (highlighting, completions, GO batching)
-- `DiagramPane` — React Flow wrapper
-- `Dialog/Sheet` — accessible primitives (focus trap, ESC, ARIA)
-- `Toast`, `ContextMenu`, `CommandPalette` (Ctrl+K)
+Navicat's identity is a specific blue-and-white palette, ribbon-heavy layout,
+and icon set. Navicator differentiates:
 
-Accessibility: full keyboard nav, visible focus rings, ARIA on tree/grids/
-dialogs, contrast-checked theme pairs, `prefers-reduced-motion` honored.
+- **Original logo** (compass/navigation motif) — not a table/grid glyph.
+- **Lucide icons** (ISC) instead of Navicat's proprietary icon font.
+- **Layout presets** (Minimal/Advanced/custom) instead of a fixed ribbon.
+- **Token-driven theming** with six+ base palettes instead of one blue theme.
+- Distinct typography and spacing scale; no Navicat-style tab strips or
+  toolbar iconography.
 
-## Legal separation from Navicat (the trade-dress plan)
-
-Navicat's protected/trade-dress signals we deliberately avoid:
-
-| Navicat signal | Navicator's answer |
-|---|---|
-| Blue-grey toolbar with glossy icons | Flat, themeable toolbar; Lucide line icons |
-| Fixed left tree + top tab strip look | Rearrangeable layout presets; distinct tab styling |
-| Blue accent, light-grey chrome | User-chosen accent; dark-first chrome |
-| Icon set resembling their own suite | Original app logo + Lucide |
-| Name similarity | "Navicator" is our working name — final naming pass before release (consider renaming if legal prefers; the UI is distinct regardless) |
-
-We implement features, not their pixels: different layout defaults, different
-color system, different iconography, different typography defaults. Nothing
-is traced or copied from Navicat screenshots.
-
-## Screens (v1)
-
-1. **First-run:** welcome → create connection (or open sample config).
-2. **Main:** connection sidebar + workspace tabs.
-3. **Connection editor:** fields + test + password via keyring.
-4. **Settings:** theme/accent/density/layout/font; history & snippet caps.
-5. **Import wizard:** file → mapping → progress.
-
-Each screen is specified in its milestone file under
-[roadmap/](roadmap.md).
+These choices keep the UX independently strong while staying clear of
+Navicat's visual identity.
