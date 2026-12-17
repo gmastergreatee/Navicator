@@ -1,26 +1,29 @@
 # M1 — App shell & connection manager
 
-**Status:** 🟨 in progress (core complete; keyring/os-integration items
-deferred to network restore) · **Depends on:** M0 · **Blocks:** M2–M7
+**Status:** 🟨 in progress (code complete; manual acceptance pass pending) · **Depends on:** M0 · **Blocks:** M2–M7
 
 ## Progress (2026-12-17)
 
 - **Tasks 1–7 implemented** (see per-task notes below). Backend: 65/65 Rust
   tests pass, `cargo clippy --all-targets -D warnings` clean. Frontend:
-  `tsc --noEmit` and `vite build` green; `npm run tauri dev` smoke-tested
-  (Vite up, cargo dev build 7.25 s, window launches).
-- **Deferred (network down, see [internet-retry-log.md](../internet-retry-log.md)):**
-  `keyring` OS-secret backend — **code implemented and unit-tested**
-  (`KeyringSecretStore` + `FallbackSecretStore`, offline build green with the
-  `os-keyring` feature marker off) but blocked on `cargo fetch`; the
-  file-based `SecretStore` remains the working path until then. ESLint/
-  Prettier/Vitest/jsdom toolchain (frontend tests written, not yet executed).
-  unix GSSAPI integrated auth (entry prepared, re-commented until `cargo
-  fetch` can pull `libgssapi`).
+  `tsc --noEmit` and `vite build` green; **vitest: 5 suites / 56 tests pass**;
+  `npm run tauri dev` smoke-tested (Vite up, cargo dev build, window
+  launches).
+- **Network-restored items (all resolved, see [internet-retry-log.md](../internet-retry-log.md)):**
+  `keyring` OS-secret backend is now a **default feature** (`os-keyring =
+  ["dep:keyring"]`); the file backend remains as the `--no-default-features`
+  degradation path. unix GSSAPI integrated-auth entry uncommented and
+  fetched (unix-host build verification still pending — no unix host).
+  ESLint/Prettier remain deferred (not blocking; `tsc` + vitest are the
+  gates).
 - **Deferred by scope (not blocked):** per-tab theme override plumbing and
   the workspace tab bar — M1 has no tabs; tab scope lands with M3. Session
   reconnect-with-backoff + live state in the status bar — M2 (session
-  manager). Scheme export/import — M2.
+  manager). Scheme export/import — M2. Custom titlebar (borderless window) —
+  M2, paired with the session manager (the titlebar shows live connection
+  state).
+- **Remaining for M1 close:** manual acceptance pass (user runs the app when
+  free; agent does a designer-eye visual pass via window capture).
 
 ## Goal
 
@@ -32,9 +35,9 @@ milestone builds on it.
 
 1. **Scaffold:** Tauri v2 + React + TS + Vite (create-tauri-app, react-ts
    template). Add ESLint/Prettier, Vitest.
-   → **done** (deviation: ESLint/Prettier/Vitest deferred — registry down;
-   `tsc --noEmit` + `vite build` are the offline gates; vitest install in
-   flight, tests written).
+   → **done** (deviation: ESLint/Prettier deferred — not blocking; Vitest
+   installed and executed: 5 suites / 56 tests pass; `tsc --noEmit` +
+   `vite build` green).
 2. **Design tokens & theme engine:** implement the CSS-variable token system
    from [ui-design.md](../ui-design.md) ("Theme tokens" section): all six base
    color themes in dark + light variants, system-follow mode, per-tab and
@@ -61,7 +64,8 @@ milestone builds on it.
    CRUD commands; scheme export/import.
    → **done except export/import (M2)**: schema + `history`/`snippets`
    created up front; connection CRUD commands; keyring backend implemented
-   (`KeyringSecretStore` + `FallbackSecretStore`) — blocked on `cargo fetch`.
+   and enabled by default (`os-keyring` feature, retry log #5 resolved;
+   file backend kept as the `--no-default-features` path).
 6. **Connection manager UI:** list with name/host badges; add/edit dialog
    (host, port, database, user, auth mode SQL/Windows, TLS toggle incl. a
    per-connection "trust server certificate" option wired to tiberius

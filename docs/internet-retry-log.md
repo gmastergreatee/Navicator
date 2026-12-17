@@ -10,35 +10,32 @@ PENDING entry and flip it to `DONE`.
 | 2 | 2026-12-17T00:00Z | webfetch | https://docs.rs/tauri-plugin-sql/2.0.0/tauri_plugin_sql/ | Transport error (GET) | DONE — superseded by entry #1 resolution |
 | 3 | 2026-12-17T00:00Z | websearch | tauri-plugin-sql v2 rust-side API query | tool.execution error | DONE — superseded by entry #1 resolution |
 | 4 | 2026-12-17T00:00Z | fetch (code mode) | https://crates.io/api/v1/crates/tauri-plugin-sql | getaddrinfo ENOTFOUND crates.io | DONE — superseded by entry #1 resolution |
-| 5 | 2026-12-17T00:00Z | cargo | `cargo search keyring --limit 1` | Could not resolve hostname (crates.io) | PENDING — code side complete (see below); crate fetch still blocked |
-| 6 | 2026-12-17T00:00Z | nslookup | crates.io (local DNS 127.0.0.1 and 8.8.8.8) | No response from server / NXDOMAIN | PENDING — 30+ probes still failing (ECONNREFUSED) as of 2026-12-17 |
-| 7 | 2026-12-17T00:00Z | ping | 1.1.1.1 | transmit failed. General failure. | PENDING |
-| 8 | 2026-12-17T00:00Z | cargo | `libgssapi` (unix `integrated-auth-gssapi` tiberius feature) | crate not in offline cargo cache; Cargo resolves the full graph even for cfg(unix)-only deps | PENDING — entry prepared and re-commented (see below) |
+| 5 | 2026-12-17T00:00Z | cargo | `cargo search keyring --limit 1` | Could not resolve hostname (crates.io) | DONE — `cargo fetch` pulled `keyring` 3.x; `os-keyring` is a default feature; 65/65 tests + clippy clean (2026-12-17) |
+| 6 | 2026-12-17T00:00Z | nslookup | crates.io (local DNS 127.0.0.1 and 8.8.8.8) | No response from server / NXDOMAIN | DONE — superseded: connectivity restored; crates.io and registry.npmjs.org both resolve (2026-12-17) |
+| 7 | 2026-12-17T00:00Z | ping | 1.1.1.1 | transmit failed. General failure. | DONE — superseded by entry #6 resolution |
+| 8 | 2026-12-17T00:00Z | cargo | `libgssapi` (unix `integrated-auth-gssapi` tiberius feature) | crate not in offline cargo cache; Cargo resolves the full graph even for cfg(unix)-only deps | DONE — entry uncommented, `cargo fetch` resolved the graph, Windows build/test/clippy green; unix-host build verification still pending (no unix host available) |
 
-**Entry #5 detail:** all keyring code is implemented and unit-tested in
-`src-tauri/src/storage/secrets.rs`: `KeyringSecretStore` (real write/read/
-delete probe at startup), `FallbackSecretStore` (keyring first, file fallback
-on miss/error, legacy file secrets stay readable), and `Storage::open`
-prefers the keyring. The `keyring` crate itself is still unfetchable, so it
-stays commented out in `Cargo.toml` behind the `os-keyring` feature marker
-(even *optional* deps need index resolution, so an unfetched optional dep
-breaks `cargo build`). With the feature off, `try_new()` fails and every
-caller degrades to the file backend — the offline build is green (65/65
-tests, clippy `-D warnings` clean). On restore: uncomment `keyring =
-{ version = "3", optional = true }`, set `os-keyring = ["dep:keyring"]`,
-make it a default feature, `cargo fetch && cargo test && cargo clippy`, then
-flip this to `DONE`.
+**Entry #5 detail — RESOLVED 2026-12-17:** all keyring code was implemented
+and unit-tested in `src-tauri/src/storage/secrets.rs`: `KeyringSecretStore`
+(real write/read/delete probe at startup), `FallbackSecretStore` (keyring
+first, file fallback on miss/error, legacy file secrets stay readable), and
+`Storage::open` prefers the keyring. While the network was down the dep sat
+commented out behind an `os-keyring` marker feature (even *optional* deps need
+index resolution, so an unfetched optional dep breaks `cargo build`). On
+restore: `cargo fetch` pulled `keyring` 3.x, the dep was uncommented,
+`os-keyring = ["dep:keyring"]` became a default feature, and one cfg bug
+surfaced (`try_new_with` was test-only while the feature-on `try_new()` calls
+it — widened to `#[cfg(any(test, feature = "os-keyring"))]`). Result: 65/65
+tests pass, `cargo clippy --all-targets -D warnings` clean, and a
+`--no-default-features` build still degrades to the file backend.
 
-**Entry #8 detail:** `src-tauri/Cargo.toml` carries a commented-out
-`[target.'cfg(unix)'.dependencies] tiberius = { features =
-["integrated-auth-gssapi"] }` entry (prepared, re-commented while the
-network is down — Cargo resolves the full graph even for cfg(unix)-only
-deps, so enabling it without `libgssapi` cached breaks every platform).
-Until `libgssapi` is cached, unix integrated (Windows) auth is unavailable;
-SQL auth works on all platforms and the Windows path is unaffected
-(`winauth` is a default feature). On restore: uncomment the entry, verify
-`cargo build` on both targets if a unix host is available, flip this to
-`DONE`.
+**Entry #8 detail — RESOLVED 2026-12-17:** the `[target.'cfg(unix)'.dependencies]
+tiberius = { features = ["integrated-auth-gssapi"] }` entry was uncommented
+and `cargo fetch` resolved the full graph (including `libgssapi`); the Windows
+build, tests and clippy are all green with the entry active. Remaining: verify
+a unix build when a unix host is available (`libgssapi` needs system GSSAPI
+headers there). SQL auth works on all platforms regardless; the Windows
+integrated-auth path is unaffected (`winauth` is a default feature).
 
 ## Diagnosis (2026-12-17)
 
@@ -90,3 +87,22 @@ On stable connectivity: `cargo fetch` + enable the `os-keyring` default +
 `cargo test`/`clippy` (backend), `npm test` (frontend, then remove the
 shim), unix build verification if a unix host is available, then flip
 entries #5–#8 to `DONE`.
+
+## Resolution (2026-12-17, network restored)
+
+All entries #1–#8 are now `DONE`. Restored in one pass:
+
+- **Backend (retry #5, #8):** `cargo fetch` pulled `keyring` 3.x and the
+  unix GSSAPI graph. `keyring` dep uncommented; `os-keyring = ["dep:keyring"]`
+  made a default feature; the `[target.'cfg(unix)'.dependencies]` tiberius
+  GSSAPI entry uncommented. One cfg bug fixed (`try_new_with` widened to
+  `#[cfg(any(test, feature = "os-keyring"))]`). Gates: **65/65 tests pass,
+  `cargo clippy --all-targets -D warnings` clean**. `--no-default-features`
+  still degrades to the file backend. Unix-host build verification remains
+  the only open item (no unix host available).
+- **Frontend:** `npm install -D vitest` succeeded (vitest 5.1.2, 20 packages).
+  `src/vitest-env.d.ts` ambient shim deleted. `npm test`: **5 files, 56 tests
+  pass** (resolve, builtin, settings, fuzzy, store). `tsc --noEmit` and
+  `vite build` green without the shim.
+- Connectivity watcher (`aut_283fe415d001qKiEDDw7034DGU`) had already fired
+  and been removed; no duplicate prompt to handle.
