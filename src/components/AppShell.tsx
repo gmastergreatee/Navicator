@@ -21,6 +21,7 @@ import {
   selectConnection,
   useApp,
 } from "../state/store";
+import { modShortcut } from "../util/platform";
 import { Icon } from "./icons";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
@@ -39,7 +40,7 @@ export default function AppShell() {
   return (
     <div className="nv-app">
       <header className="nv-titlebar">
-        <button className="nv-brand" onClick={openPalette} title={`${t.app.name} — Ctrl+K`}>
+        <button className="nv-brand" onClick={openPalette} title={`${t.app.name} — ${modShortcut}`}>
           <Icon name="compass" size={18} />
           <span className="nv-brand-name">{t.app.name}</span>
         </button>

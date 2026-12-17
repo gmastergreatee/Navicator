@@ -14,6 +14,7 @@ import {
   testConnection,
   useApp,
 } from "../state/store";
+import { withShortcut } from "../util/platform";
 import { Icon } from "./icons";
 
 export default function Sidebar() {
@@ -56,7 +57,7 @@ export default function Sidebar() {
       </div>
 
       {state.connections.length === 0 && (
-        <p className="nv-sidebar-empty">{t.connections.empty}</p>
+        <p className="nv-sidebar-empty">{withShortcut(t.connections.empty)}</p>
       )}
 
       <ul className="nv-conn-list">

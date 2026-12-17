@@ -8,11 +8,17 @@ export const en = {
     name: "Navicator",
     tagline: "Free, customizable database administration",
   },
+  shortcuts: {
+    // Platform-aware modifier label; `{shortcut}` is substituted into prose
+    // strings by src/util/platform.ts (modShortcut).
+    palette: "Ctrl+K",
+    paletteMac: "⌘K",
+  },
   connections: {
     title: "Connections",
     add: "New connection",
     edit: "Edit connection",
-    empty: "No connections yet. Press Ctrl+K and choose “New connection”.",
+    empty: "No connections yet. Press {shortcut} and choose “New connection”.",
     test: "Test connection",
     testing: "Testing…",
     testSaved: "Tested — connection saved",
@@ -27,7 +33,7 @@ export const en = {
     lastTest: "Last test",
     hasPassword: "Password stored",
     noPassword: "No password",
-    countHint: "saved connection(s) — pick one from the sidebar or press Ctrl+K.",
+    countHint: "saved connection(s) — pick one from the sidebar or press {shortcut}.",
   },
   form: {
     name: "Name",

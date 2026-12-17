@@ -5,6 +5,7 @@
 
 import { en as t } from "../i18n/en";
 import { openManager, openPalette, openSettings, useApp } from "../state/store";
+import { modShortcut, withShortcut } from "../util/platform";
 import { Icon } from "./icons";
 
 export default function Welcome() {
@@ -24,7 +25,7 @@ export default function Welcome() {
           <Icon name="plus" /> {t.connections.add}
         </button>
         <button className="nv-btn" onClick={openPalette}>
-          <Icon name="command" /> Ctrl+K
+          {modShortcut}
         </button>
         <button className="nv-btn" onClick={openSettings}>
           <Icon name="settings" /> {t.settings.title}
@@ -33,7 +34,7 @@ export default function Welcome() {
 
       {state.connections.length > 0 && (
         <p className="nv-muted nv-hint">
-          {state.connections.length} {t.connections.countHint}
+          {state.connections.length} {withShortcut(t.connections.countHint)}
         </p>
       )}
     </div>

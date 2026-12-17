@@ -24,6 +24,8 @@ interface PaletteItem {
   section: "connections" | "modes" | "themes" | "commands";
   label: string;
   icon: IconName;
+  /** Optional color dot rendered in place of the icon (theme rows). */
+  swatch?: string;
   run: () => void;
 }
 
@@ -83,6 +85,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         section: "themes",
         label: `${t.palette.themes}: ${theme.name}`,
         icon: "palette",
+        swatch: theme.dark.accent,
         run: () => void setThemeBase(theme.id),
       });
     }
@@ -162,7 +165,16 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
                       onClick={() => runItem(item)}
                       onMouseEnter={() => setActive(index)}
                     >
-                      <Icon name={item.icon} /> {item.label}
+                      {item.swatch ? (
+                        <span
+                          className="nv-palette-swatch"
+                          style={{ background: item.swatch }}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Icon name={item.icon} />
+                      )}
+                      {item.label}
                     </button>
                   );
                 })}
