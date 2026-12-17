@@ -1,0 +1,427 @@
+//! Engine-neutral types shared by the driver layer and the command layer.
+//!
+//! Rule (architecture.md): **no relational vocabulary here.** The command
+//! layer and the frontend speak only in `RowSet`, `TreeNode`, and
+//! `Capabilities`; engine-specific concepts (table, schema, collection) are
+//! encoded in `TreeNode::kind` strings, never in type names.
+
+use serde::{Deserialize, Serialize};
+
+/// Bumped when the shape of [`ConnectionConfig`] changes in a way older
+/// builds cannot read. The storage layer persists it per connection;
+/// [`ConnectionConfig::validate`] rejects configs from a future schema.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
+/// What an engine can do. The UI adapts to these flags — if `sql_editor` is
+/// false the editor tab hides, if `crud_grid` is false grids open read-only.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Free-form query execution.
+    pub sql_editor: bool,
+    /// Object tree (databases / tables / ...).
+    pub catalog_browser: bool,
+    /// Editable data grid.
+    pub crud_grid: bool,
+    /// Relation graphs.
+    pub er_diagrams: bool,
+    /// Explicit transaction control.
+    pub transactions: bool,
+    /// Bulk import (large row sets).
+    pub bulk_import: bool,
+    /// Multi-statement scripts.
+    pub batch_execution: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Query types
+// ---------------------------------------------------------------------------
+
+/// A request to execute something and get generic results back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QueryRequest {
+    /// The SQL (relational engines) or equivalent (other engines).
+    pub sql: String,
+    /// Positional parameters bound as `@P1`, `@P2`, ... Values are JSON
+    /// scalars (null / bool / number / string); drivers map them to engine
+    /// parameters. Empty is the common ad-hoc case.
+    pub params: Vec<serde_json::Value>,
+}
+
+impl QueryRequest {
+    /// Convenience for plain, parameter-less batches (the editor path).
+    pub fn sql(sql: impl Into<String>) -> Self {
+        Self { sql: sql.into(), params: Vec::new() }
+    }
+}
+
+/// Column metadata for one result set. `type_tag` is the engine-native type
+/// name (e.g. `NVarchar`, `Intn`) and is display-only — never used for logic.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ColumnMeta {
+    pub name: String,
+    pub type_tag: String,
+}
+
+/// Generic result: columns + rows of JSON values. Relational engines map
+/// columns 1:1; document stores synthesize columns; KV stores return pairs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RowSet {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+}
+
+// ---------------------------------------------------------------------------
+// Tree types
+// ---------------------------------------------------------------------------
+
+/// Opaque node identifier. Engines encode their own path structure inside the
+/// string; the frontend treats it as an opaque key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(transparent)]
+pub struct NodeId(pub String);
+
+impl NodeId {
+    /// The synthetic root of every engine's tree.
+    pub fn root() -> Self {
+        Self(String::new())
+    }
+
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A generic tree node. The frontend renders any tree the backend produces.
+///
+/// NOTE: `has_children` replaces an eager `children` list — trees load lazily
+/// on expand, and the frontend draws an expander from this flag.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TreeNode {
+    pub id: NodeId,
+    /// Engine-defined category: `database` | `schema` | `table` | ...
+    pub kind: String,
+    pub label: String,
+    /// Whether expanding this node should fetch children.
+    pub has_children: bool,
+    /// Engine-specific extras (icons, badges, counts...).
+    pub meta: serde_json::Map<String, serde_json::Value>,
+}
+
+impl TreeNode {
+    /// Build a leaf-less node with empty meta.
+    pub fn new(id: NodeId, kind: impl Into<String>, label: impl Into<String>, has_children: bool) -> Self {
+        Self {
+            id,
+            kind: kind.into(),
+            label: label.into(),
+            has_children,
+            meta: serde_json::Map::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Connection config (engine-tagged, versioned — architecture.md)
+// ---------------------------------------------------------------------------
+
+/// Engine-tagged, versioned connection configuration. Adding an engine later
+/// adds a variant; existing configs keep deserializing unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "engine", rename_all = "lowercase")]
+pub enum ConnectionConfig {
+    /// SQL Server / Azure SQL via tiberius (M0-validated path).
+    Mssql {
+        /// Config schema version; must be <= [`CONFIG_SCHEMA_VERSION`].
+        version: u32,
+        /// Hostname or IP. Required even for named pipes (login packet).
+        host: String,
+        /// TCP port. None = default (1433, or SQL Browser for instances).
+        port: Option<u16>,
+        /// Named instance (e.g. `SQLEXPRESS`). None = default instance.
+        instance: Option<String>,
+        /// Initial database. None = server default.
+        database: Option<String>,
+        auth: MssqlAuth,
+        tls: MssqlTls,
+        transport: Transport,
+        /// Query timeout in seconds. None = off (M0 policy: generous/off
+        /// default; on timeout the connection is discarded, never reused).
+        query_timeout_secs: Option<u64>,
+        /// `application_name` sent in the login packet.
+        application_name: String,
+    },
+}
+
+impl ConnectionConfig {
+    /// Engine tag, for storage columns and registry lookup.
+    pub fn engine(&self) -> &'static str {
+        match self {
+            ConnectionConfig::Mssql { .. } => "mssql",
+        }
+    }
+
+    /// Named-pipe path implied by this config (SQL Server only). Derived per
+    /// M0: instances use `\\.\pipe\MSSQL$<instance>\sql\query`, the default
+    /// instance `\\.\pipe\sql\query`.
+    pub fn pipe_name(&self) -> Option<String> {
+        match self {
+            ConnectionConfig::Mssql { instance, .. } => Some(pipe_name_for(instance.as_deref())),
+        }
+    }
+
+    /// Validate the config; collects ALL problems so the UI can show them at
+    /// once. Pure function — no filesystem or network access (path existence
+    /// is checked at connect time).
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        match self {
+            ConnectionConfig::Mssql {
+                version,
+                host,
+                port,
+                instance,
+                database,
+                auth,
+                tls,
+                query_timeout_secs,
+                ..
+            } => {
+                let mut errs = Vec::new();
+
+                if *version > CONFIG_SCHEMA_VERSION {
+                    errs.push(format!(
+                        "config version {version} is newer than this app supports (max {CONFIG_SCHEMA_VERSION})"
+                    ));
+                }
+                if host.trim().is_empty() {
+                    errs.push("host is required".into());
+                }
+                if port.is_some_and(|p| p == 0) {
+                    errs.push("port must be 1-65535".into());
+                }
+                if let Some(inst) = instance {
+                    let t = inst.trim();
+                    if t.is_empty() {
+                        errs.push("instance must not be empty (clear it for the default instance)".into());
+                    } else if t.contains('\\') || t.contains('/') {
+                        errs.push("instance must not contain '\\' or '/'".into());
+                    }
+                }
+                if let Some(db) = database && db.trim().is_empty() {
+                    errs.push("database must not be empty (clear it for the server default)".into());
+                }
+                if let MssqlAuth::SqlServer { user, .. } = auth && user.trim().is_empty() {
+                    errs.push("SQL auth requires a user name".into());
+                }
+                if let Some(ca) = &tls.ca_file {
+                    if ca.trim().is_empty() {
+                        errs.push("CA file path must not be empty".into());
+                    } else if !tls.encrypt {
+                        errs.push("CA file requires encryption to be enabled".into());
+                    }
+                }
+                if query_timeout_secs.is_some_and(|t| t == 0) {
+                    errs.push("query timeout must be >= 1 second or unset (None = off)".into());
+                }
+
+                if errs.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errs)
+                }
+            }
+        }
+    }
+}
+
+/// SQL Server authentication mode. `Windows` = current Windows identity
+/// (tiberius `AuthMethod::Integrated`). The password on `SqlServer` is filled
+/// in from the secret store by the caller — the storage layer never persists
+/// it in the DB (architecture.md security model).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum MssqlAuth {
+    SqlServer { user: String, password: String },
+    Windows,
+}
+
+/// TLS settings. Defaults suit a local self-signed dev server (M0 gotcha #9):
+/// encryption on, certificate trusted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MssqlTls {
+    pub encrypt: bool,
+    /// Accept any server certificate (self-signed dev servers).
+    pub trust_cert: bool,
+    /// Optional CA file / bundle path. Requires `encrypt`.
+    pub ca_file: Option<String>,
+}
+
+impl Default for MssqlTls {
+    fn default() -> Self {
+        Self { encrypt: true, trust_cert: true, ca_file: None }
+    }
+}
+
+/// How to reach the server. Named pipes exist for servers with TCP disabled
+/// (M0 gotcha #11); the pipe name is derived from the instance.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Transport {
+    #[default]
+    Tcp,
+    NamedPipe,
+}
+
+/// Derive the default-instance or named-instance pipe path.
+pub fn pipe_name_for(instance: Option<&str>) -> String {
+    match instance.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(inst) => format!(r"\\.\pipe\MSSQL${inst}\sql\query"),
+        None => r"\\.\pipe\sql\query".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> ConnectionConfig {
+        ConnectionConfig::Mssql {
+            version: CONFIG_SCHEMA_VERSION,
+            host: "localhost".to_owned(),
+            port: None,
+            instance: None,
+            database: None,
+            auth: MssqlAuth::Windows,
+            tls: MssqlTls::default(),
+            transport: Transport::Tcp,
+            query_timeout_secs: None,
+            application_name: "Navicator".to_owned(),
+        }
+    }
+
+    #[test]
+    fn validate_minimal_config_passes() {
+        assert_eq!(valid().validate(), Ok(()));
+    }
+
+    #[test]
+    fn validate_collects_all_errors_at_once() {
+        let cfg = ConnectionConfig::Mssql {
+            version: CONFIG_SCHEMA_VERSION + 1, // future schema
+            host: "   ".to_owned(),             // whitespace-only
+            port: Some(0),                      // out of range
+            instance: Some(" ".to_owned()),     // whitespace-only
+            database: Some(" ".to_owned()),     // whitespace-only
+            auth: MssqlAuth::SqlServer {
+                user: " ".to_owned(),
+                password: String::new(),
+            },
+            tls: MssqlTls {
+                encrypt: false,
+                trust_cert: false,
+                ca_file: Some("ca.pem".to_owned()), // needs encryption
+            },
+            transport: Transport::Tcp,
+            query_timeout_secs: Some(0), // must be >= 1 or None
+            application_name: "Navicator".to_owned(),
+        };
+        let errs = cfg.validate().expect_err("should fail");
+        // Every problem is reported in one pass (UI shows them all at once).
+        assert_eq!(errs.len(), 8, "expected 8 errors, got {errs:?}");
+    }
+
+    #[test]
+    fn validate_instance_rejects_path_separators() {
+        let mut cfg = valid();
+        // Direct destructuring: the single-variant enum makes the pattern
+        // irrefutable (no `if let` needed).
+        let ConnectionConfig::Mssql { instance, .. } = &mut cfg;
+        *instance = Some(r"srv\inst".to_owned());
+        let errs = cfg.validate().expect_err("should fail");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains('\\'));
+
+        let ConnectionConfig::Mssql { instance, .. } = &mut cfg;
+        *instance = Some("inst/name".to_owned());
+        let errs = cfg.validate().expect_err("should fail");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains('/'));
+    }
+
+    #[test]
+    fn validate_ca_file_requires_encryption() {
+        let mut cfg = valid();
+        let ConnectionConfig::Mssql { tls, .. } = &mut cfg;
+        tls.ca_file = Some("ca.pem".to_owned()); // encrypt defaults true
+        assert_eq!(cfg.validate(), Ok(()));
+
+        let ConnectionConfig::Mssql { tls, .. } = &mut cfg;
+        tls.encrypt = false;
+        let errs = cfg.validate().expect_err("should fail");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("encryption"));
+    }
+
+    #[test]
+    fn serde_roundtrip_and_engine_tag() {
+        let cfg = valid();
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        // Engine-tagged discriminator, lowercase (storage column + registry).
+        assert!(json.contains(r#""engine":"mssql""#), "{json}");
+        let back: ConnectionConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, cfg);
+        assert_eq!(back.engine(), "mssql");
+    }
+
+    #[test]
+    fn mssql_config_variant_is_struct_tagged() {
+        // Internal tagging with struct variants: every field must survive a
+        // JSON round-trip (the storage layer persists this shape).
+        let cfg = ConnectionConfig::Mssql {
+            version: CONFIG_SCHEMA_VERSION,
+            host: "srv".to_owned(),
+            port: Some(14330),
+            instance: Some("SQLEXPRESS".to_owned()),
+            database: Some("master".to_owned()),
+            auth: MssqlAuth::SqlServer {
+                user: "sa".to_owned(),
+                password: "s3cret".to_owned(),
+            },
+            tls: MssqlTls {
+                encrypt: true,
+                trust_cert: true,
+                ca_file: Some("ca.pem".to_owned()),
+            },
+            transport: Transport::NamedPipe,
+            query_timeout_secs: Some(60),
+            application_name: "Navicator".to_owned(),
+        };
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let back: ConnectionConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, cfg);
+        assert_eq!(
+            back.pipe_name().as_deref(),
+            Some(r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query")
+        );
+    }
+
+    #[test]
+    fn node_id_basics() {
+        let root = NodeId::root();
+        assert!(root.is_root());
+        assert_eq!(root.as_str(), "");
+        let id = NodeId::new("db:master");
+        assert!(!id.is_root());
+        assert_eq!(id.as_str(), "db:master");
+        // Transparent serde: serializes as the bare string.
+        let json = serde_json::to_string(&id).expect("serialize");
+        assert_eq!(json, r#""db:master""#);
+    }
+}

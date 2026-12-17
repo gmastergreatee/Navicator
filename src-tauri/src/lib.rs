@@ -1,3 +1,10 @@
+//! Navicator — free, open-source, customizable database administration tool.
+//!
+//! M1: the driver layer (engine-neutral traits + SQL Server implementation).
+//! Storage (rusqlite) and the Tauri command layer build on top of it.
+
+pub mod driver;
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {

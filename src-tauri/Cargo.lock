@@ -2032,12 +2032,14 @@ dependencies = [
 name = "navicator"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "futures-util",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
+ "thiserror 2.0.21",
  "tiberius",
  "tokio",
  "tokio-util",
@@ -3668,6 +3670,8 @@ dependencies = [
  "secrecy",
  "thiserror 2.0.21",
  "tiberius-macros",
+ "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
  "winauth",
