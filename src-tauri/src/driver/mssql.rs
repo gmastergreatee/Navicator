@@ -540,6 +540,48 @@ impl MssqlSession {
         Ok(out)
     }
 
+    /// Schema-listing SQL for `db`. Pure: the `USE` prefix comes from
+    /// [`use_target`], which already carries the keyword — call sites must
+    /// interpolate it directly and never prepend another `USE` (that yields
+    /// `USE USE [db];` and Msg 156). Pinned by `schemas_sql_has_single_use`.
+    fn schemas_sql(db: &str, include_system: bool) -> String {
+        let mut sql = format!("{} SELECT name FROM sys.schemas", use_target(db));
+        if !include_system {
+            sql.push_str(" WHERE name NOT IN ('sys', 'information_schema')");
+        }
+        sql.push_str(" ORDER BY name");
+        sql
+    }
+
+    /// Foreign-key introspection SQL for `db` — identical in child browsing
+    /// and DDL composition, so it lives here once. Pure: the `USE` prefix
+    /// comes from `use_target` (single-`USE` contract, see `schemas_sql`).
+    /// The referential-action descriptors on `sys.foreign_keys` are
+    /// `delete_referential_action_desc` / `update_referential_action_desc`
+    /// — NOT `delete_desc`/`update_desc` (Msg 207 otherwise). Column order
+    /// is pinned by `group_fks`; the exact names by
+    /// `fk_sql_matches_catalog_columns`.
+    fn fk_sql(db: &str) -> String {
+        format!(
+            "{} \
+             SELECT fk.name, rs.name, rt.name, pc.name, rc.name, \
+                    fk.delete_referential_action_desc, \
+                    fk.update_referential_action_desc \
+             FROM sys.foreign_keys fk \
+             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
+             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
+             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
+             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
+               AND pc.column_id = fkc.parent_column_id \
+             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
+               AND rc.column_id = fkc.referenced_column_id \
+             WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
+             ORDER BY fk.name, fkc.constraint_column_id",
+            use_target(db)
+        )
+    }
+
     /// Database level: schemas. `]` is escaped so a database name containing
     /// it cannot break out of the bracket-quoted identifier. When
     /// `!include_system`, `sys` and `information_schema` are hidden
@@ -549,11 +591,7 @@ impl MssqlSession {
         if db.is_empty() {
             return Err(DriverError::Config("empty database name in node id".into()));
         }
-        let mut sql = format!("USE {}; SELECT name FROM sys.schemas", use_target(db));
-        if !opts.include_system {
-            sql.push_str(" WHERE name NOT IN ('sys', 'information_schema')");
-        }
-        sql.push_str(" ORDER BY name");
+        let sql = Self::schemas_sql(db, opts.include_system);
 
         let mut out = Vec::new();
         for set in self.query(&QueryRequest::sql(sql)).await? {
@@ -575,7 +613,7 @@ impl MssqlSession {
             return Err(DriverError::Config("empty database or schema name in node id".into()));
         }
         let mut sql = format!(
-            "USE {}; SELECT o.name, \
+            "{} SELECT o.name, \
              CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' \
                   WHEN 'P' THEN 'procedure' ELSE 'function' END AS kind \
              FROM sys.objects o \
@@ -641,7 +679,7 @@ impl MssqlSession {
 
         // -- columns ---------------------------------------------------------
         let col_sql = format!(
-            "USE {}; \
+            "{} \
              SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
                     c.is_nullable, c.is_identity, c.is_computed, \
                     cc.definition, cc.is_persisted, dc.definition, \
@@ -663,7 +701,7 @@ impl MssqlSession {
 
         // -- indexes + their parts (grouped client-side by index name) -------
         let ix_sql = format!(
-            "USE {}; \
+            "{} \
              SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key, \
                     i.is_unique_constraint, i.filter_definition, kc.is_enforced, \
                     col.name, ic.key_ordinal, ic.is_included_column \
@@ -683,24 +721,7 @@ impl MssqlSession {
         let ix_req = QueryRequest { sql: ix_sql, params: params.clone() };
 
         // -- foreign keys (column pairs grouped client-side by FK name) ------
-        let fk_sql = format!(
-            "USE {}; \
-             SELECT fk.name, rs.name, rt.name, pc.name, rc.name, \
-                    fk.delete_desc, fk.update_desc \
-             FROM sys.foreign_keys fk \
-             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
-             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
-             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
-             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
-             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
-               AND pc.column_id = fkc.parent_column_id \
-             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
-               AND rc.column_id = fkc.referenced_column_id \
-             WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
-             ORDER BY fk.name, fkc.constraint_column_id",
-            use_target(db)
-        );
-        let fk_req = QueryRequest { sql: fk_sql, params };
+        let fk_req = QueryRequest { sql: Self::fk_sql(db), params };
 
         // Columns.
         let mut out = Vec::new();
@@ -755,7 +776,7 @@ impl MssqlSession {
         ];
 
         let col_sql = format!(
-            "USE {}; \
+            "{} \
              SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
                     c.is_nullable, c.is_identity, c.is_computed, \
                     cc.definition, cc.is_persisted, dc.definition, \
@@ -789,7 +810,7 @@ impl MssqlSession {
         }
 
         let ix_sql = format!(
-            "USE {}; \
+            "{} \
              SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key, \
                     i.is_unique_constraint, i.filter_definition, kc.is_enforced, \
                     col.name, ic.key_ordinal, ic.is_included_column \
@@ -817,23 +838,7 @@ impl MssqlSession {
         }
         let indexes = group_index_parts(&ix_rows);
 
-        let fk_sql = format!(
-            "USE {}; \
-             SELECT fk.name, rs.name, rt.name, pc.name, rc.name, \
-                    fk.delete_desc, fk.update_desc \
-             FROM sys.foreign_keys fk \
-             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
-             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
-             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
-             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
-             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
-               AND pc.column_id = fkc.parent_column_id \
-             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
-               AND rc.column_id = fkc.referenced_column_id \
-             WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
-             ORDER BY fk.name, fkc.constraint_column_id",
-            use_target(db)
-        );
+        let fk_sql = Self::fk_sql(db);
         let mut fk_rows: Vec<Vec<serde_json::Value>> = Vec::new();
         for set in self
             .query(&QueryRequest { sql: fk_sql, params })
@@ -857,7 +862,7 @@ impl MssqlSession {
         type_filter: &str,
     ) -> DriverResult<String> {
         let sql = format!(
-            "USE {}; \
+            "{} \
              SELECT m.definition \
              FROM sys.sql_modules m \
              JOIN sys.objects o ON o.object_id = m.object_id \
@@ -885,6 +890,8 @@ impl MssqlSession {
 
 /// `USE [db];` batch prefix with `]` doubled. Every catalog/DDL query carries
 /// it so the session's default database (often `master`) cannot leak in.
+/// The keyword is part of the prefix: call sites interpolate it directly
+/// (`format!("{} SELECT ...", use_target(db))`), never `format!("USE {}; ...")`.
 fn use_target(db: &str) -> String {
     format!("USE [{}];", db.replace(']', "]]"))
 }
@@ -1022,10 +1029,11 @@ fn group_index_parts(rows: &[Vec<serde_json::Value>]) -> Vec<IndexInfo> {
         .collect()
 }
 
-/// Fixed column order of the FK introspection query:
+/// Fixed column order of the FK introspection query (see `fk_sql`):
 /// 0 fk_name, 1 ref_schema, 2 ref_table, 3 parent_col, 4 ref_col,
-/// 5 delete_desc, 6 update_desc. Rows ordered by (fk name, constraint
-/// column id); column pairs stay parallel.
+/// 5 delete_referential_action_desc, 6 update_referential_action_desc.
+/// Rows ordered by (fk name, constraint column id); column pairs stay
+/// parallel.
 fn group_fks(rows: &[Vec<serde_json::Value>]) -> Vec<FkInfo> {
     let mut order: Vec<String> = Vec::new();
     let mut map: std::collections::HashMap<String, FkInfo> = std::collections::HashMap::new();
@@ -2140,6 +2148,56 @@ mod tests {
         assert_eq!(ddl_batch_prefix("we]db"), "USE [we]]db];\nGO\n");
     }
 
+    #[test]
+    fn schemas_sql_has_single_use() {
+        // Regression (live Msg 156): the catalog format strings used to
+        // prepend a second `USE` in front of `use_target`, which already
+        // yields `USE [db];` — the batch became `USE USE [db]; ...` and the
+        // server rejected it at line 1.
+        let sql = MssqlSession::schemas_sql("TestDb", false);
+        assert!(
+            sql.starts_with("USE [TestDb]; SELECT name FROM sys.schemas"),
+            "{sql}"
+        );
+        assert_eq!(sql.matches("USE ").count(), 1, "{sql}");
+        assert!(sql.contains("WHERE name NOT IN ('sys', 'information_schema')"));
+        assert!(sql.ends_with("ORDER BY name"));
+        // include_system drops the WHERE clause; `]` still doubles.
+        let all = MssqlSession::schemas_sql("we]db", true);
+        assert!(
+            all.starts_with("USE [we]]db]; SELECT name FROM sys.schemas"),
+            "{all}"
+        );
+        assert!(!all.contains("WHERE name NOT IN"), "{all}");
+        assert_eq!(all.matches("USE ").count(), 1, "{all}");
+    }
+
+    #[test]
+    fn fk_sql_matches_catalog_columns() {
+        // Regression (live Msg 207): the FK introspection selected
+        // `fk.delete_desc` / `fk.update_desc`, but sys.foreign_keys exposes
+        // the descriptors as delete_referential_action_desc /
+        // update_referential_action_desc. Both child-browse and DDL run this
+        // SQL, so EVERY table expansion failed on any server — pin the exact
+        // names so a rename can never silently regress again.
+        let sql = MssqlSession::fk_sql("TestDb");
+        assert!(
+            sql.contains("fk.delete_referential_action_desc"),
+            "{sql}"
+        );
+        assert!(sql.contains("fk.update_referential_action_desc"), "{sql}");
+        assert!(!sql.contains("fk.delete_desc"), "{sql}");
+        assert!(!sql.contains("fk.update_desc"), "{sql}");
+        assert!(sql.starts_with("USE [TestDb]; SELECT fk.name"), "{sql}");
+        assert_eq!(sql.matches("USE ").count(), 1, "{sql}");
+        // `]` in the database name still doubles (use_target contract).
+        let weird = MssqlSession::fk_sql("we]db");
+        assert!(
+            weird.starts_with("USE [we]]db]; SELECT fk.name"),
+            "{weird}"
+        );
+    }
+
     // -- M2: render_type ------------------------------------------------------
 
     #[test]
@@ -2845,6 +2903,69 @@ mod tests {
     // -- browse id conventions ------------------------------------------------
 
     // -- adversarial: closed / never-opened sessions ------------------------
+
+    /// End-to-end browse/DDL over a real server. Set `NAVIGATOR_LIVE_HOST`
+    /// (optionally `NAVIGATOR_LIVE_INSTANCE`, `NAVIGATOR_LIVE_DB`) to run;
+    /// otherwise the test returns immediately so the suite stays green on
+    /// machines without SQL Server. Pins the whole catalog path against a
+    /// real engine — the `USE`-prefix regression above was invisible offline.
+    #[tokio::test]
+    async fn live_browse_and_ddl_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        let roots = session
+            .browse(NodeId::root(), &BrowseOptions::default())
+            .await
+            .expect("root browse");
+        assert!(roots.iter().any(|n| n.kind == "database"), "roots: {roots:?}");
+
+        let schemas = session
+            .browse(NodeId::new(format!("db:{db}")), &BrowseOptions::default())
+            .await
+            .expect("schema browse");
+        assert!(!schemas.is_empty(), "no schemas listed for '{db}'");
+
+        let objs = session
+            .browse(
+                NodeId::new(format!("schema:{db}:dbo")),
+                &BrowseOptions { include_system: true },
+            )
+            .await
+            .expect("object browse");
+        if let Some(table) = objs.iter().find(|n| n.kind == "table") {
+            let kids = session
+                .browse(NodeId::new(table.id.as_str()), &BrowseOptions::default())
+                .await
+                .expect("children browse");
+            assert!(
+                kids.iter().any(|n| n.kind == "column"),
+                "children of '{}': {kids:?}",
+                table.label
+            );
+            let ddl = session
+                .ddl(NodeId::new(table.id.as_str()))
+                .await
+                .expect("table ddl");
+            assert!(ddl.contains("CREATE TABLE"), "{ddl}");
+        }
+
+        session.close().await.expect("close");
+    }
 
     #[tokio::test]
     async fn closed_session_errors_cleanly() {
