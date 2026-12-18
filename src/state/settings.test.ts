@@ -166,3 +166,33 @@ describe("mergeSettings — sidebarCollapsed", () => {
     expect(m.sidebarCollapsed).toEqual({ minimal: true, normal: true });
   });
 });
+
+describe("mergeSettings — showSystemObjects (M2)", () => {
+  it("the default is off (matches the backend BrowseOptions default)", () => {
+    expect(DEFAULT_SETTINGS.showSystemObjects).toBe(false);
+    expect(mergeSettings(null).showSystemObjects).toBe(false);
+    expect(mergeSettings({}).showSystemObjects).toBe(false);
+  });
+
+  it("a real boolean wins in both directions", () => {
+    expect(mergeSettings({ showSystemObjects: true }).showSystemObjects).toBe(true);
+    expect(mergeSettings({ showSystemObjects: false }).showSystemObjects).toBe(false);
+  });
+
+  it("non-boolean garbage falls back to the default (never throws)", () => {
+    expect(mergeSettings({ showSystemObjects: "yes" }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: "false" }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: 1 }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: 0 }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: null }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: [] }).showSystemObjects).toBe(false);
+    expect(mergeSettings({ showSystemObjects: {} }).showSystemObjects).toBe(false);
+  });
+
+  it("it does not disturb the other fields of a partially valid document", () => {
+    const m = mergeSettings({ mode: "advanced", showSystemObjects: true });
+    expect(m.mode).toBe("advanced");
+    expect(m.showSystemObjects).toBe(true);
+    expect(m.motion).toBe(DEFAULT_SETTINGS.motion);
+  });
+});

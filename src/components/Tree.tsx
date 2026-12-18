@@ -1,0 +1,282 @@
+/**
+ * Generic lazy schema tree (M2). Renders one connection's tree as a FLAT
+ * `<ul role="tree">` of visible rows — children are fetched on first expand
+ * (store `toggleNode`) and cached until an explicit refresh. The first
+ * segment of every node id is the literal kind, so ids are opaque here.
+ *
+ * Keyboard contract: ↑/↓ move focus, → expand-or-first-child, ←
+ * collapse-or-parent, Enter selects, Space toggles-if-children-else-selects.
+ * Mouse: click selects, double-click toggles, the caret toggles AND selects.
+ *
+ * Pseudo-rows (non-treeitem `<li>`s) surface per-parent loading and
+ * error+retry WITHOUT evicting cached children: a failed refresh keeps the
+ * stale subtree and adds an error row under the parent.
+ */
+
+import { useRef, type KeyboardEvent } from "react";
+import type { TreeNode } from "../api";
+import { en as t } from "../i18n/en";
+import {
+  refreshConnection,
+  refreshNode,
+  selectNode,
+  toggleNode,
+  useApp,
+} from "../state/store";
+import { copyText } from "../util/clipboard";
+import { Icon, kindIcon } from "./icons";
+
+interface FlatRow {
+  node: TreeNode;
+  /** 1-based depth; root children are level 1. */
+  level: number;
+  /** Parent id ("" for root rows) — used by ArrowLeft. */
+  parentId: string;
+}
+
+/** Render list entry: a tree row or a non-interactive note row. */
+type Item =
+  | { kind: "row"; row: FlatRow }
+  | { kind: "note"; note: "loading" | "error"; parentId: string; level: number };
+
+export default function Tree({ connId }: { connId: string }) {
+  const state = useApp();
+  const tree = state.trees[connId];
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+
+  if (!tree) return null;
+
+  // Flatten the visible rows: a node's children appear right after it when
+  // expanded AND cached; loading/error notes sit directly under their
+  // parent. Root-level notes (parentId "") are appended after everything.
+  const items: Item[] = [];
+  const rows: FlatRow[] = [];
+  const walk = (nodes: TreeNode[], level: number, parentId: string): void => {
+    for (const node of nodes) {
+      const row: FlatRow = { node, level, parentId };
+      items.push({ kind: "row", row });
+      rows.push(row);
+      if (!node.has_children) continue;
+      if (tree.loading[node.id] === true && tree.nodes[node.id] === undefined) {
+        items.push({ kind: "note", note: "loading", parentId: node.id, level: level + 1 });
+      }
+      const err = tree.errors[node.id];
+      if (typeof err === "string" && err !== "") {
+        items.push({ kind: "note", note: "error", parentId: node.id, level: level + 1 });
+      }
+      if (tree.expanded[node.id] === true && tree.nodes[node.id] !== undefined) {
+        walk(tree.nodes[node.id], level + 1, node.id);
+      }
+    }
+  };
+  walk(tree.nodes[""] ?? [], 1, "");
+
+  // Root-level loading/error notes (the root "parent" is the connection
+  // itself; there is no row to attach them to).
+  if (tree.loading[""] === true && tree.nodes[""] === undefined) {
+    items.push({ kind: "note", note: "loading", parentId: "", level: 1 });
+  }
+  const rootErr = tree.errors[""];
+  if (typeof rootErr === "string" && rootErr !== "") {
+    items.push({ kind: "note", note: "error", parentId: "", level: 1 });
+  }
+
+  const focusRow = (id: string): void => {
+    rowRefs.current.get(id)?.focus();
+  };
+
+  const selectedId = state.selectedNode?.id ?? null;
+  // Roving tabindex: the selected row owns tabIndex 0; when it is hidden
+  // (its ancestor collapsed) or nothing is selected the first row does;
+  // everything else is -1. The tree must never be left with zero tabbable
+  // rows.
+  const rovingId =
+    selectedId !== null && rows.some((r) => r.node.id === selectedId)
+      ? selectedId
+      : (rows[0]?.node.id ?? null);
+
+  const onRowKeyDown = (e: KeyboardEvent<HTMLLIElement>, row: FlatRow, index: number): void => {
+    const { node } = row;
+    switch (e.key) {
+      case "ArrowDown": {
+        e.preventDefault();
+        const next = rows[index + 1];
+        if (next) focusRow(next.node.id);
+        break;
+      }
+      case "ArrowUp": {
+        e.preventDefault();
+        const prev = rows[index - 1];
+        if (prev) focusRow(prev.node.id);
+        break;
+      }
+      case "ArrowRight": {
+        e.preventDefault();
+        if (!node.has_children) break;
+        if (tree.expanded[node.id] === true) {
+          const kids = tree.nodes[node.id];
+          if (kids !== undefined && kids.length > 0) focusRow(kids[0].id);
+        } else {
+          toggleNode(connId, node);
+        }
+        break;
+      }
+      case "ArrowLeft": {
+        e.preventDefault();
+        if (tree.expanded[node.id] === true) {
+          toggleNode(connId, node);
+        } else if (row.parentId !== "") {
+          focusRow(row.parentId);
+        }
+        break;
+      }
+      case "Enter": {
+        e.preventDefault();
+        selectNode(node);
+        break;
+      }
+      case " ": {
+        e.preventDefault();
+        if (node.has_children) toggleNode(connId, node);
+        else selectNode(node);
+        break;
+      }
+      default:
+        break;
+    }
+  };
+
+  const retryNote = (parentId: string): void => {
+    if (parentId === "") void refreshConnection(connId);
+    else void refreshNode(connId, parentId);
+  };
+
+  return (
+    <ul
+      className="nv-tree"
+      role="tree"
+      aria-label={`${t.tree.title}: ${
+        state.connections.find((c) => c.id === connId)?.name ?? connId
+      }`}
+    >
+      {items.map((item) => {
+        if (item.kind === "note") {
+          const indent = { paddingLeft: `${(item.level - 1) * 16 + 24}px` };
+          if (item.note === "loading") {
+            return (
+              <li key={`note-loading-${item.parentId}`} className="nv-tree-note" style={indent}>
+                {t.tree.loading}
+              </li>
+            );
+          }
+          return (
+            <li key={`note-error-${item.parentId}`} className="nv-tree-note error" style={indent}>
+              <Icon name="alert" size={12} />
+              <span className="nv-tree-note-text">{tree.errors[item.parentId]}</span>
+              <button className="nv-btn sm" onClick={() => retryNote(item.parentId)}>
+                {t.tree.retry}
+              </button>
+            </li>
+          );
+        }
+
+        const { row } = item;
+        const { node } = row;
+        const expanded = node.has_children && tree.expanded[node.id] === true;
+        const selected = selectedId === node.id;
+        const qname =
+          (node.kind === "table" || node.kind === "view") &&
+          typeof node.meta.qualified_name === "string"
+            ? (node.meta.qualified_name as string)
+            : null;
+
+        return (
+          <li
+            key={node.id}
+            ref={(el) => {
+              if (el) rowRefs.current.set(node.id, el);
+              else rowRefs.current.delete(node.id);
+            }}
+            role="treeitem"
+            aria-level={row.level}
+            aria-expanded={node.has_children ? expanded : undefined}
+            aria-selected={selected}
+            tabIndex={rovingId === node.id ? 0 : -1}
+            className={selected ? "nv-tree-row selected" : "nv-tree-row"}
+            style={{ paddingLeft: `${(row.level - 1) * 16}px` }}
+            onClick={() => selectNode(node)}
+            onDoubleClick={() => {
+              if (node.has_children) toggleNode(connId, node);
+            }}
+            onKeyDown={(e) => onRowKeyDown(e, row, rows.indexOf(row))}
+          >
+            {node.has_children ? (
+              <button
+                className={expanded ? "nv-tree-caret open" : "nv-tree-caret"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectNode(node);
+                  toggleNode(connId, node);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title={expanded ? t.tree.collapse : t.tree.expand}
+                aria-label={expanded ? t.tree.collapse : t.tree.expand}
+                tabIndex={-1}
+              >
+                <Icon name="chevronRight" size={12} />
+              </button>
+            ) : (
+              <span className="nv-tree-caret-spacer" aria-hidden="true" />
+            )}
+            <span className="nv-tree-icon">
+              <Icon name={kindIcon(node.kind)} size={14} />
+            </span>
+            <span className="nv-tree-label">{node.label}</span>
+            <span className="nv-tree-actions">
+              {node.has_children && (
+                <button
+                  className="nv-icon-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void refreshNode(connId, node.id);
+                  }}
+                  title={t.tree.refresh}
+                  aria-label={t.tree.refresh}
+                  tabIndex={-1}
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
+              )}
+              <button
+                className="nv-icon-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void copyText(node.label);
+                }}
+                title={t.tree.copyName}
+                aria-label={t.tree.copyName}
+                tabIndex={-1}
+              >
+                <Icon name="copy" size={12} />
+              </button>
+              {qname !== null && (
+                <button
+                  className="nv-icon-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void copyText(`SELECT TOP 100 * FROM ${qname}`);
+                  }}
+                  title={t.tree.copySelectTop}
+                  aria-label={t.tree.copySelectTop}
+                  tabIndex={-1}
+                >
+                  <Icon name="code" size={12} />
+                </button>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

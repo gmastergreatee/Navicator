@@ -20,6 +20,7 @@ import {
   setThemeBase,
   setThemeVariant,
   setWindowOverride,
+  setShowSystemObjects,
   useApp,
   requestCloseSettings,
   WINDOW_SCOPE,
@@ -166,6 +167,21 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             </div>
+          </section>
+
+          {/* M2: schema browser preference. Persisted only — open trees
+              apply it on the user's next refresh (hint below). */}
+          <section>
+            <h3>{t.settings.schema}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.showSystemObjects}
+                onChange={(e) => void setShowSystemObjects(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.showSystemObjects}
+            </label>
+            <p className="nv-hint">{t.settings.showSystemObjectsHint}</p>
           </section>
 
           <section>

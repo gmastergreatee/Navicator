@@ -1640,3 +1640,154 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-overlay[data-closing] .nv-palette {
   animation: nv-palette-out var(--nv-motion-duration) var(--nv-motion-ease) forwards;
 }
+
+/* --- M2: schema tree ------------------------------------------------------ */
+
+.nv-tree {
+  list-style: none;
+  margin: 2px 0 6px;
+  padding: 0 4px 4px 8px;
+}
+
+.nv-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--nv-radius);
+  font-size: 12px;
+  user-select: none;
+  transition: background var(--nv-transition);
+}
+
+.nv-tree-row:hover {
+  background: color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
+}
+
+.nv-tree-row.selected {
+  background: var(--nv-bg-sunken);
+}
+
+.nv-tree-row:focus-visible {
+  outline: 1px solid var(--nv-accent);
+  outline-offset: -1px;
+}
+
+.nv-tree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--nv-text-faint);
+  cursor: pointer;
+}
+
+.nv-tree-caret svg {
+  transition: transform var(--nv-transition);
+}
+
+.nv-tree-caret.open svg {
+  transform: rotate(90deg);
+}
+
+.nv-tree-caret-spacer {
+  width: 16px;
+  flex: 0 0 auto;
+}
+
+.nv-tree-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--nv-text-faint);
+}
+
+.nv-tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Hover actions: revealed on row hover (and while the row is selected, so
+ * keyboard users can reach them by clicking the row first). */
+.nv-tree-actions {
+  display: none;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.nv-tree-row:hover .nv-tree-actions,
+.nv-tree-row.selected .nv-tree-actions {
+  display: flex;
+}
+
+/* Non-interactive note rows (loading / error+retry) — NOT treeitems. */
+.nv-tree-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--nv-text-faint);
+}
+
+.nv-tree-note.error {
+  color: var(--nv-danger);
+}
+
+.nv-tree-note-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* --- M2: node detail pane ------------------------------------------------- */
+
+.nv-node-kind-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: var(--nv-radius);
+  background: var(--nv-bg-sunken);
+  color: var(--nv-accent);
+}
+
+.nv-node-title {
+  min-width: 0;
+}
+
+.nv-node-title h2 {
+  margin: 0 0 2px;
+}
+
+.nv-ddl-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nv-text-faint);
+}
+
+.nv-ddl-view {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--nv-editor-bg);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  color: var(--nv-editor-caret);
+  font-family: var(--nv-font-editor);
+  font-size: var(--nv-editor-size);
+  white-space: pre;
+}

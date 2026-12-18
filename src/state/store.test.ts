@@ -27,36 +27,47 @@ vi.mock("../theme/engine", () => ({
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
 }));
 
-import type { ConnectionSummary, MssqlConfig } from "../api";
+import type { ConnectionSummary, MssqlConfig, TreeNode } from "../api";
 import { DEFAULT_SETTINGS } from "./settings";
 import { BUILTIN_MODES } from "../theme/modes";
+import type { AppState, TreeState } from "./store";
 import {
   WINDOW_SCOPE,
   applyTheme,
+  bootstrapConnection,
   closeAbout,
   closeManager,
   closePalette,
+  closeSession,
   closeSettings,
   deleteConnection,
+  emptyTreeState,
   loadAll,
+  loadNodeDdl,
+  nodeDdlKey,
   openAbout,
   openManager,
   openPalette,
   openSettings,
+  refreshConnection,
+  refreshNode,
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
   saveConnection,
   saveScheme,
   selectConnection,
+  selectNode,
   selectSidebarCollapsed,
   setMode,
   setMotion,
+  setShowSystemObjects,
   setWindowOverride,
   startSystemWatch,
   store,
   testConfig,
   testConnection,
+  toggleNode,
   toggleSidebarCollapsed,
 } from "./store";
 
@@ -118,6 +129,70 @@ function resetStore(): void {
     settingsClosing: false,
     testResults: {},
     busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+  });
+}
+
+// --- M2 helpers -------------------------------------------------------------
+
+function treeNode(
+  id: string,
+  kind: string,
+  label: string,
+  hasChildren: boolean,
+  meta: Record<string, unknown> = {},
+): TreeNode {
+  return { id, kind, label, has_children: hasChildren, meta };
+}
+
+/** A controllable promise — lets tests interleave in-flight loads. */
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Let pending microtask/macrotask chains settle (fire-and-forget paths). */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+/** Seed one connection with a preloaded root list. `extra` overrides
+ * top-level AppState fields; `treeExtra` overrides the TreeState slots
+ * (nodes/expanded/loading/errors) of the seeded connection. */
+function seedTree(
+  connId: string,
+  roots: TreeNode[],
+  extra: Partial<AppState> = {},
+  treeExtra: Partial<TreeState> = {},
+): void {
+  store.set({
+    connections: [summary(connId, "local")],
+    selectedConnectionId: connId,
+    sessionsOpen: { [connId]: true },
+    trees: {
+      [connId]: {
+        nodes: { "": roots },
+        expanded: {},
+        loading: {},
+        errors: {},
+        ...treeExtra,
+      },
+    },
+    ...extra,
   });
 }
 
@@ -758,5 +833,615 @@ describe("testConfig", () => {
     }
     expect(threw).toBe(true);
     expect(store.getState().busy).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M2: schema browser — sessions, lazy trees, selection, DDL cache
+// ---------------------------------------------------------------------------
+
+describe("M2 schema browser — node ids and helpers", () => {
+  beforeEach(resetStore);
+
+  it("emptyTreeState returns a fresh, empty TreeState every call", () => {
+    const a = emptyTreeState();
+    const b = emptyTreeState();
+    expect(a).toEqual({ nodes: {}, expanded: {}, loading: {}, errors: {} });
+    expect(a).not.toBe(b);
+  });
+
+  it("nodeDdlKey joins connection and node id with a NUL separator", () => {
+    expect(nodeDdlKey("conn1", "db:db_x")).toBe("conn1\u0000db:db_x");
+    // Real ids never contain NUL, so distinct (conn, node) pairs always
+    // produce distinct keys — prefix pruning is unambiguous.
+    expect(nodeDdlKey("c1", "n1")).not.toBe(nodeDdlKey("c2", "n1"));
+    expect(nodeDdlKey("c1", "n1")).not.toBe(nodeDdlKey("c1", "n2"));
+  });
+
+  it("selectNode sets the workspace target and clears with null", () => {
+    const node = treeNode("table:db_test:dbo:Users", "table", "Users", true);
+    selectNode(node);
+    expect(store.getState().selectedNode).toBe(node);
+    selectNode(null);
+    expect(store.getState().selectedNode).toBeNull();
+  });
+});
+
+describe("M2 bootstrapConnection", () => {
+  beforeEach(resetStore);
+
+  it("opens the session once and loads the root, recording success", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    store.set({ connections: [summary("c1", "local")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return roots;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await bootstrapConnection("c1");
+
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "",
+      includeSystem: false,
+    });
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(true);
+    expect(s.trees["c1"].nodes[""]).toEqual(roots);
+    expect(s.trees["c1"].loading[""]).toBe(false);
+    expect(s.trees["c1"].errors[""]).toBeNull();
+  });
+
+  it("is idempotent: an open session with a cached root triggers no calls", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    invokeMock.mockResolvedValue(undefined);
+
+    await bootstrapConnection("c1");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("re-ensures a missing session but does not refetch a cached root", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots, { sessionsOpen: {} });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await bootstrapConnection("c1");
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    expect(store.getState().trees["c1"].nodes[""]).toEqual(roots);
+  });
+
+  it("connect failure lands in the root error slot and never throws", async () => {
+    store.set({ connections: [summary("c1", "local")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") throw new Error("connect boom");
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await expect(bootstrapConnection("c1")).resolves.toBeUndefined();
+
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBeUndefined();
+    expect(s.trees["c1"].errors[""]).toBe("connect boom");
+    expect(s.trees["c1"].nodes[""]).toBeUndefined();
+  });
+});
+
+describe("M2 selectConnection auto-bootstrap", () => {
+  beforeEach(resetStore);
+
+  it("selecting a connection opens its session and loads the root", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    store.set({ connections: [summary("c1", "local"), summary("c2", "other")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return roots;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    selectConnection("c1");
+    await settle();
+
+    expect(store.getState().selectedConnectionId).toBe("c1");
+    expect(store.getState().selectedNode).toBeNull();
+    expect(store.getState().sessionsOpen["c1"]).toBe(true);
+    expect(store.getState().trees["c1"].nodes[""]).toEqual(roots);
+  });
+
+  it("re-selecting the same connection does not refetch", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    store.set({ connections: [summary("c1", "local")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return roots;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    selectConnection("c1");
+    await settle();
+    const afterFirst = invokeMock.mock.calls.length;
+
+    selectConnection("c1");
+    await settle();
+
+    expect(invokeMock.mock.calls.length).toBe(afterFirst);
+  });
+
+  it("selecting null clears selection without bootstrapping", () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)], {
+      selectedNode: treeNode("table:db_test:dbo:Users", "table", "Users", true),
+    });
+    invokeMock.mockResolvedValue(undefined);
+
+    selectConnection(null);
+
+    expect(store.getState().selectedConnectionId).toBeNull();
+    expect(store.getState().selectedNode).toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("M2 toggleNode", () => {
+  beforeEach(resetStore);
+
+  it("expanding lazily fetches children once and records them", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db]);
+    const children = [treeNode("table:db_test:dbo:Users", "table", "Users", true)];
+    invokeMock.mockResolvedValue(children);
+
+    toggleNode("c1", db);
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+    await settle();
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "db:db_test",
+      includeSystem: false,
+    });
+    expect(store.getState().trees["c1"].nodes["db:db_test"]).toEqual(children);
+    expect(store.getState().trees["c1"].loading["db:db_test"]).toBe(false);
+  });
+
+  it("collapse only flips the flag — no fetch, cached children kept", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree(
+      "c1",
+      [db],
+      {},
+      {
+        expanded: { "db:db_test": true },
+        nodes: { "": [db], "db:db_test": [treeNode("table:t", "table", "Users", true)] },
+      },
+    );
+    invokeMock.mockResolvedValue([]);
+
+    toggleNode("c1", db);
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(false);
+    expect(store.getState().trees["c1"].nodes["db:db_test"]).toHaveLength(1);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("re-expanding reuses the cache — the second expand fetches nothing", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db]);
+    invokeMock.mockResolvedValue([]);
+
+    toggleNode("c1", db); // expand → fetch
+    await settle();
+    toggleNode("c1", db); // collapse
+    toggleNode("c1", db); // re-expand → cached, no fetch
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+  });
+
+  it("a leaf node is a no-op", () => {
+    const leaf = treeNode("procedure:db_test:dbo:usp_x", "procedure", "usp_x", false);
+    seedTree("c1", [leaf]);
+    invokeMock.mockResolvedValue([]);
+
+    toggleNode("c1", leaf);
+
+    expect(store.getState().trees["c1"].expanded["procedure:db_test:dbo:usp_x"]).toBeUndefined();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("an unknown connection id is a no-op (no crash, no calls)", () => {
+    invokeMock.mockResolvedValue([]);
+    toggleNode("ghost", treeNode("db:x", "db", "x", true));
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("M2 stale-generation guard", () => {
+  beforeEach(resetStore);
+
+  it("an older in-flight load resolving after a newer one is discarded", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db]);
+    const stale = deferred<TreeNode[]>();
+    const fresh = deferred<TreeNode[]>();
+    invokeMock
+      .mockImplementationOnce(() => stale.promise)
+      .mockImplementationOnce(() => fresh.promise);
+
+    void refreshNode("c1", "db:db_test"); // gen 1 → stale promise
+    void refreshNode("c1", "db:db_test"); // gen 2 → fresh promise
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+
+    fresh.resolve([treeNode("table:new", "table", "fresh", true)]);
+    await settle();
+    stale.resolve([treeNode("table:old", "table", "stale", true)]);
+    await settle();
+
+    // The newer generation's result wins; the older one is dropped.
+    expect(store.getState().trees["c1"].nodes["db:db_test"]).toEqual([
+      treeNode("table:new", "table", "fresh", true),
+    ]);
+    expect(store.getState().trees["c1"].loading["db:db_test"]).toBe(false);
+  });
+
+  it("concurrent loads of DIFFERENT parents on one connection both apply", async () => {
+    const a = treeNode("schema:db_test:dbo", "schema", "dbo", true);
+    const b = treeNode("schema:db_test:guest", "schema", "guest", true);
+    seedTree("c1", [a, b]);
+    invokeMock
+      .mockImplementationOnce(async () => [treeNode("table:x", "table", "X", true)])
+      .mockImplementationOnce(async () => [treeNode("table:y", "table", "Y", true)]);
+
+    await Promise.all([refreshNode("c1", "schema:db_test:dbo"), refreshNode("c1", "schema:db_test:guest")]);
+
+    expect(store.getState().trees["c1"].nodes["schema:db_test:dbo"]).toHaveLength(1);
+    expect(store.getState().trees["c1"].nodes["schema:db_test:guest"]).toHaveLength(1);
+  });
+});
+
+describe("M2 refreshNode", () => {
+  beforeEach(resetStore);
+
+  it("replaces the parent's children and keeps expansion state", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    const oldChild = treeNode("table:db_test:dbo:Old", "table", "Old", true);
+    const newChild = treeNode("table:db_test:dbo:New", "table", "New", true);
+    seedTree(
+      "c1",
+      [db],
+      {},
+      {
+        expanded: { "db:db_test": true },
+        nodes: { "": [db], "db:db_test": [oldChild] },
+      },
+    );
+    invokeMock.mockResolvedValue([newChild]);
+
+    await refreshNode("c1", "db:db_test");
+
+    expect(store.getState().trees["c1"].nodes["db:db_test"]).toEqual([newChild]);
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+    expect(store.getState().trees["c1"].errors["db:db_test"]).toBeNull();
+  });
+
+  it("a failed refresh keeps stale children and surfaces the error", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    const oldChild = treeNode("table:db_test:dbo:Old", "table", "Old", true);
+    seedTree("c1", [db], {}, { nodes: { "": [db], "db:db_test": [oldChild] } });
+    invokeMock.mockRejectedValue(new Error("refresh boom"));
+
+    await refreshNode("c1", "db:db_test");
+
+    expect(store.getState().trees["c1"].nodes["db:db_test"]).toEqual([oldChild]);
+    expect(store.getState().trees["c1"].errors["db:db_test"]).toBe("refresh boom");
+    expect(store.getState().trees["c1"].loading["db:db_test"]).toBe(false);
+  });
+
+  it("with no tree slot for the connection it is a silent no-op", async () => {
+    store.set({ connections: [summary("c1", "local")] });
+    invokeMock.mockResolvedValue([]);
+
+    await refreshNode("c1", "");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("M2 refreshConnection", () => {
+  beforeEach(resetStore);
+
+  it("resets the tree, re-ensures a closed session, and reloads the root", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    const freshRoot = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree(
+      "c1",
+      [db],
+      { sessionsOpen: {} },
+      {
+        expanded: { "db:db_test": true },
+        nodes: { "": [db], "db:db_test": [treeNode("table:gone", "table", "Gone", true)] },
+      },
+    );
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return freshRoot;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await refreshConnection("c1");
+
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(true);
+    expect(s.trees["c1"].nodes[""]).toEqual(freshRoot);
+    expect(s.trees["c1"].expanded).toEqual({}); // full reset — no resurrection
+    expect(s.trees["c1"].nodes["db:db_test"]).toBeUndefined();
+  });
+
+  it("session failure during refresh lands in the root error slot", async () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)], { sessionsOpen: {} });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") throw new Error("connect boom");
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await refreshConnection("c1");
+
+    expect(store.getState().trees["c1"].errors[""]).toBe("connect boom");
+    expect(store.getState().trees["c1"].nodes[""]).toBeUndefined();
+    expect(store.getState().sessionsOpen["c1"]).toBeUndefined();
+  });
+});
+
+describe("M2 closeSession", () => {
+  beforeEach(resetStore);
+
+  it("tears down local state and closes the backend session", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db], {
+      selectedConnectionId: "c1",
+      selectedNode: treeNode("table:db_test:dbo:Users", "table", "Users", true),
+      nodeDdl: { "c1\u0000table:db_test:dbo:Users": "CREATE TABLE ..." },
+      nodeDdlLoading: { "c1\u0000table:db_test:dbo:Users": true },
+      nodeDdlError: { "c1\u0000table:db_test:dbo:Users": "old error" },
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_close") return undefined;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await closeSession("c1");
+
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBeUndefined();
+    expect(s.trees["c1"]).toBeUndefined();
+    expect(Object.keys(s.nodeDdl)).toHaveLength(0);
+    expect(Object.keys(s.nodeDdlLoading)).toHaveLength(0);
+    expect(Object.keys(s.nodeDdlError)).toHaveLength(0);
+    expect(s.selectedNode).toBeNull();
+    expect(invokeMock).toHaveBeenCalledWith("connection_close", { id: "c1" });
+  });
+
+  it("is idempotent: a closed session triggers no backend call", async () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)], { sessionsOpen: {} });
+    invokeMock.mockResolvedValue(undefined);
+
+    await closeSession("c1");
+    await closeSession("c1");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("backend failure is tolerated — local state is already cleared", async () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)]);
+    invokeMock.mockRejectedValue(new Error("close boom"));
+
+    await expect(closeSession("c1")).resolves.toBeUndefined();
+
+    expect(store.getState().trees["c1"]).toBeUndefined();
+    expect(store.getState().sessionsOpen["c1"]).toBeUndefined();
+  });
+
+  it("kills in-flight loads: a late resolve does not resurrect the tree", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db]);
+    const inflight = deferred<TreeNode[]>();
+    invokeMock
+      .mockImplementationOnce(() => inflight.promise) // catalog_browse (child load)
+      .mockImplementationOnce(async () => undefined); // connection_close
+
+    toggleNode("c1", db); // starts the in-flight child load
+    await closeSession("c1");
+    inflight.resolve([treeNode("table:late", "table", "Late", true)]);
+    await settle();
+
+    // The killed generation must not write anything back.
+    expect(store.getState().trees["c1"]).toBeUndefined();
+  });
+
+  it("leaves another connection's state untouched", async () => {
+    seedTree("c1", [treeNode("db:a", "db", "a", true)], {
+      connections: [summary("c1", "a"), summary("c2", "b")],
+      sessionsOpen: { c1: true, c2: true },
+      trees: {
+        c1: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {} },
+        c2: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {} },
+      },
+      nodeDdl: { "c1\u0000n1": "ddl one", "c2\u0000n2": "ddl two" },
+    });
+    invokeMock.mockResolvedValue(undefined);
+
+    await closeSession("c1");
+
+    const s = store.getState();
+    expect(s.trees["c2"]).toBeDefined();
+    expect(s.sessionsOpen["c2"]).toBe(true);
+    expect(s.nodeDdl["c2\u0000n2"]).toBe("ddl two");
+    expect(s.nodeDdl["c1\u0000n1"]).toBeUndefined();
+  });
+});
+
+describe("M2 deleteConnection teardown", () => {
+  beforeEach(resetStore);
+
+  it("removes the connection and all of its session/tree/DDL state", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db], {
+      connections: [summary("c1", "a"), summary("c2", "b")],
+      selectedConnectionId: "c1",
+      selectedNode: treeNode("table:t", "table", "T", true),
+      nodeDdl: { "c1\u0000n1": "ddl one", "c2\u0000n2": "ddl two" },
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connections_delete" || cmd === "connection_close") return undefined;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await deleteConnection("c1");
+
+    const s = store.getState();
+    expect(s.connections.map((c) => c.id)).toEqual(["c2"]);
+    expect(s.selectedConnectionId).toBeNull();
+    expect(s.selectedNode).toBeNull();
+    expect(s.sessionsOpen["c1"]).toBeUndefined();
+    expect(s.trees["c1"]).toBeUndefined();
+    expect(s.nodeDdl["c1\u0000n1"]).toBeUndefined();
+    expect(s.nodeDdl["c2\u0000n2"]).toBe("ddl two");
+    expect(invokeMock).toHaveBeenCalledWith("connection_close", { id: "c1" });
+  });
+
+  it("killing in-flight loads prevents a late write after delete", async () => {
+    const db = treeNode("db:db_test", "db", "db_test", true);
+    seedTree("c1", [db], { connections: [summary("c1", "a")] });
+    const inflight = deferred<TreeNode[]>();
+    invokeMock
+      .mockImplementationOnce(() => inflight.promise) // catalog_browse (child load)
+      .mockImplementationOnce(async () => undefined) // connections_delete
+      .mockImplementationOnce(async () => undefined); // connection_close
+
+    toggleNode("c1", db); // in-flight child load, then delete mid-flight
+    await deleteConnection("c1");
+    inflight.resolve([treeNode("table:late", "table", "Late", true)]);
+    await settle();
+
+    expect(store.getState().trees["c1"]).toBeUndefined();
+    expect(store.getState().connections).toHaveLength(0);
+  });
+});
+
+describe("M2 loadNodeDdl", () => {
+  beforeEach(resetStore);
+
+  const node = treeNode("table:db_test:dbo:Users", "table", "Users", true);
+
+  it("returns the cached text without a round trip", async () => {
+    seedTree("c1", [node], { nodeDdl: { "c1\u0000table:db_test:dbo:Users": "cached ddl" } });
+    invokeMock.mockResolvedValue("fresh ddl");
+
+    await expect(loadNodeDdl("c1", node)).resolves.toBe("cached ddl");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("a concurrent caller gets null while the first fetch is in flight", async () => {
+    seedTree("c1", [node]);
+    const inflight = deferred<string>();
+    invokeMock.mockImplementationOnce(() => inflight.promise);
+
+    const first = loadNodeDdl("c1", node);
+    expect(store.getState().nodeDdlLoading["c1\u0000table:db_test:dbo:Users"]).toBe(true);
+    await expect(loadNodeDdl("c1", node)).resolves.toBeNull(); // in flight → null
+
+    inflight.resolve("CREATE TABLE dbo.Users (...)");
+    await expect(first).resolves.toBe("CREATE TABLE dbo.Users (...)");
+    expect(store.getState().nodeDdl["c1\u0000table:db_test:dbo:Users"]).toBe(
+      "CREATE TABLE dbo.Users (...)",
+    );
+    expect(store.getState().nodeDdlLoading["c1\u0000table:db_test:dbo:Users"]).toBeUndefined();
+    expect(store.getState().nodeDdlError["c1\u0000table:db_test:dbo:Users"]).toBeNull();
+  });
+
+  it("a failure returns null and records the error text", async () => {
+    seedTree("c1", [node]);
+    invokeMock.mockRejectedValue(new Error("ddl boom"));
+
+    await expect(loadNodeDdl("c1", node)).resolves.toBeNull();
+
+    expect(store.getState().nodeDdlError["c1\u0000table:db_test:dbo:Users"]).toBe("ddl boom");
+    expect(store.getState().nodeDdlLoading["c1\u0000table:db_test:dbo:Users"]).toBeUndefined();
+  });
+
+  it("a connection deleted mid-flight drops the cached result but still returns the text", async () => {
+    seedTree("c1", [node], { connections: [summary("c1", "a")] });
+    const inflight = deferred<string>();
+    invokeMock
+      .mockImplementationOnce(() => inflight.promise) // object_ddl
+      .mockImplementationOnce(async () => undefined) // connections_delete
+      .mockImplementationOnce(async () => undefined); // connection_close
+
+    const pending = loadNodeDdl("c1", node);
+    await deleteConnection("c1");
+    inflight.resolve("CREATE TABLE ...");
+    await expect(pending).resolves.toBe("CREATE TABLE ...");
+
+    expect(store.getState().nodeDdl["c1\u0000table:db_test:dbo:Users"]).toBeUndefined();
+    expect(store.getState().nodeDdlLoading["c1\u0000table:db_test:dbo:Users"]).toBeUndefined();
+  });
+});
+
+describe("M2 setShowSystemObjects", () => {
+  beforeEach(resetStore);
+
+  it("persists the preference optimistically", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setShowSystemObjects(true);
+
+    expect(store.getState().settings.showSystemObjects).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({ showSystemObjects: true }),
+    });
+  });
+
+  it("keeps the local value even when persistence fails", async () => {
+    invokeMock.mockRejectedValue(new Error("save boom"));
+
+    await setShowSystemObjects(true);
+
+    expect(store.getState().settings.showSystemObjects).toBe(true);
+  });
+
+  it("the preference is passed through to catalog_browse on refresh", async () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)]);
+    store.set({ settings: { ...store.getState().settings, showSystemObjects: true } });
+    invokeMock.mockResolvedValue([]);
+
+    await refreshConnection("c1");
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "",
+      includeSystem: true,
+    });
+  });
+
+  it("defaults to includeSystem false on refresh", async () => {
+    seedTree("c1", [treeNode("db:db_test", "db", "db_test", true)]);
+    invokeMock.mockResolvedValue([]);
+
+    await refreshConnection("c1");
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "",
+      includeSystem: false,
+    });
   });
 });

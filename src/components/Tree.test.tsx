@@ -1,0 +1,716 @@
+// @vitest-environment jsdom
+/**
+ * Schema tree contract (src/components/Tree.tsx):
+ *
+ * - ARIA: flat `<ul role="tree">` of `<li role="treeitem">` rows with
+ *   aria-level / aria-expanded (container kinds only) / aria-selected;
+ *   loading and error surfaces are NON-treeitem pseudo-rows.
+ * - Mouse: row click selects; double-click toggles; the caret toggles AND
+ *   selects; action buttons stop propagation (they never select).
+ * - Keyboard: ↑/↓ move focus, → expand-or-first-child, ← collapse-or-parent,
+ *   Enter selects, Space toggles-if-children-else-selects.
+ * - Roving tabindex: the selected row owns tabIndex 0, otherwise the first
+ *   row does; everything else is -1.
+ * - copy-name copies the label; copy-SELECT-TOP-100 appears only on
+ *   table/view rows that carry `meta.qualified_name`.
+ *
+ * The Tauri command layer and the clipboard helper are mocked.
+ */
+
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import Tree from "./Tree";
+import { store, type AppState } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { en as t } from "../i18n/en";
+import type { ConnectionSummary, TreeNode } from "../api";
+import { copyText } from "../util/clipboard";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("../util/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+vi.mock("../theme/engine", () => ({
+  DEFAULT_FONTS: {
+    ui: "system-ui",
+    editor: "monospace",
+    editorSize: 13,
+    lineHeight: 1.5,
+  },
+  applyTokens: vi.fn(),
+  applyDensity: vi.fn(),
+  applyFonts: vi.fn(),
+  applyMotion: vi.fn(),
+  systemPrefersDark: () => true,
+  watchSystemDark: () => () => undefined,
+  currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
+}));
+
+const copyTextMock = vi.mocked(copyText);
+
+/** Seed every AppState field so tests never inherit each other's state. */
+function resetStore(patch: Partial<AppState> = {}): void {
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue([]);
+  copyTextMock.mockClear();
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: null,
+    paletteOpen: false,
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+    ...patch,
+  });
+}
+
+function makeConnection(id: string, name: string): ConnectionSummary {
+  return {
+    id,
+    name,
+    engine: "mssql",
+    host: "localhost",
+    port: null,
+    database: null,
+    user: null,
+    auth_mode: "windows",
+    tls: true,
+    color: null,
+    note: null,
+    has_password: false,
+    created_at: 0,
+    updated_at: 0,
+    config: {
+      engine: "mssql",
+      version: 1,
+      host: "localhost",
+      port: null,
+      instance: null,
+      database: null,
+      auth: { mode: "windows" },
+      tls: { encrypt: true, trust_cert: true, ca_file: null },
+      transport: { kind: "tcp" },
+      query_timeout_secs: null,
+      application_name: "Navicator",
+    },
+  };
+}
+
+function node(
+  id: string,
+  kind: string,
+  label: string,
+  hasChildren: boolean,
+  meta: Record<string, unknown> = {},
+): TreeNode {
+  return { id, kind, label, has_children: hasChildren, meta };
+}
+
+// Standard fixture rows.
+const DB = node("db:db_test", "db", "db_test", true);
+const SCHEMA = node("schema:db_test:dbo", "schema", "dbo", true);
+const TABLE = node("table:db_test:dbo:Users", "table", "Users", true, {
+  qualified_name: "dbo.Users",
+});
+const VIEW = node("view:db_test:dbo:v_users", "view", "v_users", true, {
+  qualified_name: "dbo.v_users",
+});
+const LEAF = node("procedure:db_test:dbo:usp_x", "procedure", "usp_x", false);
+
+/** Seed connection c1 with one root row (the DB node). */
+function seedRoot(roots: TreeNode[] = [DB], extra: Partial<AppState> = {}): void {
+  resetStore({
+    connections: [makeConnection("c1", "Local")],
+    selectedConnectionId: "c1",
+    sessionsOpen: { c1: true },
+    trees: {
+      c1: {
+        nodes: { "": roots },
+        expanded: {},
+        loading: {},
+        errors: {},
+      },
+    },
+    ...extra,
+  });
+}
+
+function treeitems(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll('[role="treeitem"]'));
+}
+
+function rowByLabel(container: HTMLElement, label: string): HTMLElement {
+  const row = treeitems(container).find(
+    (li) => li.querySelector(".nv-tree-label")?.textContent === label,
+  );
+  if (!row) throw new Error(`no row labelled ${label}`);
+  return row;
+}
+
+/** Flush microtasks and timers inside act() so async store updates settle
+ *  (invoke mocks resolve immediately; one tick is not enough for the full
+ *  await chain). */
+async function flush(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Tree — structure and ARIA", () => {
+  it("renders a labelled flat tree with treeitem rows", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+
+    const tree = view.container.querySelector(".nv-tree");
+    expect(tree).not.toBeNull();
+    expect(tree!.getAttribute("role")).toBe("tree");
+    expect(tree!.getAttribute("aria-label")).toBe(`${t.tree.title}: Local`);
+
+    const items = treeitems(view.container);
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("aria-level")).toBe("1");
+    expect(items[0].getAttribute("aria-expanded")).toBe("false"); // container, collapsed
+    expect(items[0].getAttribute("aria-selected")).toBe("false");
+    expect(items[0].querySelector(".nv-tree-label")!.textContent).toBe("db_test");
+  });
+
+  it("a leaf row has no aria-expanded and a caret spacer instead of a caret", () => {
+    seedRoot([LEAF]);
+    const view = render(<Tree connId="c1" />);
+
+    const row = treeitems(view.container)[0];
+    expect(row.hasAttribute("aria-expanded")).toBe(false);
+    expect(row.querySelector(".nv-tree-caret")).toBeNull();
+    expect(row.querySelector(".nv-tree-caret-spacer")).not.toBeNull();
+  });
+
+  it("an expanded row exposes aria-expanded=true, the open caret, and child levels", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    const dbRow = rowByLabel(view.container, "db_test");
+    expect(dbRow.getAttribute("aria-expanded")).toBe("true");
+    expect(dbRow.querySelector(".nv-tree-caret")!.className).toContain("open");
+
+    const items = treeitems(view.container);
+    expect(items).toHaveLength(2);
+    expect(rowByLabel(view.container, "dbo").getAttribute("aria-level")).toBe("2");
+  });
+
+  it("the selected row carries aria-selected and the selected class", () => {
+    seedRoot([DB], {
+      selectedNode: TABLE,
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [TABLE] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    const usersRow = rowByLabel(view.container, "Users");
+    expect(usersRow.getAttribute("aria-selected")).toBe("true");
+    expect(usersRow.className).toContain("selected");
+    expect(rowByLabel(view.container, "db_test").getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("renders nothing when the connection has no tree slot", () => {
+    resetStore({ connections: [makeConnection("c1", "Local")] });
+    const view = render(<Tree connId="c1" />);
+    expect(view.container.querySelector(".nv-tree")).toBeNull();
+  });
+});
+
+describe("Tree — roving tabindex", () => {
+  it("with nothing selected, the first row owns tabIndex 0", () => {
+    seedRoot([DB, SCHEMA]);
+    const view = render(<Tree connId="c1" />);
+
+    expect(treeitems(view.container)[0].getAttribute("tabindex")).toBe("0");
+    expect(treeitems(view.container)[1].getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("the selected row owns tabIndex 0; every other row is -1", () => {
+    seedRoot([DB, SCHEMA], { selectedNode: SCHEMA });
+    const view = render(<Tree connId="c1" />);
+
+    expect(rowByLabel(view.container, "dbo").getAttribute("tabindex")).toBe("0");
+    expect(rowByLabel(view.container, "db_test").getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("a hidden selection (collapsed ancestor) falls back to the first row", () => {
+    // The selected table lives under a collapsed DB — its row is not
+    // rendered, so the tree must still expose exactly one tabbable row.
+    seedRoot([DB], {
+      selectedNode: TABLE,
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [TABLE] },
+          expanded: {},
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    const items = treeitems(view.container);
+    expect(items).toHaveLength(1); // only the DB row is visible
+    expect(items[0].getAttribute("tabindex")).toBe("0");
+  });
+});
+
+describe("Tree — mouse interaction", () => {
+  it("clicking a row selects it", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.click(rowByLabel(view.container, "db_test"));
+    });
+
+    expect(store.getState().selectedNode?.id).toBe("db:db_test");
+  });
+
+  it("the caret click expands AND selects (and fetches children)", async () => {
+    seedRoot();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "catalog_browse") return [SCHEMA];
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.click(rowByLabel(view.container, "db_test").querySelector(".nv-tree-caret")!);
+    });
+    await flush();
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+    expect(store.getState().selectedNode?.id).toBe("db:db_test");
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "db:db_test",
+      includeSystem: false,
+    });
+    expect(rowByLabel(view.container, "dbo")).toBeDefined();
+  });
+
+  it("double-clicking the caret does not leak into the row's toggle", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+    const caret = rowByLabel(view.container, "db_test").querySelector(".nv-tree-caret")!;
+
+    act(() => {
+      fireEvent.click(caret); // expands + selects
+    });
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+
+    act(() => {
+      fireEvent.doubleClick(caret); // stopPropagation — the row must NOT collapse it
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+  });
+
+  it("double-clicking a row toggles it", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+    const row = rowByLabel(view.container, "db_test");
+
+    act(() => {
+      fireEvent.doubleClick(row);
+    });
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+
+    act(() => {
+      fireEvent.doubleClick(row);
+    });
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(false);
+  });
+
+  it("action buttons stop propagation — they never select the row", () => {
+    seedRoot([TABLE]);
+    const view = render(<Tree connId="c1" />);
+    const row = rowByLabel(view.container, "Users");
+
+    act(() => {
+      fireEvent.click(row.querySelector('[aria-label="' + t.tree.copyName + '"]')!);
+    });
+    expect(store.getState().selectedNode).toBeNull();
+    expect(copyTextMock).toHaveBeenCalledWith("Users");
+
+    act(() => {
+      fireEvent.click(row.querySelector(".nv-icon-btn")!); // refresh button
+    });
+    expect(store.getState().selectedNode).toBeNull();
+  });
+
+  it("the refresh button refetches the node's children", async () => {
+    seedRoot([DB]);
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.click(rowByLabel(view.container, "db_test").querySelector(".nv-icon-btn")!);
+    });
+    await flush();
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "db:db_test",
+      includeSystem: false,
+    });
+  });
+
+  it("copy-SELECT-TOP-100 appears only on table/view rows with a qualified name", () => {
+    const noQname = node("table:db_test:dbo:NoQ", "table", "NoQ", true);
+    const procWithQ = node("procedure:db_test:dbo:p", "procedure", "p", false, {
+      qualified_name: "dbo.p",
+    });
+    seedRoot([TABLE, VIEW, noQname, procWithQ]);
+    const view = render(<Tree connId="c1" />);
+
+    expect(rowByLabel(view.container, "Users").querySelector('[aria-label="' + t.tree.copySelectTop + '"]')).not.toBeNull();
+    expect(rowByLabel(view.container, "v_users").querySelector('[aria-label="' + t.tree.copySelectTop + '"]')).not.toBeNull();
+    expect(rowByLabel(view.container, "NoQ").querySelector('[aria-label="' + t.tree.copySelectTop + '"]')).toBeNull();
+    // A procedure is never a table/view — even with a qualified_name meta.
+    expect(rowByLabel(view.container, "p").querySelector('[aria-label="' + t.tree.copySelectTop + '"]')).toBeNull();
+  });
+
+  it("copy-SELECT-TOP-100 copies the qualified-name statement", () => {
+    seedRoot([TABLE]);
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.click(rowByLabel(view.container, "Users").querySelector('[aria-label="' + t.tree.copySelectTop + '"]')!);
+    });
+
+    expect(copyTextMock).toHaveBeenCalledWith("SELECT TOP 100 * FROM dbo.Users");
+  });
+});
+
+describe("Tree — keyboard contract", () => {
+  it("ArrowDown moves focus to the next row; ArrowUp moves back", () => {
+    seedRoot([DB, SCHEMA]);
+    const view = render(<Tree connId="c1" />);
+    const first = treeitems(view.container)[0];
+    const second = treeitems(view.container)[1];
+
+    act(() => {
+      fireEvent.keyDown(first, { key: "ArrowDown" });
+    });
+    expect(document.activeElement).toBe(second);
+
+    act(() => {
+      fireEvent.keyDown(second, { key: "ArrowUp" });
+    });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("ArrowDown on the last row is a no-op; ArrowUp on the first row is a no-op", () => {
+    seedRoot([DB, SCHEMA]);
+    const view = render(<Tree connId="c1" />);
+    const first = treeitems(view.container)[0];
+    const last = treeitems(view.container)[1];
+
+    act(() => {
+      last.focus();
+      fireEvent.keyDown(last, { key: "ArrowDown" });
+    });
+    expect(document.activeElement).toBe(last);
+
+    act(() => {
+      first.focus();
+      fireEvent.keyDown(first, { key: "ArrowUp" });
+    });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("ArrowRight expands a collapsed container", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: "ArrowRight" });
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+  });
+
+  it("ArrowRight on an expanded container focuses the first child", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: "ArrowRight" });
+    });
+
+    expect(document.activeElement).toBe(rowByLabel(view.container, "dbo"));
+  });
+
+  it("ArrowRight on a leaf does nothing", () => {
+    seedRoot([LEAF]);
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "usp_x"), { key: "ArrowRight" });
+    });
+
+    expect(store.getState().trees["c1"].expanded["procedure:db_test:dbo:usp_x"]).toBeUndefined();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("ArrowLeft collapses an expanded container", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: "ArrowLeft" });
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(false);
+  });
+
+  it("ArrowLeft on a collapsed child focuses the parent row", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "dbo"), { key: "ArrowLeft" });
+    });
+
+    expect(document.activeElement).toBe(rowByLabel(view.container, "db_test"));
+  });
+
+  it("ArrowLeft on a collapsed root row is a no-op", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: "ArrowLeft" });
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBeUndefined();
+  });
+
+  it("Enter selects the row", () => {
+    seedRoot([DB]);
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: "Enter" });
+    });
+
+    expect(store.getState().selectedNode?.id).toBe("db:db_test");
+  });
+
+  it("Space toggles a container row", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "db_test"), { key: " " });
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+  });
+
+  it("Space selects a leaf row", () => {
+    seedRoot([LEAF]);
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.keyDown(rowByLabel(view.container, "usp_x"), { key: " " });
+    });
+
+    expect(store.getState().selectedNode?.id).toBe("procedure:db_test:dbo:usp_x");
+  });
+});
+
+describe("Tree — loading and error pseudo-rows", () => {
+  it("an uncached expanding node shows a loading note right under its row", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB] },
+          expanded: { "db:db_test": true },
+          loading: { "db:db_test": true },
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    const notes = view.container.querySelectorAll(".nv-tree-note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0].getAttribute("role")).toBeNull(); // not a treeitem
+    expect(notes[0].textContent).toContain(t.tree.loading);
+    // The note sits directly after the parent row.
+    const ul = view.container.querySelector(".nv-tree")!;
+    expect(ul.children[1]).toBe(notes[0]);
+  });
+
+  it("a loading note is suppressed while cached children exist", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: { "db:db_test": true },
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    expect(view.container.querySelectorAll(".nv-tree-note")).toHaveLength(0);
+    expect(rowByLabel(view.container, "dbo")).toBeDefined(); // stale children kept
+  });
+
+  it("a failed refresh keeps stale children and adds an error note with retry", async () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: { "db:db_test": "boom" },
+        },
+      },
+    });
+    invokeMock.mockResolvedValue([]);
+    const view = render(<Tree connId="c1" />);
+
+    const note = view.container.querySelector(".nv-tree-note.error");
+    expect(note).not.toBeNull();
+    expect(note!.textContent).toContain("boom");
+    expect(rowByLabel(view.container, "dbo")).toBeDefined(); // stale children kept
+
+    act(() => {
+      fireEvent.click(note!.querySelector("button")!);
+    });
+    await flush();
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "db:db_test",
+      includeSystem: false,
+    });
+  });
+
+  it("a root-level error note retries the whole connection (session + root)", async () => {
+    resetStore({
+      connections: [makeConnection("c1", "Local")],
+      selectedConnectionId: "c1",
+      sessionsOpen: {}, // closed — retry must re-ensure the session
+      trees: {
+        c1: {
+          nodes: {},
+          expanded: {},
+          loading: {},
+          errors: { "": "connect boom" },
+        },
+      },
+    });
+    invokeMock.mockResolvedValue([]);
+    const view = render(<Tree connId="c1" />);
+
+    const note = view.container.querySelector(".nv-tree-note.error");
+    expect(note).not.toBeNull();
+    expect(note!.textContent).toContain("connect boom");
+
+    act(() => {
+      fireEvent.click(note!.querySelector("button")!);
+    });
+    await flush();
+
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: "",
+      includeSystem: false,
+    });
+  });
+
+  it("a root-level loading note renders when the root fetch is in flight", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Local")],
+      selectedConnectionId: "c1",
+      sessionsOpen: { c1: true },
+      trees: {
+        c1: {
+          nodes: {},
+          expanded: {},
+          loading: { "": true },
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    const notes = view.container.querySelectorAll(".nv-tree-note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0].textContent).toContain(t.tree.loading);
+    expect(treeitems(view.container)).toHaveLength(0);
+  });
+});

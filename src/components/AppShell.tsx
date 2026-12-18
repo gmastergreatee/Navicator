@@ -47,6 +47,7 @@ import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Welcome from "./Welcome";
 import ConnectionDetail from "./ConnectionDetail";
+import NodeDetail from "./NodeDetail";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
@@ -174,7 +175,18 @@ export default function AppShell() {
               <Icon name="alert" /> {state.loadError}
             </div>
           )}
-          {selected ? <ConnectionDetail connection={selected} /> : <Welcome />}
+          {/* M2: a selected tree node replaces the connection detail with
+              its wire-driven property pane. selectedNode is always cleared
+              on connection switch/delete (store actions), but the guard is
+              kept explicit: node detail only renders while a connection is
+              selected too. */}
+          {state.selectedNode !== null && selected ? (
+            <NodeDetail connection={selected} node={state.selectedNode} />
+          ) : selected ? (
+            <ConnectionDetail connection={selected} />
+          ) : (
+            <Welcome />
+          )}
         </main>
       </div>
 

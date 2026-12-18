@@ -13,6 +13,7 @@ import type {
   EngineInfo,
   SaveConnectionRequest,
   SaveModeRequest,
+  TreeNode,
 } from "../api";
 import { DEFAULT_SETTINGS, SETTINGS_KEY, mergeSettings, type UiSettings } from "./settings";
 import { DEFAULT_MODE_ID, allModes, findMode, type UiModeDef } from "../theme/modes";
@@ -57,6 +58,33 @@ export interface AppState {
   /** Per-connection test feedback, keyed by connection id. */
   testResults: Record<string, ConnectTest | string>;
   busy: boolean;
+  // --- M2: schema browser -------------------------------------------------
+  /** Per-connection schema tree state, keyed by connection id. Absent key =
+   * no tree loaded (session closed or never opened). */
+  trees: Record<string, TreeState>;
+  /** Sessions currently open in the backend pool, keyed by connection id. */
+  sessionsOpen: Record<string, boolean>;
+  /** The tree node selected in the workspace (null = none). Its detail pane
+   * replaces the connection detail. Cleared on connection switch/delete. */
+  selectedNode: TreeNode | null;
+  /** Cached DDL text, keyed by `connId\u0000nodeId` (the NUL separator can
+   * never appear inside connection ids or node ids). */
+  nodeDdl: Record<string, string>;
+  nodeDdlLoading: Record<string, boolean>;
+  nodeDdlError: Record<string, string | null>;
+}
+
+/** One connection's tree data. `nodes` maps a parent node id to its cached
+ * children; the key `""` is the tree root (online databases). Every map is
+ * keyed by node id or parent id and only ever gains entries through the
+ * lazy-load actions below. */
+export interface TreeState {
+  nodes: Record<string, TreeNode[]>;
+  expanded: Record<string, boolean>;
+  /** Parent id -> an in-flight child fetch is running. */
+  loading: Record<string, boolean>;
+  /** Parent id -> last error text (null/absent = clean). */
+  errors: Record<string, string | null>;
 }
 
 export const WINDOW_SCOPE = "window:main";
@@ -80,6 +108,12 @@ const initialState: AppState = {
   settingsClosing: false,
   testResults: {},
   busy: false,
+  trees: {},
+  sessionsOpen: {},
+  selectedNode: null,
+  nodeDdl: {},
+  nodeDdlLoading: {},
+  nodeDdlError: {},
 };
 
 type Listener = () => void;
@@ -203,15 +237,37 @@ export async function saveConnection(req: SaveConnectionRequest): Promise<Connec
 export async function deleteConnection(id: string): Promise<void> {
   await api.connectionsDelete(id);
   const s = store.getState();
+  const wasSelected = s.selectedConnectionId === id;
+  // M2: tear down the session + tree state for the deleted connection. Any
+  // in-flight loads die via the generation counters (killSeqs).
+  const wasOpen = s.sessionsOpen[id] === true;
+  killSeqs(id);
   store.set({
     connections: s.connections.filter((c) => c.id !== id),
     editingId: s.editingId === id ? null : s.editingId,
-    selectedConnectionId: s.selectedConnectionId === id ? null : s.selectedConnectionId,
+    selectedConnectionId: wasSelected ? null : s.selectedConnectionId,
+    selectedNode: wasSelected ? null : s.selectedNode,
+    sessionsOpen: omit(id, s.sessionsOpen),
+    trees: omit(id, s.trees),
+    nodeDdl: pruneDdl(id, s.nodeDdl),
+    nodeDdlLoading: pruneDdl(id, s.nodeDdlLoading),
+    nodeDdlError: pruneDdl(id, s.nodeDdlError),
   });
+  if (wasOpen) {
+    try {
+      await api.closeConnection(id);
+    } catch {
+      // Best effort — a leaked pool entry is harmless (pool.open is keyed).
+    }
+  }
 }
 
 export function selectConnection(id: string | null): void {
-  store.set({ selectedConnectionId: id });
+  store.set({ selectedConnectionId: id, selectedNode: null });
+  // Auto-open the pooled session + load the tree root, once per connection.
+  // Fire-and-forget: bootstrapConnection never rejects (errors land in the
+  // root slot of the tree state).
+  if (id !== null) void bootstrapConnection(id);
 }
 
 /** Test a saved connection (reconnect path, M1 acceptance). */
@@ -440,6 +496,270 @@ export function formTestRequest(
   note: string | null,
 ): SaveConnectionRequest {
   return { id, name, config, password, color, note };
+}
+
+// ---------------------------------------------------------------------------
+// M2: schema browser — sessions, lazy trees, node selection, DDL cache
+// ---------------------------------------------------------------------------
+
+export function emptyTreeState(): TreeState {
+  return { nodes: {}, expanded: {}, loading: {}, errors: {} };
+}
+
+/** Drop a key from a record (returns the same reference when absent). */
+function omit<T>(key: string, record: Record<string, T>): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/** Connection-id prefix separator for DDL cache keys. NUL can never appear
+ * inside a connection id or a node id, so prefix pruning is unambiguous. */
+const DDL_SEP = "\u0000";
+
+function ddlKey(connId: string, nodeId: string): string {
+  return connId + DDL_SEP + nodeId;
+}
+
+/** Public form of the DDL cache key (components read the cache via the
+ * store; the key shape must stay in sync with `nodeDdl`/`nodeDdlError`). */
+export function nodeDdlKey(connId: string, nodeId: string): string {
+  return ddlKey(connId, nodeId);
+}
+
+function pruneDdl<T>(connId: string, record: Record<string, T>): Record<string, T> {
+  const prefix = connId + DDL_SEP;
+  const next: Record<string, T> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!k.startsWith(prefix)) next[k] = v;
+  }
+  return next;
+}
+
+// Per-(connection, parent) load generations. A load captures the generation
+// before awaiting and discards its result when the generation moved on —
+// a newer load/refresh for the same parent, or a delete/close that killed
+// the whole row. Granularity matters: concurrent loads of DIFFERENT parents
+// on one connection must both apply, so the counter is per parent id.
+const treeSeq: Record<string, Record<string, number>> = {};
+
+function bumpSeq(connId: string, parentId: string): number {
+  const row = (treeSeq[connId] ??= {});
+  row[parentId] = (row[parentId] ?? 0) + 1;
+  return row[parentId];
+}
+
+function isStale(connId: string, parentId: string, seq: number): boolean {
+  return treeSeq[connId]?.[parentId] !== seq;
+}
+
+/** Kill every in-flight load for a connection (delete/close path). */
+function killSeqs(connId: string): void {
+  delete treeSeq[connId];
+}
+
+/** Open the pooled session once. Idempotent: an already-open session short
+ * circuits without a round trip. Sets `sessionsOpen` on success. */
+async function ensureSession(connId: string): Promise<void> {
+  if (store.getState().sessionsOpen[connId]) return;
+  await api.openConnection(connId);
+  store.set({ sessionsOpen: { ...store.getState().sessionsOpen, [connId]: true } });
+}
+
+/** Fetch children of `parentId` on `connId`, honouring the system-objects
+ * preference, with the stale-generation guard described above. */
+async function loadChildren(connId: string, parentId: string): Promise<void> {
+  const seq = bumpSeq(connId, parentId);
+  const s = store.getState();
+  const tree = s.trees[connId] ?? emptyTreeState();
+  store.set({
+    trees: {
+      ...s.trees,
+      [connId]: {
+        ...tree,
+        loading: { ...tree.loading, [parentId]: true },
+        errors: { ...tree.errors, [parentId]: null },
+      },
+    },
+  });
+  try {
+    const includeSystem = store.getState().settings.showSystemObjects;
+    const children = await api.browseCatalog(connId, parentId, includeSystem);
+    if (isStale(connId, parentId, seq)) return;
+    const cur = store.getState();
+    const now = cur.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...cur.trees,
+        [connId]: {
+          ...now,
+          nodes: { ...now.nodes, [parentId]: children },
+          loading: { ...now.loading, [parentId]: false },
+        },
+      },
+    });
+  } catch (e) {
+    if (isStale(connId, parentId, seq)) return;
+    const cur = store.getState();
+    const now = cur.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...cur.trees,
+        [connId]: {
+          ...now,
+          loading: { ...now.loading, [parentId]: false },
+          errors: { ...now.errors, [parentId]: errText(e) },
+        },
+      },
+    });
+  }
+}
+
+/** Open the session (once) and load the tree root (once). Never rejects:
+ * failures land in the root slot's error so the UI can offer a retry. */
+export async function bootstrapConnection(connId: string): Promise<void> {
+  try {
+    await ensureSession(connId);
+  } catch (e) {
+    const s = store.getState();
+    const tree = s.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...s.trees,
+        [connId]: { ...tree, errors: { ...tree.errors, "": errText(e) } },
+      },
+    });
+    return;
+  }
+  const tree = store.getState().trees[connId];
+  if (tree && tree.nodes[""] !== undefined) return; // root already loaded
+  await loadChildren(connId, "");
+}
+
+/** Full refresh: reset the tree (collapse everything), re-ensure the
+ * session, reload the root. Node ids are stable across refreshes, so the
+ * expansion map could survive — but a full reset matches the user's mental
+ * model ("refresh = start over") and avoids resurrecting deleted objects. */
+export async function refreshConnection(connId: string): Promise<void> {
+  killSeqs(connId);
+  const s = store.getState();
+  store.set({ trees: { ...s.trees, [connId]: emptyTreeState() } });
+  try {
+    await ensureSession(connId);
+  } catch (e) {
+    const cur = store.getState();
+    const tree = cur.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...cur.trees,
+        [connId]: { ...tree, errors: { ...tree.errors, "": errText(e) } },
+      },
+    });
+    return;
+  }
+  await loadChildren(connId, "");
+}
+
+/** Expand/collapse a node. Expanding lazily fetches children the first time
+ * (cached subtrees are reused — refresh is explicit). Selecting is a
+ * separate action (`selectNode`); the tree wires both to the same gesture. */
+export function toggleNode(connId: string, node: TreeNode): void {
+  const s = store.getState();
+  const tree = s.trees[connId];
+  if (!tree || !node.has_children) return;
+  if (tree.expanded[node.id]) {
+    store.set({
+      trees: {
+        ...s.trees,
+        [connId]: { ...tree, expanded: { ...tree.expanded, [node.id]: false } },
+      },
+    });
+    return;
+  }
+  store.set({
+    trees: {
+      ...s.trees,
+      [connId]: { ...tree, expanded: { ...tree.expanded, [node.id]: true } },
+    },
+  });
+  if (tree.nodes[node.id] === undefined) void loadChildren(connId, node.id);
+}
+
+/** Select (or clear) the workspace node-detail pane target. */
+export function selectNode(node: TreeNode | null): void {
+  store.set({ selectedNode: node });
+}
+
+/** Refetch one parent's children (row refresh action). Expansion state and
+ * sibling caches are untouched; a failed refresh keeps the old children and
+ * surfaces the error in the parent slot. `parentId === ""` refreshes the
+ * root (see also `refreshConnection`, which also re-ensures the session). */
+export async function refreshNode(connId: string, parentId: string): Promise<void> {
+  const tree = store.getState().trees[connId];
+  if (!tree) return;
+  await loadChildren(connId, parentId);
+}
+
+/** Close the pooled session for a connection and drop all its local state.
+ * Idempotent. Local state clears first; the backend call is best effort. */
+export async function closeSession(connId: string): Promise<void> {
+  const s = store.getState();
+  const wasOpen = s.sessionsOpen[connId] === true;
+  killSeqs(connId);
+  store.set({
+    sessionsOpen: omit(connId, s.sessionsOpen),
+    trees: omit(connId, s.trees),
+    nodeDdl: pruneDdl(connId, s.nodeDdl),
+    nodeDdlLoading: pruneDdl(connId, s.nodeDdlLoading),
+    nodeDdlError: pruneDdl(connId, s.nodeDdlError),
+    selectedNode: s.selectedConnectionId === connId ? null : s.selectedNode,
+  });
+  if (!wasOpen) return;
+  try {
+    await api.closeConnection(connId);
+  } catch {
+    // Best effort — local state is already cleared.
+  }
+}
+
+/** Fetch DDL for a node (cached per connection+node). Returns the cached or
+ * fresh text; null when the fetch is already in flight (the first caller
+ * resolves it) or it failed (error in `nodeDdlError`). Never throws. */
+export async function loadNodeDdl(connId: string, node: TreeNode): Promise<string | null> {
+  const key = ddlKey(connId, node.id);
+  const s = store.getState();
+  if (s.nodeDdl[key] !== undefined) return s.nodeDdl[key];
+  if (s.nodeDdlLoading[key]) return null;
+  store.set({
+    nodeDdlLoading: { ...s.nodeDdlLoading, [key]: true },
+    nodeDdlError: { ...s.nodeDdlError, [key]: null },
+  });
+  try {
+    const ddl = await api.objectDdl(connId, node.id);
+    // Guard: if the connection was deleted mid-flight, drop the result.
+    if (!store.getState().connections.some((c) => c.id === connId)) return ddl;
+    const cur = store.getState();
+    store.set({
+      nodeDdl: { ...cur.nodeDdl, [key]: ddl },
+      nodeDdlLoading: omit(key, cur.nodeDdlLoading),
+    });
+    return ddl;
+  } catch (e) {
+    if (!store.getState().connections.some((c) => c.id === connId)) return null;
+    const cur = store.getState();
+    store.set({
+      nodeDdlLoading: omit(key, cur.nodeDdlLoading),
+      nodeDdlError: { ...cur.nodeDdlError, [key]: errText(e) },
+    });
+    return null;
+  }
+}
+
+/** Persist the system-objects visibility preference (Settings panel). */
+export async function setShowSystemObjects(show: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, showSystemObjects: show });
 }
 
 export type { ConnectTest, SaveConnectionRequest };

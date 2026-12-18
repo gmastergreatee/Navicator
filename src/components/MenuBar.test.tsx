@@ -52,6 +52,12 @@ function resetStore(): void {
     settingsClosing: false,
     testResults: {},
     busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
   });
 }
 

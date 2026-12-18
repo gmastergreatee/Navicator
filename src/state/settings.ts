@@ -38,6 +38,10 @@ export interface UiSettings {
    * state is `override ?? mode.layout.sidebarCollapsed`; keys absent here
    * fall through to the mode default. */
   sidebarCollapsed: Record<string, boolean>;
+  /** Reveal engine-shipped system objects in the schema tree (mssql: `sys`,
+   * `information_schema`, `is_ms_shipped`). Default off — matches the
+   * backend `BrowseOptions` default. */
+  showSystemObjects: boolean;
 }
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -52,6 +56,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   density: "compact",
   motion: "normal",
   sidebarCollapsed: {},
+  showSystemObjects: false,
 };
 
 const MOTION_LEVELS = new Set<string>(["off", "normal", "extra", "party"]);
@@ -133,6 +138,10 @@ export function mergeSettings(stored: unknown): UiSettings {
         ? (raw.motion as MotionPref)
         : d.motion,
     sidebarCollapsed,
+    // Only a real boolean wins; anything else falls back to the default
+    // (off), so a corrupt stored value degrades safely.
+    showSystemObjects:
+      typeof raw.showSystemObjects === "boolean" ? raw.showSystemObjects : d.showSystemObjects,
   };
 }
 

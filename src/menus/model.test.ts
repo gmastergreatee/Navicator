@@ -36,6 +36,12 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     settingsClosing: false,
     testResults: {},
     busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
     ...overrides,
   };
 }

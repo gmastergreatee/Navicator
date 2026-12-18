@@ -708,12 +708,9 @@ impl MssqlSession {
             for row in set.rows {
                 let col = column_info_from_row(&row);
                 let id = encode_id(&[KIND_COLUMN, db, schema, name, &col.name]);
-                out.push(TreeNode::new(
-                    NodeId::new(id),
-                    "column",
-                    col.name,
-                    false,
-                ));
+                let mut node = TreeNode::new(NodeId::new(id), "column", col.name.clone(), false);
+                attach_column_meta(&mut node, &col);
+                out.push(node);
             }
         }
 
@@ -726,7 +723,9 @@ impl MssqlSession {
         }
         for index in group_index_parts(&ix_rows) {
             let id = encode_id(&[KIND_INDEX, db, schema, name, &index.name]);
-            out.push(TreeNode::new(NodeId::new(id), "index", index.name, false));
+            let mut node = TreeNode::new(NodeId::new(id), "index", index.name.clone(), false);
+            attach_index_meta(&mut node, &index);
+            out.push(node);
         }
 
         // Foreign keys.
@@ -738,7 +737,9 @@ impl MssqlSession {
         }
         for fk in group_fks(&fk_rows) {
             let id = encode_id(&[KIND_FK, db, schema, name, &fk.name]);
-            out.push(TreeNode::new(NodeId::new(id), "fk", fk.name, false));
+            let mut node = TreeNode::new(NodeId::new(id), "fk", fk.name.clone(), false);
+            attach_fk_meta(&mut node, &fk);
+            out.push(node);
         }
 
         Ok(out)
@@ -1057,6 +1058,95 @@ fn group_fks(rows: &[Vec<serde_json::Value>]) -> Vec<FkInfo> {
     }
 
     order.into_iter().filter_map(|name| map.remove(&name)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// M2: node metadata for the frontend node-detail pane (src/components/
+// NodeDetail.tsx). Column/index/fk nodes carry their catalog metadata in
+// `meta` so the pane is data-driven off the wire — no second introspection
+// round-trip. Keys are snake_case like the rest of the wire shapes.
+// ---------------------------------------------------------------------------
+
+fn opt_str(v: Option<&str>) -> serde_json::Value {
+    match v {
+        Some(s) => serde_json::Value::String(s.to_owned()),
+        None => serde_json::Value::Null,
+    }
+}
+
+fn opt_bool(v: Option<bool>) -> serde_json::Value {
+    match v {
+        Some(b) => serde_json::Value::Bool(b),
+        None => serde_json::Value::Null,
+    }
+}
+
+fn str_array(v: &[String]) -> serde_json::Value {
+    serde_json::Value::Array(v.iter().map(|s| serde_json::Value::String(s.clone())).collect())
+}
+
+/// Attach the parsed column metadata (type, nullability, identity, computed,
+/// default) to a column node. Identity seed/increment are null when unknown
+/// (`identity_unknown`); `nullable` is the inverse of `not_null` so the
+/// frontend never has to double-negate.
+fn attach_column_meta(node: &mut TreeNode, col: &DdlColumn) {
+    node.meta.insert("type".into(), serde_json::Value::String(col.type_sql.clone()));
+    node.meta.insert("nullable".into(), serde_json::Value::Bool(!col.not_null));
+    node.meta.insert(
+        "identity".into(),
+        serde_json::Value::Bool(col.identity.is_some() || col.identity_unknown),
+    );
+    match &col.identity {
+        Some((seed, incr)) => {
+            node.meta.insert("identity_seed".into(), serde_json::json!(seed));
+            node.meta.insert("identity_incr".into(), serde_json::json!(incr));
+        }
+        None => {
+            node.meta.insert("identity_seed".into(), serde_json::Value::Null);
+            node.meta.insert("identity_incr".into(), serde_json::Value::Null);
+        }
+    }
+    node.meta.insert("computed".into(), serde_json::Value::Bool(col.is_computed));
+    node.meta.insert(
+        "computed_definition".into(),
+        opt_str(col.computed_def.as_deref()),
+    );
+    node.meta.insert("persisted".into(), opt_bool(col.persisted));
+    node.meta.insert("default".into(), opt_str(col.default.as_deref()));
+}
+
+/// Attach index metadata (type, uniqueness, enforcement, key/include
+/// columns, filter) to an index node.
+fn attach_index_meta(node: &mut TreeNode, ix: &IndexInfo) {
+    node.meta.insert("type_desc".into(), serde_json::Value::String(ix.type_desc.clone()));
+    node.meta.insert("is_unique".into(), serde_json::Value::Bool(ix.is_unique));
+    node.meta.insert(
+        "is_primary_key".into(),
+        serde_json::Value::Bool(ix.is_primary_key),
+    );
+    node.meta.insert(
+        "is_unique_constraint".into(),
+        serde_json::Value::Bool(ix.is_unique_constraint),
+    );
+    node.meta.insert(
+        "filter_definition".into(),
+        opt_str(ix.filter_definition.as_deref()),
+    );
+    node.meta.insert("is_enforced".into(), opt_bool(ix.is_enforced));
+    node.meta.insert("key_columns".into(), str_array(&ix.key_columns));
+    node.meta.insert("included_columns".into(), str_array(&ix.included_columns));
+}
+
+/// Attach FK metadata (referencing schema/table, parallel column vectors,
+/// mapped delete/update actions) to an FK node. Actions are already mapped
+/// by [`map_action`]; empty string = NO_ACTION (no clause).
+fn attach_fk_meta(node: &mut TreeNode, fk: &FkInfo) {
+    node.meta.insert("ref_schema".into(), serde_json::Value::String(fk.ref_schema.clone()));
+    node.meta.insert("ref_table".into(), serde_json::Value::String(fk.ref_table.clone()));
+    node.meta.insert("parent_cols".into(), str_array(&fk.parent_cols));
+    node.meta.insert("ref_cols".into(), str_array(&fk.ref_cols));
+    node.meta.insert("delete_action".into(), serde_json::Value::String(fk.delete_action.clone()));
+    node.meta.insert("update_action".into(), serde_json::Value::String(fk.update_action.clone()));
 }
 
 // ---------------------------------------------------------------------------
@@ -2549,6 +2639,135 @@ mod tests {
         let c6 = column_info_from_row(&[serde_json::json!("x")]);
         assert_eq!(c6.name, "x");
         assert_eq!(c6.type_sql, "");
+    }
+
+    // -- M2: node metadata (node-detail pane wire) ---------------------------
+
+    #[test]
+    fn attach_column_meta_full_shape() {
+        let mut c = col("id", "INT");
+        c.identity = Some((7, 3));
+        c.not_null = true;
+        c.default = Some("((5))".into());
+        let mut node = TreeNode::new(NodeId::new("column:db:dbo:t:id"), "column", "id", false);
+        attach_column_meta(&mut node, &c);
+        assert_eq!(node.meta["type"], serde_json::json!("INT"));
+        // nullable is the inverse of not_null — the pane never double-negates.
+        assert_eq!(node.meta["nullable"], serde_json::json!(false));
+        assert_eq!(node.meta["identity"], serde_json::json!(true));
+        assert_eq!(node.meta["identity_seed"], serde_json::json!(7));
+        assert_eq!(node.meta["identity_incr"], serde_json::json!(3));
+        assert_eq!(node.meta["computed"], serde_json::json!(false));
+        assert!(node.meta["computed_definition"].is_null());
+        assert!(node.meta["persisted"].is_null());
+        assert_eq!(node.meta["default"], serde_json::json!("((5))"));
+    }
+
+    #[test]
+    fn attach_column_meta_identity_unknown_and_defaults() {
+        // identity_unknown -> identity true, seed/incr null (bare IDENTITY).
+        let mut c = col("id", "INT");
+        c.identity_unknown = true;
+        // not_null defaults false -> nullable true (malformed-row policy).
+        let mut node = TreeNode::new(NodeId::new("column:db:dbo:t:id"), "column", "id", false);
+        attach_column_meta(&mut node, &c);
+        assert_eq!(node.meta["identity"], serde_json::json!(true));
+        assert!(node.meta["identity_seed"].is_null());
+        assert!(node.meta["identity_incr"].is_null());
+        assert_eq!(node.meta["nullable"], serde_json::json!(true));
+
+        // Non-identity column: identity false with null seed/incr.
+        let plain = col("x", "INT");
+        let mut node2 = TreeNode::new(NodeId::new("column:db:dbo:t:x"), "column", "x", false);
+        attach_column_meta(&mut node2, &plain);
+        assert_eq!(node2.meta["identity"], serde_json::json!(false));
+        assert!(node2.meta["identity_seed"].is_null());
+        assert!(node2.meta["identity_incr"].is_null());
+    }
+
+    #[test]
+    fn attach_column_meta_computed_and_persisted() {
+        let mut c = col("tot", "INT");
+        c.is_computed = true;
+        c.computed_def = Some("([amt])".into());
+        c.persisted = Some(true);
+        c.not_null = true;
+        let mut node = TreeNode::new(NodeId::new("column:db:dbo:t:tot"), "column", "tot", false);
+        attach_column_meta(&mut node, &c);
+        assert_eq!(node.meta["computed"], serde_json::json!(true));
+        assert_eq!(node.meta["computed_definition"], serde_json::json!("([amt])"));
+        assert_eq!(node.meta["persisted"], serde_json::json!(true));
+        assert_eq!(node.meta["nullable"], serde_json::json!(false));
+
+        // persisted absent -> JSON null, never false: the pane must not
+        // confuse "unknown" with "not persisted".
+        let mut q = col("q", "INT");
+        q.is_computed = true;
+        q.persisted = None;
+        let mut node3 = TreeNode::new(NodeId::new("column:db:dbo:t:q"), "column", "q", false);
+        attach_column_meta(&mut node3, &q);
+        assert!(node3.meta["persisted"].is_null());
+    }
+
+    #[test]
+    fn attach_index_meta_covers_all_fields() {
+        let mut i = ix("PK_t", "CLUSTERED");
+        i.is_unique = true;
+        i.is_primary_key = true;
+        i.is_enforced = Some(true);
+        i.key_columns = vec!["id".into()];
+        let mut node = TreeNode::new(NodeId::new("index:db:dbo:t:PK_t"), "index", "PK_t", false);
+        attach_index_meta(&mut node, &i);
+        assert_eq!(node.meta["type_desc"], serde_json::json!("CLUSTERED"));
+        assert_eq!(node.meta["is_unique"], serde_json::json!(true));
+        assert_eq!(node.meta["is_primary_key"], serde_json::json!(true));
+        assert_eq!(node.meta["is_unique_constraint"], serde_json::json!(false));
+        assert_eq!(node.meta["is_enforced"], serde_json::json!(true));
+        assert_eq!(node.meta["key_columns"], serde_json::json!(["id"]));
+        assert_eq!(node.meta["included_columns"], serde_json::json!([]));
+        assert!(node.meta["filter_definition"].is_null());
+
+        // Filter + include columns + unenforced (NOT ENFORCED) path.
+        let mut f = ix("IX_t", "NONCLUSTERED");
+        f.filter_definition = Some("([amt]>(0))".into());
+        f.is_enforced = Some(false);
+        f.included_columns = vec!["note".into()];
+        f.key_columns = vec!["amt".into()];
+        let mut node2 = TreeNode::new(NodeId::new("index:db:dbo:t:IX_t"), "index", "IX_t", false);
+        attach_index_meta(&mut node2, &f);
+        assert_eq!(node2.meta["filter_definition"], serde_json::json!("([amt]>(0))"));
+        assert_eq!(node2.meta["is_enforced"], serde_json::json!(false));
+        assert_eq!(node2.meta["included_columns"], serde_json::json!(["note"]));
+
+        // is_enforced absent -> null, never false.
+        let plain = ix("IX_n", "NONCLUSTERED");
+        let mut node3 = TreeNode::new(NodeId::new("index:db:dbo:t:IX_n"), "index", "IX_n", false);
+        attach_index_meta(&mut node3, &plain);
+        assert!(node3.meta["is_enforced"].is_null());
+    }
+
+    #[test]
+    fn attach_fk_meta_covers_all_fields() {
+        let mut f = fk();
+        f.delete_action = "CASCADE".into();
+        f.update_action = "SET NULL".into();
+        f.parent_cols = vec!["a".into(), "b".into()];
+        f.ref_cols = vec!["x".into(), "y".into()];
+        let mut node = TreeNode::new(NodeId::new("fk:db:dbo:t:FK_x"), "fk", "FK_x", false);
+        attach_fk_meta(&mut node, &f);
+        assert_eq!(node.meta["ref_schema"], serde_json::json!("dbo"));
+        assert_eq!(node.meta["ref_table"], serde_json::json!("ref"));
+        // Parallel column vectors keep their declared order.
+        assert_eq!(node.meta["parent_cols"], serde_json::json!(["a", "b"]));
+        assert_eq!(node.meta["ref_cols"], serde_json::json!(["x", "y"]));
+        assert_eq!(node.meta["delete_action"], serde_json::json!("CASCADE"));
+        assert_eq!(node.meta["update_action"], serde_json::json!("SET NULL"));
+
+        // NO_ACTION maps to empty strings; the pane renders them as absent.
+        let mut node2 = TreeNode::new(NodeId::new("fk:db:dbo:t:FK_x"), "fk", "FK_x", false);
+        attach_fk_meta(&mut node2, &fk());
+        assert_eq!(node2.meta["delete_action"], serde_json::json!(""));
+        assert_eq!(node2.meta["update_action"], serde_json::json!(""));
     }
 
     #[test]

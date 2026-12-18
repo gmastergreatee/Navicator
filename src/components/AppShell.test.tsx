@@ -77,6 +77,12 @@ function resetStore(patch: Partial<AppState> = {}): void {
     settingsClosing: false,
     testResults: {},
     busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
     ...patch,
   });
 }
@@ -331,6 +337,46 @@ describe("AppShell workspace", () => {
     resetStore({ loadError: "disk on fire" });
     const view = render(<AppShell />);
     expect(view.container.querySelector(".nv-load-error")!.textContent).toContain("disk on fire");
+  });
+});
+
+describe("AppShell node-detail workspace (M2)", () => {
+  const tableNode = {
+    id: "table:db_test:dbo:Users",
+    kind: "table",
+    label: "Users",
+    has_children: true,
+    meta: { qualified_name: "dbo.Users" },
+  };
+
+  it("a selected tree node replaces the connection detail with its property pane", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("normal"),
+      selectedConnectionId: "c1",
+      selectedNode: tableNode,
+    });
+    const view = render(<AppShell />);
+
+    const detail = view.container.querySelector(".nv-node-detail");
+    expect(detail).not.toBeNull();
+    expect(detail!.querySelector("h2")!.textContent).toBe("Users");
+    expect(detail!.querySelector(".nv-muted")!.textContent).toContain("Table · Dev SQL");
+    // The qualified-name row is wire-driven from the node meta.
+    expect(detail!.querySelector(".nv-detail-grid")!.textContent).toContain("dbo.Users");
+  });
+
+  it("node detail requires a selected connection too — the guard falls back to welcome", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("normal"),
+      selectedConnectionId: null,
+      selectedNode: { ...tableNode, meta: {} },
+    });
+    const view = render(<AppShell />);
+
+    expect(view.container.querySelector(".nv-node-detail")).toBeNull();
+    expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
   });
 });
 

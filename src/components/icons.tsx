@@ -30,7 +30,19 @@ export type IconName =
   | "command"
   | "minus"
   | "square"
-  | "restore";
+  | "restore"
+  // M2: schema browser kinds + tree/node actions
+  | "table"
+  | "view"
+  | "procedure"
+  | "function"
+  | "column"
+  | "key"
+  | "link"
+  | "folder"
+  | "refresh"
+  | "copy"
+  | "code";
 
 /** Lucide-style 24x24 stroke geometry. */
 const PATHS: Record<IconName, ReactNode> = {
@@ -153,7 +165,98 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M16 12V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h4" />
     </>
   ),
+  // --- M2: schema browser kind icons ---------------------------------------
+  table: (
+    <>
+      <path d="M12 3v18" />
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M3 15h18" />
+    </>
+  ),
+  view: (
+    <>
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  procedure: (
+    <>
+      <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
+      <path d="M16 3h1a2 2 0 0 1 2 2v5c0 1.1.9 2 2 2a2 2 0 0 1-2 2v5a2 2 0 0 1-2 2h-1" />
+    </>
+  ),
+  function: <path d="M19 5H5l7 7-7 7h14" />,
+  column: (
+    <>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M12 3v18" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="7.5" cy="15.5" r="5.5" />
+      <path d="m21 2-9.6 9.6" />
+      <path d="m15.5 7.5 3 3L22 7l-3-3" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </>
+  ),
+  folder: (
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+  ),
+  refresh: (
+    <>
+      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+      <path d="M8 16H3v5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect width="13" height="13" x="8" y="8" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  code: (
+    <>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </>
+  ),
 };
+
+/** Map a tree node kind to its icon. Unknown kinds degrade to `server` so a
+ * future engine kind never crashes the tree. */
+export function kindIcon(kind: string): IconName {
+  switch (kind) {
+    case "database":
+      return "database";
+    case "schema":
+      return "folder";
+    case "table":
+      return "table";
+    case "view":
+      return "view";
+    case "procedure":
+      return "procedure";
+    case "function":
+      return "function";
+    case "column":
+      return "column";
+    case "index":
+      return "key";
+    case "fk":
+      return "link";
+    default:
+      return "server";
+  }
+}
 
 export interface IconProps {
   name: IconName;

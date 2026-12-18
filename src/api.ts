@@ -118,6 +118,28 @@ export interface SettingEntry {
   value: unknown;
 }
 
+// --- M2: schema browser wire types (mirrors driver/types.rs) ---------------
+
+/** A generic tree node. `id` is opaque to the frontend (percent-encoded
+ *  segments, regenerated on every expand); `kind` drives icon + dispatch. */
+export interface TreeNode {
+  id: string;
+  /** Engine-defined category: database | schema | table | view |
+   *  procedure | function | column | index | fk. */
+  kind: string;
+  label: string;
+  /** Whether expanding this node should fetch children. */
+  has_children: boolean;
+  /** Engine-specific extras. For mssql column nodes: type, nullable,
+   *  identity, identity_seed, identity_incr, computed, computed_definition,
+   *  persisted, default. Index nodes: type_desc, is_unique, is_primary_key,
+   *  is_unique_constraint, filter_definition, is_enforced, key_columns,
+   *  included_columns. FK nodes: ref_schema, ref_table, parent_cols,
+   *  ref_cols, delete_action, update_action. Table/view nodes:
+   *  qualified_name. */
+  meta: Record<string, unknown>;
+}
+
 // --- Commands --------------------------------------------------------------
 
 export async function connectionsList(): Promise<ConnectionSummary[]> {
@@ -171,4 +193,34 @@ export async function modesSave(request: SaveModeRequest): Promise<UiMode> {
 
 export async function modesDelete(id: string): Promise<void> {
   await invoke<void>("modes_delete", { id });
+}
+
+// --- M2: schema browser commands -------------------------------------------
+
+/** Open (or reuse) the pooled session for a saved connection. One session
+ *  per connection is shared by every browse/DDL command until closed. */
+export async function openConnection(id: string): Promise<void> {
+  await invoke<void>("connection_open", { id });
+}
+
+/** Close the pooled session for `id`. Idempotent — closing an unknown or
+ *  already-closed id is a no-op. */
+export async function closeConnection(id: string): Promise<void> {
+  await invoke<void>("connection_close", { id });
+}
+
+/** Children of `parent` on connection `id`'s pooled session. An empty
+ *  `parent` is the tree root (online databases). Tauri v2 converts the Rust
+ *  `include_system` arg to camelCase on the JS side. */
+export async function browseCatalog(
+  id: string,
+  parent: string,
+  includeSystem: boolean,
+): Promise<TreeNode[]> {
+  return invoke<TreeNode[]>("catalog_browse", { id, parent, includeSystem });
+}
+
+/** DDL text for one node (its opaque id string). */
+export async function objectDdl(id: string, node: string): Promise<string> {
+  return invoke<string>("object_ddl", { id, node });
 }

@@ -14,6 +14,7 @@ PENDING entry and flip it to `DONE`.
 | 6 | 2026-12-17T00:00Z | nslookup | crates.io (local DNS 127.0.0.1 and 8.8.8.8) | No response from server / NXDOMAIN | DONE — superseded: connectivity restored; crates.io and registry.npmjs.org both resolve (2026-12-17) |
 | 7 | 2026-12-17T00:00Z | ping | 1.1.1.1 | transmit failed. General failure. | DONE — superseded by entry #6 resolution |
 | 8 | 2026-12-17T00:00Z | cargo | `libgssapi` (unix `integrated-auth-gssapi` tiberius feature) | crate not in offline cargo cache; Cargo resolves the full graph even for cfg(unix)-only deps | DONE — entry uncommented, `cargo fetch` resolved the graph, Windows build/test/clippy green; unix-host build verification still pending (no unix host available) |
+| 9 | 2026-12-18T12:11Z | git | `git push Github master` (commit 1f57748) | Could not resolve host: github.com | PENDING |
 
 **Entry #5 detail — RESOLVED 2026-12-17:** all keyring code was implemented
 and unit-tested in `src-tauri/src/storage/secrets.rs`: `KeyringSecretStore`

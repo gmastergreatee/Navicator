@@ -11,12 +11,14 @@ import { en as t } from "../i18n/en";
 import {
   deleteConnection,
   openManager,
+  refreshConnection,
   selectConnection,
   testConnection,
   useApp,
 } from "../state/store";
 import { withShortcut } from "../util/platform";
 import { Icon } from "./icons";
+import Tree from "./Tree";
 
 export default function Sidebar() {
   const state = useApp();
@@ -85,6 +87,14 @@ export default function Sidebar() {
               <div className="nv-conn-actions">
                 <button
                   className="nv-icon-btn"
+                  onClick={() => void refreshConnection(c.id)}
+                  title={t.tree.refreshConnection}
+                  aria-label={t.tree.refreshConnection}
+                >
+                  <Icon name="refresh" />
+                </button>
+                <button
+                  className="nv-icon-btn"
                   onClick={() => void runTest(c.id)}
                   disabled={busyId === c.id}
                   title={t.connections.test}
@@ -135,6 +145,12 @@ export default function Sidebar() {
                   </div>
                 </div>
               )}
+
+              {/* M2: the schema tree renders under the SELECTED connection
+                  row only (one tree at a time; selection drives everything).
+                  Selecting a connection auto-opens the pooled session and
+                  loads the root (store.selectConnection -> bootstrap). */}
+              {selectedRow && <Tree connId={c.id} />}
             </li>
           );
         })}
