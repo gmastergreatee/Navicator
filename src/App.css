@@ -446,47 +446,96 @@ html[data-motion="off"] *::after {
   flex-direction: column;
 }
 
+/* --- titlebar (borderless window) -----------------------------------------
+
+    The window is undecorated (src-tauri/tauri.conf.json: decorations:false),
+    so this is the ONLY titlebar. The bare data-tauri-drag-region attribute on
+    the header makes Tauri drag the window from any NON-interactive pixel:
+    buttons block dragging (clicks still work) and double-click toggles
+    maximize — all from Tauri's default drag template, no custom JS. It shares
+    the menu bar's raised background (no seam — one unified chrome strip, the
+    VS Code/Fluent convention). Caption buttons follow the Windows/Linux
+    convention: right-aligned, flush, full-height, close hover fills danger;
+    they reuse .nv-icon-btn so hover/active/party motion come for free. */
+
 .nv-titlebar {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 38px;
-  padding: 0 8px;
+  height: 36px;
   background: var(--nv-bg-raised);
-  border-bottom: 1px solid var(--nv-border);
+  padding-left: 8px;
   flex: 0 0 auto;
+  user-select: none;
+}
+
+/* The drag overlay sits BEHIND the controls: bare chrome drags the window
+   (double-click maximizes), while the brand and caption buttons keep their
+   own clicks. See AppShell.tsx for why the attribute is not on the header. */
+
+.nv-titlebar-drag {
+  position: absolute;
+  inset: 0;
 }
 
 .nv-brand {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 7px;
+  border: none;
+  background: none;
+  padding: 4px 6px;
   border-radius: var(--nv-radius);
-  color: var(--nv-text);
+  color: var(--nv-text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: default;
+  transition: background var(--nv-transition), color var(--nv-transition);
 }
 
 .nv-brand:hover {
   background: var(--nv-bg-sunken);
+  color: var(--nv-text);
 }
 
 .nv-brand svg {
   color: var(--nv-accent);
 }
 
-.nv-brand-name {
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.nv-titlebar-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  margin-left: auto;
+  height: 100%;
+}
+
+/* Caption buttons override .nv-icon-btn's square size and radius: flat,
+   full-height, flush to the window edge. Same specificity, later source —
+   these win. */
+
+.nv-titlebar-btn {
+  width: 42px;
+  height: 100%;
+  border-radius: 0;
+}
+
+.nv-titlebar-btn.close:hover {
+  background: var(--nv-danger);
+  color: #fff;
 }
 
 /* --- menu bar -------------------------------------------------------------
 
    Renders the data-driven model (src/menus/model.ts) — the renderer never
-   knows specific menus. Dropdowns anchor to the bar (position: relative on
-   .nv-menubar) and float above the body. */
+   knows specific menus. Each section button lives in .nv-menu-section
+   (position: relative), so its dropdown anchors to the LEFT EDGE OF ITS OWN
+   LABEL — the way desktop menus do — never to the window edge. */
 
 .nv-menubar {
-  position: relative;
   display: flex;
   align-items: stretch;
   background: var(--nv-bg-raised);
@@ -494,6 +543,15 @@ html[data-motion="off"] *::after {
   padding: 0 4px;
   flex: 0 0 auto;
   user-select: none;
+}
+
+/* Per-section anchor: the button fills the wrapper; the dropdown positions
+   against the wrapper (top: 100%, left: 0) so its left edge aligns with the
+   label button — not the window edge. */
+
+.nv-menu-section {
+  position: relative;
+  display: flex;
 }
 
 .nv-menubar-item {
@@ -587,11 +645,6 @@ html[data-motion="off"] *::after {
   height: 1px;
   margin: 4px 6px;
   background: var(--nv-border);
-}
-
-.nv-titlebar-actions {
-  display: flex;
-  gap: 2px;
 }
 
 .nv-body {

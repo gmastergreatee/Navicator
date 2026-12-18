@@ -248,6 +248,10 @@ impl ConnectionConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum MssqlAuth {
+    /// Wire tag `"sql"` (not `"sqlserver"`): `src/api.ts` `MssqlAuthSql` and
+    /// the `auth_mode` column both use `"sql"`; the frontend never sees the
+    /// variant name. Pinned by `wire_shape_matches_frontend_contract` below.
+    #[serde(rename = "sql")]
     SqlServer { user: String, password: String },
     Windows,
 }
@@ -276,6 +280,10 @@ impl Default for MssqlTls {
 pub enum Transport {
     #[default]
     Tcp,
+    /// Wire tag `"named_pipe"` (not `"namedpipe"`): matches `src/api.ts`
+    /// `Transport` and the connection form's local value. Pinned by
+    /// `wire_shape_matches_frontend_contract` below.
+    #[serde(rename = "named_pipe")]
     NamedPipe,
 }
 
@@ -309,6 +317,86 @@ mod tests {
     #[test]
     fn validate_minimal_config_passes() {
         assert_eq!(valid().validate(), Ok(()));
+    }
+
+    /// The frontend (src/api.ts) defines the wire contract; the vitest suite
+    /// mocks `invoke`, so serde naming is invisible there. This test pins the
+    /// exact JSON shapes at the Tauri command boundary — it caught the
+    /// `"sqlserver"`/`"namedpipe"` vs `"sql"`/`"named_pipe"` mismatch.
+    #[test]
+    fn wire_shape_matches_frontend_contract() {
+        let sql_pipe = r#"{
+            "engine": "mssql",
+            "version": 1,
+            "host": "localhost",
+            "port": null,
+            "instance": "SQLEXPRESS",
+            "database": null,
+            "auth": { "mode": "sql", "user": "sa", "password": "s3cret" },
+            "tls": { "encrypt": true, "trust_cert": true, "ca_file": null },
+            "transport": { "kind": "named_pipe" },
+            "query_timeout_secs": null,
+            "application_name": "Navicator"
+        }"#;
+        let cfg: ConnectionConfig =
+            serde_json::from_str(sql_pipe).expect("frontend wire shape must deserialize");
+        assert_eq!(
+            cfg,
+            ConnectionConfig::Mssql {
+                version: 1,
+                host: "localhost".to_owned(),
+                port: None,
+                instance: Some("SQLEXPRESS".to_owned()),
+                database: None,
+                auth: MssqlAuth::SqlServer {
+                    user: "sa".to_owned(),
+                    password: "s3cret".to_owned(),
+                },
+                tls: MssqlTls::default(),
+                transport: Transport::NamedPipe,
+                query_timeout_secs: None,
+                application_name: "Navicator".to_owned(),
+            }
+        );
+
+        // Serialization must emit the same tag values (round trip).
+        let out = serde_json::to_string(&cfg).expect("serialize");
+        assert!(out.contains("\"mode\":\"sql\""), "auth tag must be \"sql\": {out}");
+        assert!(out.contains("\"kind\":\"named_pipe\""), "transport tag: {out}");
+        assert!(!out.contains("\"sqlserver\""), "no leaked variant name: {out}");
+        assert!(!out.contains("\"namedpipe\""), "no leaked variant name: {out}");
+
+        let win_tcp = serde_json::from_str::<ConnectionConfig>(
+            r#"{
+                "engine": "mssql",
+                "version": 1,
+                "host": "localhost",
+                "port": null,
+                "instance": null,
+                "database": null,
+                "auth": { "mode": "windows" },
+                "tls": { "encrypt": true, "trust_cert": true, "ca_file": null },
+                "transport": { "kind": "tcp" },
+                "query_timeout_secs": null,
+                "application_name": "Navicator"
+            }"#,
+        )
+        .expect("windows/tcp wire shape must deserialize");
+        assert_eq!(
+            win_tcp,
+            ConnectionConfig::Mssql {
+                version: 1,
+                host: "localhost".to_owned(),
+                port: None,
+                instance: None,
+                database: None,
+                auth: MssqlAuth::Windows,
+                tls: MssqlTls::default(),
+                transport: Transport::Tcp,
+                query_timeout_secs: None,
+                application_name: "Navicator".to_owned(),
+            }
+        );
     }
 
     #[test]

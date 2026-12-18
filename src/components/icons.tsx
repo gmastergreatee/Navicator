@@ -27,7 +27,10 @@ export type IconName =
   | "palette"
   | "chevronRight"
   | "chevronLeft"
-  | "command";
+  | "command"
+  | "minus"
+  | "square"
+  | "restore";
 
 /** Lucide-style 24x24 stroke geometry. */
 const PATHS: Record<IconName, ReactNode> = {
@@ -141,6 +144,14 @@ const PATHS: Record<IconName, ReactNode> = {
   chevronLeft: <path d="m15 18-6-6 6-6" />,
   command: (
     <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />
+  ),
+  minus: <path d="M5 12h14" />,
+  square: <rect width="16" height="16" x="4" y="4" rx="2" />,
+  restore: (
+    <>
+      <rect width="8" height="14" x="8" y="8" rx="2" />
+      <path d="M16 12V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h4" />
+    </>
   ),
 };
 

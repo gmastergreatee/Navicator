@@ -1,6 +1,49 @@
 # M1 — App shell & connection manager
 
-**Status:** 🟨 in progress (code complete; manual acceptance pass pending) · **Depends on:** M0 · **Blocks:** M2–M7
+**Status:** ✅ complete (accepted 2026-12-18) · **Depends on:** M0 · **Blocks:** M2–M7
+
+## Close-out (2026-12-18)
+
+- **Borderless titlebar — empirically accepted.** Automated verification
+  (`verify-titlebar2.ps1`): minimize → `IsIconic` true; taskbar/ShowWindow-9
+  restore; double-click on the drag region → maximized (workarea+8px rect
+  check); second double-click → restored to the pre-maximize rect
+  (`VERDICT minimize=True restore=True dblMax=True dblRestore=True`).
+  Earlier real-mouse runs additionally proved drag (exact target rect),
+  caption-button close, and brand-button → palette.
+- **Window utils hardened at the source** (`src/util/window.ts`): every native
+  call wrapped so window functions never reject outside Tauri or on native
+  failure; `onWindowResized` unsubscribe is idempotent (null-first) and the
+  subscribe promise swallows failures so cleanup stays inert.
+- **ACL grants added and proven** (`src-tauri/capabilities/default.json`):
+  `core:window:allow-close`, `allow-minimize`, `allow-maximize`,
+  `allow-unmaximize`, `allow-start-dragging`. Without them the caption
+  buttons and drag region fail silently (tauri 2.13.1 ACL semantics).
+- **Menu UX contract fixed and re-verified:** mouse-open parks the cursor at
+  -1, hover-switch and ←/→ while open behave per contract, keyboard-open
+  lands on the first runnable item, ↓/↑ reach first/last runnable
+  (`lastRunnable`); per-section `.nv-menu-section` wrappers anchor each
+  dropdown; all six dropdowns re-captured live.
+- **Wire-contract fix (serde vs frontend):** Rust serde renames produced
+  `"sqlserver"`/`"namedpipe"` while the frontend sends/expects
+  `"sql"`/`"named_pipe"` — SQL-auth and named-pipe saves would have failed at
+  the command boundary. Fixed on the Rust side (`#[serde(rename = "sql")]`,
+  `#[serde(rename = "named_pipe")]`) with a boundary test that
+  deserializes the exact frontend JSON for both auth and transport variants
+  and round-trips serialization asserting no legacy strings leak.
+  No migration needed (DB had no connections yet).
+- **Tests:** frontend **260/260 across 14 files** (added 8 adversarial
+  titlebar tests: real buttons vs drag overlay, idempotent brand, palette
+  vs manager independence, live resize flipping controls without remount,
+  late-promise drop after unmount, independent subscriptions per shell,
+  identical titlebar under motion off vs party, StrictMode single titlebar);
+  backend **66/66** Rust tests, clippy clean, `--no-default-features`
+  degradation path re-verified. `tsc --noEmit` and `vite build` green.
+- **Docs screenshots captured live** and embedded in [README](../../README.md)
+  and [ui-design.md](../ui-design.md): main window (Advanced), connection
+  manager, command palette, settings, light variant, Minimal mode — seeded
+  with two demo connections (named-pipe Windows-auth + TCP SQL-auth) so the
+  shots show a populated sidebar.
 
 ## Progress (2026-12-18)
 
@@ -41,9 +84,7 @@
 - **Deferred by scope (not blocked):** per-tab theme override plumbing and
   the workspace tab bar — M1 has no tabs; tab scope lands with M3. Session
   reconnect-with-backoff + live state in the status bar — M2 (session
-  manager). Scheme export/import — M2. Custom titlebar (borderless window) —
-  M2, paired with the session manager (the titlebar shows live connection
-  state).
+  manager). Scheme export/import — M2.
 - **Remaining for M1 close:** manual acceptance pass (user runs the app when
   free; agent does a designer-eye visual pass via window capture).
 
@@ -82,8 +123,11 @@ milestone builds on it.
    presets with persisted panel sizes.
    → **partial**: sidebar (all modes; Minimal collapsed-by-default with edge
    toggle), status bar (every mode), menu bar + About, command palette done;
-   custom titlebar, workspace tab bar and persisted panel sizes deferred
-   (M2/M3 — no tabs exist yet).
+   custom titlebar DONE (borderless window — pulled forward from M2: the app
+   is undecorated and the in-app titlebar carries the drag region, brand and
+   caption buttons; M2's session manager still adds live connection state to
+   it); workspace tab bar and persisted panel sizes deferred (M3 — no tabs
+   exist yet).
 5. **Storage layer:** SQLite schema (`connections`, `ui_settings`, `ui_modes`,
    later `history`, `snippets`); keyring integration for passwords; connection
    CRUD commands; scheme export/import.

@@ -2,10 +2,12 @@
 /**
  * MenuBar interaction contract (src/components/MenuBar.tsx). The menu MODEL
  * is covered in src/menus/model.test.ts; this file tests the renderer:
- * open/close/toggle, hover-switch only while open, outside-click close,
- * the full keyboard surface (Alt/F10, arrows, Enter/Space, Escape), cursor
- * stepping that skips separators and disabled items, checked markers,
- * shortcut labels, and the live Maximize/Restore label.
+ * open/close/toggle, mouse-open parks the cursor (clean, no row highlighted)
+ * while keyboard-open lands the cursor on the first runnable item,
+ * hover-switch only while open, outside-click close, the full keyboard
+ * surface (Alt/F10, arrows, Enter/Space, Escape), cursor stepping that skips
+ * separators and disabled items, per-section dropdown anchoring, checked
+ * markers, shortcut labels, and the live Maximize/Restore label.
  */
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
@@ -94,6 +96,24 @@ describe("MenuBar rendering", () => {
       en.menu.help,
     ]);
   });
+
+  it("each dropdown anchors inside its own section wrapper (aligns to its label)", () => {
+    const { bar, container } = renderBar();
+    const sections = [...container.querySelectorAll(".nv-menu-section")];
+    // One positioned wrapper per section, each containing its label button.
+    expect(sections.length).toBe(6);
+    for (const sec of sections) {
+      expect(sec.querySelector(".nv-menubar-item")).not.toBeNull();
+    }
+
+    // The open dropdown is a child of ITS OWN section wrapper — so its left
+    // edge aligns with that label, not the window edge.
+    fireEvent.click(sectionButton(bar, en.menu.edit));
+    const dropdown = container.querySelector(".nv-menu-dropdown")!;
+    expect(container.querySelectorAll(".nv-menu-dropdown").length).toBe(1);
+    expect(dropdown.parentElement?.classList.contains("nv-menu-section")).toBe(true);
+    expect(dropdown.parentElement?.contains(sectionButton(bar, en.menu.edit))).toBe(true);
+  });
 });
 
 describe("MenuBar mouse interaction", () => {
@@ -128,6 +148,7 @@ describe("MenuBar mouse interaction", () => {
     expect(menuItems(container)[0].querySelector(".nv-menu-label")?.textContent).toBe(
       en.menu.commandPalette,
     );
+    expect(activeItemIndex(container)).toBe(-1); // switching opens clean
   });
 
   it("hovering a section switches ONLY while a dropdown is open", () => {
@@ -148,6 +169,16 @@ describe("MenuBar mouse interaction", () => {
     // Hovering the ALREADY-open section keeps it open (no flicker/close).
     fireEvent.mouseEnter(sectionButton(bar, en.menu.tools));
     expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("hover-switching between sections opens clean (no row highlighted)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(activeItemIndex(container)).toBe(-1); // mouse-open parks the cursor
+
+    fireEvent.mouseEnter(sectionButton(bar, en.menu.tools));
+    expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+    expect(activeItemIndex(container)).toBe(-1); // the switch also parks it
   });
 
   it("mousedown outside the bar closes the open dropdown", () => {
@@ -254,11 +285,23 @@ describe("MenuBar keyboard interaction", () => {
     expect(sectionButton(bar3, en.menu.file).getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("arrow up/down step the cursor, skipping separators and disabled items (wrapping)", () => {
+  it("keyboard-open lands the cursor on the first runnable item", () => {
+    const { bar, container } = renderBar();
+    fireEvent.focus(sectionButton(bar, en.menu.view));
+    fireEvent.keyDown(bar, { key: "Enter" });
+    // View: the Connection list item (index 0) is runnable -> cursor on it.
+    expect(activeItemIndex(container)).toBe(0);
+  });
+
+  it("mouse-open parks the cursor; up/down walk the items (skipping separators and disabled, wrapping)", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.file));
+    // Mouse-opened menus open CLEAN: no row highlighted (cursor parked at -1).
+    expect(activeItemIndex(container)).toBe(-1);
+
     // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
     // new(0) manager(1) exit(2) — all runnable.
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // parked -> first runnable
     expect(activeItemIndex(container)).toBe(0);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
@@ -278,16 +321,26 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(2);
   });
 
+  it("ArrowUp from a parked cursor lands on the last runnable item", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(activeItemIndex(container)).toBe(-1);
+
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
+    expect(activeItemIndex(container)).toBe(2); // Exit is the last runnable
+  });
+
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.tools));
-    // Tools: palette(0) enabled, test(1) + delete(2) disabled without selection.
-    expect(activeItemIndex(container)).toBe(0);
+    // Mouse-open parks the cursor; Tools: palette(0) enabled, test(1) +
+    // delete(2) disabled without selection.
+    expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
-    expect(activeItemIndex(container)).toBe(0);
+    expect(activeItemIndex(container)).toBe(0); // parked -> first runnable
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(0);
+    expect(activeItemIndex(container)).toBe(0); // nothing else runnable -> stays
   });
 
   it("left/right arrows switch sections while a dropdown is open", () => {
@@ -308,7 +361,8 @@ describe("MenuBar keyboard interaction", () => {
     const { bar, container } = renderBar();
     const editBtn = sectionButton(bar, en.menu.edit);
     fireEvent.click(editBtn);
-    // Edit cursor starts on Preferences (the only runnable item).
+    // Mouse-open parked the cursor; Enter falls back to the first runnable
+    // item (Preferences — the only runnable one).
     fireEvent.keyDown(bar, { key: "Enter" });
     expect(store.getState().settingsOpen).toBe(true); // openSettings()
     expect(container.querySelector('[role="menu"]')).toBeNull();

@@ -7,6 +7,21 @@ layout, density, fonts, and colors are all user settings, saved as reusable
 matters twice: better UX, and clean separation from Navicat's trade dress (see
 "Legal separation" below).
 
+## See it running
+
+Current build (M1 — app shell & connection manager), captured live on Windows:
+
+<img src="screenshots/main-window.png" alt="Navicator main window" width="720">
+
+*Main window in Advanced mode: borderless titlebar with in-app window
+controls, menu bar, the connection list in the sidebar with per-connection
+test/edit/delete actions, connection details, and the always-visible status
+bar.*
+
+Further shots — connection manager, command palette, settings, the light
+theme variant and Minimal mode — are in the [README](../README.md#screenshots)
+and in [`screenshots/`](screenshots/).
+
 ## Design principles
 
 1. **The editor is the product.** The premium experience wins or loses in the
@@ -35,6 +50,17 @@ Three defaults ship in the box (Minimal, Normal, Advanced); users can save as
 many custom modes as they want. Two pieces of chrome render in EVERY mode —
 the menu bar (File / Edit / View / Tools / Window / Help) and the thin,
 informational status bar — so nothing essential ever depends on the mode.
+The window itself is **borderless**: the native frame is replaced by an
+in-app titlebar — drag region (double-click toggles maximize), brand, and
+the Windows/Linux caption buttons — which renders in every mode too.
+
+Borderless chrome requires explicit window permissions in
+`src-tauri/capabilities/default.json` (`allow-close`, `allow-minimize`,
+`allow-maximize`, `allow-unmaximize`, `allow-start-dragging`): Tauri v2's
+`core:window:default` grants only state getters plus the internal
+double-click-maximize toggle, so without these the caption buttons and the
+drag region fail silently (verified against tauri 2.13.1's ACL errors,
+relayed to the vite console in dev).
 
 ### Minimal (default)
 

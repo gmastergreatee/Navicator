@@ -7,6 +7,40 @@ revamped UI you can theme and rearrange.
 > **Status:** early development. See the [roadmap](docs/roadmap.md) for what
 > exists and what is planned.
 
+## Screenshots
+
+<img src="docs/screenshots/main-window.png" alt="Navicator main window" width="760">
+
+**Main window** — Advanced mode: the connection list lives in the sidebar,
+selecting a connection shows its details, and the status bar is always
+visible. Borderless titlebar with window controls.
+
+<img src="docs/screenshots/connection-manager.png" alt="Connection manager" width="760">
+
+**Connection manager** — one form for every connection setting: engine,
+host/instance/database, SQL or Windows authentication, encryption, transport
+(TCP / named pipe), query timeout and application name.
+
+<img src="docs/screenshots/command-palette.png" alt="Command palette" width="760">
+
+**Command palette** (`Ctrl+K`) — connections, modes, themes and actions are
+all searchable from one place.
+
+<img src="docs/screenshots/settings.png" alt="Settings panel" width="760">
+
+**Settings** — base themes, dark/light/system variant, density, motion level
+(Off / Normal / Extra Cool / Party time), saved layouts and per-window color
+overrides.
+
+<img src="docs/screenshots/light-theme.png" alt="Light theme variant" width="760">
+
+**Light variant** — the same layout rendered with the light theme variant.
+
+<img src="docs/screenshots/minimal-mode.png" alt="Minimal mode" width="760">
+
+**Minimal mode** — the sidebar collapses by default while the connection list
+stays one click away and the status bar remains visible.
+
 ## Why Navicator?
 
 - **Free & open source** — MIT licensed, no editions, no feature gating.

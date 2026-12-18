@@ -2,12 +2,18 @@
  * Menu bar: renders the data-driven model from ../menus/model.ts.
  *
  * Interaction contract (standard desktop menu behaviour):
- * - click a section opens its dropdown; clicking it again closes it;
- * - hovering another section WHILE a dropdown is open switches to it;
+ * - click a section opens its dropdown CLEAN — no row pre-highlighted (the
+ *   keyboard cursor stays parked); clicking it again closes it;
+ * - hovering another section WHILE a dropdown is open switches to it, also
+ *   clean;
  * - outside click closes;
  * - keyboard: Alt/F10 focuses the bar, ←/→ moves between sections, ↓/Enter
- *   opens one, ↑/↓ move the cursor, Enter runs, Escape closes and returns
- *   focus to the bar.
+ *   opens one with the cursor on the first runnable item, ↑/↓ move the
+ *   cursor (from a parked cursor: ↓ -> first, ↑ -> last runnable), Enter
+ *   runs the cursor item (falling back to the first runnable when parked),
+ *   Escape closes and returns focus to the bar.
+ * - each dropdown anchors to its OWN section button (left edges align), the
+ *   way desktop menus do — never to the window edge.
  *
  * The renderer knows nothing about specific menus — future milestones only
  * extend the model. Window-menu state (Maximize vs Restore) is the one live
@@ -39,6 +45,15 @@ import {
 /** Index of the first runnable item, or -1 when the list has none. */
 function firstRunnable(commands: MenuCommand[]): number {
   return commands.findIndex((c) => c.role !== "separator" && c.enabled !== false && c.run);
+}
+
+/** Index of the last runnable item, or -1 when the list has none. */
+function lastRunnable(commands: MenuCommand[]): number {
+  for (let i = commands.length - 1; i >= 0; i--) {
+    const c = commands[i];
+    if (c.role !== "separator" && c.enabled !== false && c.run) return i;
+  }
+  return -1;
 }
 
 /** Move the dropdown cursor by `delta`, wrapping and skipping separators
@@ -115,11 +130,15 @@ export default function MenuBar() {
     }));
   }, [state, actions, maximized]);
 
-  function openSection(id: string): void {
+  /** Open a section. `parked` leaves the keyboard cursor off — mouse-opened
+   *  menus open clean (no row highlighted), the way native desktop menus do.
+   *  Keyboard-opened sections get the cursor on the first runnable item so
+   *  Enter works immediately. */
+  function openSection(id: string, parked: boolean): void {
     setOpenId(id);
     setFocusId(id);
     const sec = sections.find((s) => s.id === id);
-    setActiveIdx(firstRunnable(sec?.commands ?? []));
+    setActiveIdx(parked ? -1 : firstRunnable(sec?.commands ?? []));
   }
 
   function closeAndRefocus(id: string | null): void {
@@ -173,7 +192,7 @@ export default function MenuBar() {
         if (next) sectionBtns.current.get(next)?.focus();
       } else if (k === "ArrowDown" || k === "Enter" || k === " ") {
         e.preventDefault();
-        openSection(at >= 0 && ids[at] ? ids[at] : (ids[0] ?? ""));
+        openSection(at >= 0 && ids[at] ? ids[at] : (ids[0] ?? ""), false);
       }
       return;
     }
@@ -184,7 +203,12 @@ export default function MenuBar() {
 
     if (k === "ArrowDown" || k === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx(stepCursor(cmds, activeIdx, k === "ArrowDown" ? 1 : -1));
+      if (activeIdx < 0) {
+        // Cursor parked: ↓ enters at the first runnable item, ↑ at the last.
+        setActiveIdx(k === "ArrowDown" ? firstRunnable(cmds) : lastRunnable(cmds));
+      } else {
+        setActiveIdx(stepCursor(cmds, activeIdx, k === "ArrowDown" ? 1 : -1));
+      }
     } else if (k === "ArrowLeft" || k === "ArrowRight") {
       e.preventDefault();
       const ids = sections.map((s) => s.id);
@@ -192,12 +216,14 @@ export default function MenuBar() {
       const dir = k === "ArrowRight" ? 1 : -1;
       const next = ids[(at + dir + ids.length) % ids.length];
       if (next) {
-        openSection(next);
+        openSection(next, true); // switch clean, like native menus
         sectionBtns.current.get(next)?.focus();
       }
     } else if (k === "Enter" || k === " ") {
       e.preventDefault();
-      const c = cmds[activeIdx];
+      // A parked cursor falls back to the first runnable item.
+      const idx = activeIdx >= 0 ? activeIdx : firstRunnable(cmds);
+      const c = cmds[idx];
       if (c && c.role !== "separator" && c.enabled !== false && c.run) runCommand(c);
     }
   }
@@ -211,60 +237,59 @@ export default function MenuBar() {
       onKeyDown={onBarKeyDown}
     >
       {sections.map((sec) => (
-        <button
-          key={sec.id}
-          ref={(el) => {
-            if (el) sectionBtns.current.set(sec.id, el);
-            else sectionBtns.current.delete(sec.id);
-          }}
-          className="nv-menubar-item"
-          data-open={openId === sec.id ? "" : undefined}
-          aria-haspopup="menu"
-          aria-expanded={openId === sec.id}
-          onClick={() => {
-            if (openId === sec.id) setOpenId(null);
-            else openSection(sec.id);
-          }}
-          onMouseEnter={() => {
-            // Hover-switching only while a dropdown is already open.
-            if (openId && openId !== sec.id) openSection(sec.id);
-          }}
-          onFocus={() => setFocusId(sec.id)}
-        >
-          {sec.label}
-        </button>
-      ))}
+        // One wrapper per section: the dropdown anchors to its own label
+        // (position: relative on the wrapper), never to the window edge.
+        <div className="nv-menu-section" key={sec.id}>
+          <button
+            ref={(el) => {
+              if (el) sectionBtns.current.set(sec.id, el);
+              else sectionBtns.current.delete(sec.id);
+            }}
+            className="nv-menubar-item"
+            data-open={openId === sec.id ? "" : undefined}
+            aria-haspopup="menu"
+            aria-expanded={openId === sec.id}
+            onClick={() => {
+              if (openId === sec.id) setOpenId(null);
+              else openSection(sec.id, true); // mouse-open: clean, no highlight
+            }}
+            onMouseEnter={() => {
+              // Hover-switching only while a dropdown is already open.
+              if (openId && openId !== sec.id) openSection(sec.id, true);
+            }}
+            onFocus={() => setFocusId(sec.id)}
+          >
+            {sec.label}
+          </button>
 
-      {(() => {
-        const sec = sections.find((s) => s.id === openId);
-        if (!sec) return null;
-        return (
-          <div className="nv-menu-dropdown" role="menu" aria-label={sec.label}>
-            {sec.commands.map((c, i) =>
-              c.role === "separator" ? (
-                <div key={c.id} className="nv-menu-sep" role="separator" />
-              ) : (
-                <button
-                  key={c.id}
-                  className="nv-menu-item"
-                  role="menuitem"
-                  data-active={i === activeIdx ? "" : undefined}
-                  disabled={c.enabled === false}
-                  aria-checked={c.checked}
-                  onClick={() => runCommand(c)}
-                  onMouseEnter={() => setActiveIdx(i)}
-                >
-                  <span className="nv-menu-check" aria-hidden="true">
-                    {c.checked ? "✓" : ""}
-                  </span>
-                  <span className="nv-menu-label">{c.label}</span>
-                  {c.shortcut ? <span className="nv-menu-shortcut">{c.shortcut}</span> : null}
-                </button>
-              ),
-            )}
-          </div>
-        );
-      })()}
+          {openId === sec.id ? (
+            <div className="nv-menu-dropdown" role="menu" aria-label={sec.label}>
+              {sec.commands.map((c, i) =>
+                c.role === "separator" ? (
+                  <div key={c.id} className="nv-menu-sep" role="separator" />
+                ) : (
+                  <button
+                    key={c.id}
+                    className="nv-menu-item"
+                    role="menuitem"
+                    data-active={i === activeIdx ? "" : undefined}
+                    disabled={c.enabled === false}
+                    aria-checked={c.checked}
+                    onClick={() => runCommand(c)}
+                    onMouseEnter={() => setActiveIdx(i)}
+                  >
+                    <span className="nv-menu-check" aria-hidden="true">
+                      {c.checked ? "✓" : ""}
+                    </span>
+                    <span className="nv-menu-label">{c.label}</span>
+                    {c.shortcut ? <span className="nv-menu-shortcut">{c.shortcut}</span> : null}
+                  </button>
+                ),
+              )}
+            </div>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }

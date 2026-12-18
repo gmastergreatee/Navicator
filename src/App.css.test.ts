@@ -181,7 +181,10 @@ describe("App.css: keyframes and shorthands", () => {
     const declarations = [...stripped.matchAll(/(?<![-\w])transition:\s*([^;]+);/g)].map(
       (m) => m[1],
     );
-    expect(declarations).toHaveLength(9);
+    // Nine chrome transitions (menu items, icon buttons, sidebar edge, ...)
+    // plus the titlebar brand hover transition. Every entry must name a var
+    // duration so motion levels can scale or kill them globally.
+    expect(declarations).toHaveLength(10);
     for (const declaration of declarations) {
       for (const entry of declaration.split(",")) {
         const parts = entry.trim().split(/\s+/);

@@ -14,15 +14,19 @@
  * - Overlays mount only while their open flag is true; loadError renders a
  *   banner; the workspace click contract clears selection only on the
  *   workspace element itself.
+ * - Borderless window: the custom titlebar is the ONLY titlebar — drag
+ *   region, brand (opens the palette), caption buttons driving util/window,
+ *   live maximize state off resize events.
  *
  * The Tauri command layer is mocked (only `@tauri-apps/api/core` is used by
- * the store); `src/util/window` degrades to no-ops outside Tauri on its own,
- * so no window mock is needed here. CommandPalette needs the jsdom
+ * the store). `src/util/window` is mocked too — the titlebar's window
+ * controls and maximize state go through it, and MenuBar (rendered inside
+ * AppShell) shares the same mock. CommandPalette needs the jsdom
  * scrollIntoView shim (imported for side effect below).
  */
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AppShell from "./AppShell";
 import { store, type AppState } from "../state/store";
@@ -30,10 +34,25 @@ import { DEFAULT_SETTINGS, type UiSettings } from "../state/settings";
 import { en as t } from "../i18n/en";
 import { BUILTIN_MODES } from "../theme/modes";
 import type { ConnectionSummary, UiMode } from "../api";
+import {
+  closeWindow,
+  isWindowMaximized,
+  minimizeWindow,
+  onWindowResized,
+  toggleMaximizeWindow,
+} from "../util/window";
 import "../test/shims";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("../util/window", () => ({
+  closeWindow: vi.fn(),
+  isWindowMaximized: vi.fn(async () => false),
+  minimizeWindow: vi.fn(),
+  reloadWebview: vi.fn(),
+  toggleMaximizeWindow: vi.fn(),
+  onWindowResized: vi.fn(() => () => {}),
+}));
 
 /** Seed every AppState field so tests never inherit each other's state. */
 function resetStore(patch: Partial<AppState> = {}): void {
@@ -105,6 +124,9 @@ function withMode(modeId: string, extra: Partial<UiSettings> = {}): UiSettings {
 
 beforeEach(() => {
   resetStore();
+  // The window mocks persist across tests — reset them every time.
+  vi.mocked(isWindowMaximized).mockResolvedValue(false);
+  vi.mocked(onWindowResized).mockImplementation(() => () => {});
 });
 
 afterEach(() => {
@@ -337,50 +359,224 @@ describe("AppShell overlays", () => {
   });
 });
 
-describe("AppShell titlebar", () => {
-  it("brand, search, database and settings buttons open their targets", () => {
-    const view = render(<AppShell />);
-    const titlebar = view.container.querySelector(".nv-titlebar")!;
-
-    // Brand button opens the palette.
-    fireEvent.click(titlebar.querySelector(".nv-brand")!);
-    expect(store.getState().paletteOpen).toBe(true);
-    expect(view.container.querySelector(".palette-overlay")).not.toBeNull();
-    expect(titlebar.querySelector(".nv-brand-name")!.textContent).toBe(t.app.name);
-
-    act(() => {
-      store.set({ paletteOpen: false });
+describe("AppShell titlebar (borderless window)", () => {
+  it("renders exactly one custom titlebar as the first chrome row, with a drag region", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
     });
-    expect(view.container.querySelector(".palette-overlay")).toBeNull();
+    // Regression: the native frame is gone (decorations:false) — this must be
+    // the ONLY titlebar and it must precede the menu bar.
+    const bars = view.container.querySelectorAll(".nv-titlebar");
+    expect(bars).toHaveLength(1);
+    // The drag region is a dedicated overlay BEHIND the controls (the official
+    // Tauri custom-titlebar pattern), never an attribute on the header: tauri's
+    // drag.js drives the native window drag from mousedown over the region.
+    expect(bars[0].hasAttribute("data-tauri-drag-region")).toBe(false);
+    expect(bars[0].querySelector(".nv-titlebar-drag[data-tauri-drag-region]")).not.toBeNull();
+    const app = view.container.querySelector(".nv-app")!;
+    expect(app.firstElementChild).toBe(bars[0]);
+    expect(view.container.querySelector(".nv-menubar")).not.toBeNull();
+  });
 
-    const buttons = Array.from(titlebar.querySelectorAll("button.nv-icon-btn"));
-    expect(buttons.map((b) => b.getAttribute("title"))).toEqual([
-      t.palette.placeholder,
-      t.connections.title,
-      t.settings.title,
-    ]);
-
-    // Search button opens the palette.
-    fireEvent.click(buttons[0]);
-    expect(store.getState().paletteOpen).toBe(true);
-
-    act(() => {
-      store.set({ paletteOpen: false });
+  it("the brand opens the command palette", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
     });
+    const brand = view.container.querySelector(".nv-brand")!;
+    expect(brand.querySelector("svg")).not.toBeNull();
+    expect(brand.textContent).toContain("Navicator");
+    expect(store.getState().paletteOpen).toBe(false);
+    fireEvent.click(brand);
+    expect(store.getState().paletteOpen).toBe(true);
+  });
 
-    // Database button opens the connection manager for a NEW connection.
-    fireEvent.click(buttons[1]);
+  it("caption buttons drive the Tauri window API", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    await act(async () => {
+      fireEvent.click(view.container.querySelector(`button[aria-label="${t.menu.minimize}"]`)!);
+      fireEvent.click(view.container.querySelector(`button[aria-label="${t.menu.maximize}"]`)!);
+      fireEvent.click(view.container.querySelector(`button[aria-label="${t.menu.closeWindow}"]`)!);
+    });
+    expect(vi.mocked(minimizeWindow)).toHaveBeenCalled();
+    expect(vi.mocked(toggleMaximizeWindow)).toHaveBeenCalled();
+    expect(vi.mocked(closeWindow)).toHaveBeenCalled();
+  });
+
+  it("the maximize control flips label and icon when the window is maximized", async () => {
+    vi.mocked(isWindowMaximized).mockResolvedValue(true);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    const restoreBtn = view.container.querySelector(`button[aria-label="${t.menu.restore}"]`);
+    expect(restoreBtn).not.toBeNull();
+    expect(view.container.querySelector(`button[aria-label="${t.menu.maximize}"]`)).toBeNull();
+    // The restore icon carries two shapes (overlapping windows); the
+    // maximize square carries one.
+    expect(restoreBtn!.querySelector("svg")!.childElementCount).toBe(2);
+  });
+
+  it("unmounting the shell unsubscribes from window resize events", async () => {
+    const unsubscribe = vi.fn();
+    vi.mocked(onWindowResized).mockImplementation(() => unsubscribe);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    expect(vi.mocked(onWindowResized)).toHaveBeenCalled();
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+});
+
+describe("AppShell titlebar adversarial cases", () => {
+  it("caption buttons and the brand are real <button>s; the drag overlay is a plain div", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    const header = view.container.querySelector(".nv-titlebar")!;
+    // drag.js only starts the native drag over NON-clickable elements, so the
+    // interactive pieces must be real buttons and the overlay a plain div —
+    // that is what keeps every brand/caption click intact.
+    const brand = header.querySelector(".nv-brand")!;
+    expect(brand.tagName).toBe("BUTTON");
+    const captions = header.querySelectorAll(".nv-titlebar-btn");
+    expect(captions).toHaveLength(3);
+    for (const btn of captions) expect(btn.tagName).toBe("BUTTON");
+    const overlay = header.querySelector(".nv-titlebar-drag")!;
+    expect(overlay.tagName).toBe("DIV");
+    // JSX boolean attributes render as the string "true" (drag.js reads the
+    // value: bare/"true" = drag this element only).
+    expect(overlay.getAttribute("data-tauri-drag-region")).toBe("true");
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("clicking the brand while the palette is already open is idempotent", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    const brand = view.container.querySelector(".nv-brand")!;
+    await act(async () => {
+      fireEvent.click(brand);
+      fireEvent.click(brand);
+    });
+    expect(store.getState().paletteOpen).toBe(true);
+    expect(view.container.querySelectorAll(".palette-overlay")).toHaveLength(1);
+  });
+
+  it("opening the palette does not close an open manager", async () => {
+    resetStore({ managerOpen: true });
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    await act(async () => {
+      fireEvent.click(view.container.querySelector(".nv-brand")!);
+    });
     expect(store.getState().managerOpen).toBe(true);
-    expect(store.getState().editingId).toBeNull();
+    expect(store.getState().paletteOpen).toBe(true);
     expect(view.container.querySelector(".nv-slide-over:not(.wide)")).not.toBeNull();
+  });
 
-    act(() => {
-      store.set({ managerOpen: false });
+  it("resize events flip the maximize control live without a remount", async () => {
+    const listeners: Array<() => void> = [];
+    vi.mocked(onWindowResized).mockImplementation((cb) => {
+      listeners.push(cb);
+      return () => {};
     });
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    expect(view.container.querySelector(`button[aria-label="${t.menu.maximize}"]`)).not.toBeNull();
 
-    // Settings button opens the settings panel.
-    fireEvent.click(buttons[2]);
-    expect(store.getState().settingsOpen).toBe(true);
-    expect(view.container.querySelector(".nv-slide-over.wide")).not.toBeNull();
+    // The window gets maximized out-of-band (drag-region double-click, Win+Up,
+    // taskbar): the resize handler must re-read the state and flip the control.
+    vi.mocked(isWindowMaximized).mockResolvedValue(true);
+    await act(async () => {
+      for (const l of listeners) l();
+    });
+    expect(view.container.querySelector(`button[aria-label="${t.menu.restore}"]`)).not.toBeNull();
+    expect(view.container.querySelector(`button[aria-label="${t.menu.maximize}"]`)).toBeNull();
+
+    // ...and back again on the next resize.
+    vi.mocked(isWindowMaximized).mockResolvedValue(false);
+    await act(async () => {
+      for (const l of listeners) l();
+    });
+    expect(view.container.querySelector(`button[aria-label="${t.menu.maximize}"]`)).not.toBeNull();
+    expect(view.container.querySelector(`button[aria-label="${t.menu.restore}"]`)).toBeNull();
+  });
+
+  it("a slow maximize-state answer arriving after unmount is dropped", async () => {
+    let resolveLate!: (m: boolean) => void;
+    vi.mocked(isWindowMaximized).mockImplementation(
+      () =>
+        new Promise<boolean>((res) => {
+          resolveLate = res;
+        }),
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    view.unmount();
+    // The alive-flag guard must drop this late answer; no throw, no state churn.
+    expect(() => resolveLate(true)).not.toThrow();
+  });
+
+  it("two shells keep independent resize subscriptions", async () => {
+    const subs: Array<ReturnType<typeof vi.fn>> = [];
+    vi.mocked(onWindowResized).mockImplementation(() => {
+      const un = vi.fn();
+      subs.push(un);
+      return un;
+    });
+    const a = render(<AppShell />);
+    const b = render(<AppShell />);
+    expect(vi.mocked(onWindowResized)).toHaveBeenCalledTimes(2);
+    a.unmount();
+    expect(subs[0]).toHaveBeenCalledTimes(1);
+    expect(subs[1]).toHaveBeenCalledTimes(0);
+    b.unmount();
+    expect(subs[1]).toHaveBeenCalledTimes(1);
+  });
+
+  it("the titlebar renders identically with motion off and party time", async () => {
+    resetStore({ settings: { ...structuredClone(DEFAULT_SETTINGS), motion: "off" } });
+    const off = render(<AppShell />);
+    const offHtml = off.container.querySelector(".nv-titlebar")!.outerHTML;
+    off.unmount();
+
+    resetStore({ settings: { ...structuredClone(DEFAULT_SETTINGS), motion: "party" } });
+    const party = render(<AppShell />);
+    const partyHtml = party.container.querySelector(".nv-titlebar")!.outerHTML;
+    party.unmount();
+
+    // Motion is a global concern (html[data-motion]); the titlebar chrome must
+    // not accidentally gate or vary on it.
+    expect(partyHtml).toBe(offHtml);
+    expect(partyHtml).toContain("nv-titlebar-drag");
+  });
+
+  it("StrictMode double-mount keeps exactly one titlebar", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(
+        <StrictMode>
+          <AppShell />
+        </StrictMode>,
+      );
+    });
+    expect(view.container.querySelectorAll(".nv-titlebar")).toHaveLength(1);
+    expect(view.container.querySelectorAll(".nv-brand")).toHaveLength(1);
+    expect(view.container.querySelectorAll(`button[aria-label="${t.menu.minimize}"]`)).toHaveLength(1);
   });
 });
