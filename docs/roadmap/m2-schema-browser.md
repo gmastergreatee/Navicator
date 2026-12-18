@@ -1,6 +1,29 @@
 # M2 — Schema browser
 
-**Status:** ⬜ planned · **Depends on:** M1 · **Blocks:** M3–M5
+**Status:** 🚧 in progress · **Depends on:** M1 · **Blocks:** M3–M5
+
+## Implementation notes (2026-12-18)
+
+Decisions taken while implementing (kept here so the record stays honest):
+
+- **Node-id scheme:** segments are percent-encoded (`%`→`%25`, `:`→`%3A`)
+  inside `<kind>:<seg>:<seg>…`, which resolves the `:`-in-identifier
+  ambiguity flagged in the M1 close-out. Ids are opaque to the frontend and
+  regenerated on every expand, so no migration is needed.
+- **System-object toggle** rides on a `BrowseOptions { include_system }`
+  parameter added to `Session::browse` (server-side filtering; no client-side
+  post-filtering of large catalogs).
+- **DDL is composed in the driver** from introspection (a pure function over
+  metadata structs, so it is unit-tested offline); views/procedures return
+  their stored definition via `OBJECT_DEFINITION`. A `Session::ddl` trait
+  method carries it; the command layer stays thin.
+- **Sessions are pooled** (`SessionPool` state): one live session per
+  connection id, shared by browse/DDL and later by M3 queries; concurrent
+  opens race-resolve to the first winner, close is idempotent.
+- **Deviation:** task 3's "open in editor" needs the M3 editor tabs. M2 ships
+  the node actions that work without them — copy name, copy `SELECT TOP 100 *`
+  (clipboard), refresh — plus a workspace node-detail pane (column metadata
+  table + DDL viewer). "Open in editor" becomes a real tab opener in M3.
 
 ## Goal
 

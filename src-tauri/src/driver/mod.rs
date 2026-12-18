@@ -9,9 +9,12 @@ pub mod types;
 
 pub use mssql::MssqlDriver;
 pub use types::{
-    Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet,
-    TreeNode, Transport, CONFIG_SCHEMA_VERSION,
+    BrowseOptions, Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, MssqlTls, NodeId,
+    QueryRequest, RowSet, TreeNode, Transport, CONFIG_SCHEMA_VERSION,
 };
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Build the registry with every driver Navicator ships. v1 ships SQL Server
 /// only; each new engine adds one line here and nothing else.
@@ -74,9 +77,24 @@ pub trait Session: Send + Sync {
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>>;
     /// Fetch children of `parent` (root for the top level). Engines return
     /// whatever tree shape they have; the frontend renders it generically.
-    async fn browse(&self, parent: NodeId) -> DriverResult<Vec<TreeNode>>;
+    /// `opts` controls system-object visibility (default: hidden).
+    async fn browse(&self, parent: NodeId, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>>;
+    /// DDL text for one node. Engines that cannot produce DDL for the node's
+    /// kind answer [`DriverError::Config`] (fixable by the caller's choice of
+    /// node, not by retrying).
+    async fn ddl(&self, node: NodeId) -> DriverResult<String>;
     /// Close the session. Idempotent.
     async fn close(&self) -> DriverResult<()>;
+}
+
+/// Opaque `Debug` for the trait object so `Arc<dyn Session>` satisfies
+/// `Debug` (enables `expect`/`unwrap`/`expect_err` on pooled results in
+/// tests). The underlying session is engine-private; there is nothing
+/// meaningful to print.
+impl std::fmt::Debug for dyn Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Session")
+    }
 }
 
 /// Engine registry. Drivers self-register; lookup is by engine tag.
@@ -106,9 +124,96 @@ impl DriverRegistry {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Session pool
+// ---------------------------------------------------------------------------
+
+/// Live sessions keyed by connection id (M2: one pooled session per open
+/// connection, shared by every browse/DDL command).
+///
+/// Opening is two-phase — check, unlock, connect, relock, insert-if-absent —
+/// so concurrent duplicate opens race freely: the first writer wins and the
+/// loser closes its own duplicate (best effort). `get` clones the `Arc`;
+/// `close` removes the entry and closes it, idempotently. Poisoned locks are
+/// recovered via `into_inner`, never propagated.
+#[derive(Default)]
+pub struct SessionPool {
+    inner: Mutex<HashMap<String, Arc<dyn Session>>>,
+}
+
+impl SessionPool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<dyn Session>>> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The pooled session for `id`, if open. Cloned `Arc` — the caller holds
+    /// its own reference independent of the pool entry.
+    pub fn get(&self, id: &str) -> Option<Arc<dyn Session>> {
+        self.lock().get(id).cloned()
+    }
+
+    /// Whether a session is pooled for `id`.
+    pub fn contains(&self, id: &str) -> bool {
+        self.lock().contains_key(id)
+    }
+
+    /// Open (or reuse) the session for `id`. See the type docs for the race
+    /// semantics: a concurrent duplicate open loses and its fresh session is
+    /// closed, never pooled.
+    ///
+    /// The lock guard is scoped to a block with no await inside it, so the
+    /// future stays `Send` (std `MutexGuard` is not `Send`); the race loser's
+    /// best-effort close happens only after the guard is released.
+    pub async fn open(
+        &self,
+        driver: &dyn Driver,
+        id: &str,
+        cfg: &ConnectionConfig,
+    ) -> DriverResult<Arc<dyn Session>> {
+        if let Some(existing) = self.get(id) {
+            return Ok(existing);
+        }
+        // Connect outside the lock (connect is slow; the lock must not be
+        // held across an await).
+        let fresh: Arc<dyn Session> = Arc::from(driver.connect(cfg).await?);
+        // Phase 2: insert-if-absent under the lock.
+        let raced: Option<Arc<dyn Session>> = {
+            let mut map = self.lock();
+            match map.get(id) {
+                Some(existing) => Some(existing.clone()),
+                None => {
+                    map.insert(id.to_owned(), fresh.clone());
+                    None
+                }
+            }
+        };
+        if let Some(winner) = raced {
+            // Race loser: keep the winner, close our duplicate best-effort.
+            let _ = fresh.close().await;
+            return Ok(winner);
+        }
+        Ok(fresh)
+    }
+
+    /// Remove and close the session for `id`. Idempotent: closing an
+    /// unknown/closed id is a no-op, never an error.
+    pub async fn close(&self, id: &str) {
+        let taken = self.lock().remove(id);
+        if let Some(session) = taken {
+            let _ = session.close().await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::mpsc;
 
     struct FakeDriver;
 
@@ -133,6 +238,82 @@ mod tests {
         }
         async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
             Err(DriverError::Config("not implemented in tests".into()))
+        }
+    }
+
+    /// Minimal session for pool tests: tracks whether `close` was called.
+    struct FakeSession {
+        closed: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Session for FakeSession {
+        async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+            Ok(Vec::new())
+        }
+        async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+            Ok(Vec::new())
+        }
+        async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
+            Ok(String::new())
+        }
+        async fn close(&self) -> DriverResult<()> {
+            self.closed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// Driver whose `connect` blocks until the test lets it through: both
+    /// concurrent opens enter `connect`, then the test releases them so the
+    /// race resolves deterministically. `proceed` is a tokio mutex so its
+    /// guard is `Send` (the connect future is spawned).
+    struct GatedDriver {
+        started: mpsc::Sender<()>,
+        proceed: tokio::sync::Mutex<mpsc::Receiver<()>>,
+        made: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+    }
+
+    #[async_trait]
+    impl Driver for GatedDriver {
+        fn id(&self) -> &'static str {
+            "gated"
+        }
+        fn display_name(&self) -> &'static str {
+            "Gated"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                sql_editor: true,
+                catalog_browser: true,
+                crud_grid: true,
+                er_diagrams: true,
+                transactions: true,
+                bulk_import: true,
+                batch_execution: true,
+            }
+        }
+        async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
+            let _ = self.started.send(()).await;
+            let _ = self.proceed.lock().await.recv().await;
+            let flag = Arc::new(AtomicBool::new(false));
+            // std mutex, but no await while the guard is held.
+            self.made.lock().unwrap().push(flag.clone());
+            Ok(Box::new(FakeSession { closed: flag }))
+        }
+    }
+
+    fn dummy_cfg() -> ConnectionConfig {
+        ConnectionConfig::Mssql {
+            version: CONFIG_SCHEMA_VERSION,
+            host: "localhost".to_owned(),
+            port: None,
+            instance: None,
+            database: None,
+            auth: MssqlAuth::Windows,
+            tls: MssqlTls::default(),
+            transport: Transport::Tcp,
+            query_timeout_secs: None,
+            application_name: "test".to_owned(),
         }
     }
 
@@ -169,5 +350,116 @@ mod tests {
         assert_eq!(e.to_string(), "timed out after 20s");
         let e = DriverError::UnknownEngine("mongo".into());
         assert_eq!(e.to_string(), "unknown engine 'mongo'");
+    }
+
+    // -- SessionPool ----------------------------------------------------------
+
+    #[tokio::test]
+    async fn pool_open_reuses_and_get_clones_arc() {
+        let pool = SessionPool::new();
+        let cfg = dummy_cfg();
+        // FakeDriver's connect errors; use a trivial inline driver instead.
+        struct TrivialDriver;
+        #[async_trait]
+        impl Driver for TrivialDriver {
+            fn id(&self) -> &'static str { "trivial" }
+            fn display_name(&self) -> &'static str { "Trivial" }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities {
+                    sql_editor: true, catalog_browser: true, crud_grid: true,
+                    er_diagrams: true, transactions: true, bulk_import: true,
+                    batch_execution: true,
+                }
+            }
+            async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
+                Ok(Box::new(FakeSession { closed: Arc::new(AtomicBool::new(false)) }))
+            }
+        }
+
+        assert!(!pool.contains("c1"));
+        assert!(pool.get("c1").is_none());
+        let s1 = pool.open(&TrivialDriver, "c1", &cfg).await.expect("open");
+        assert!(pool.contains("c1"));
+        // Second open reuses the pooled session (same Arc identity).
+        let s2 = pool.open(&TrivialDriver, "c1", &cfg).await.expect("reuse");
+        assert!(Arc::ptr_eq(&s1, &s2));
+        // get clones the Arc; the clone stays usable after removal.
+        let s3 = pool.get("c1").expect("get");
+        assert!(Arc::ptr_eq(&s1, &s3));
+        pool.close("c1").await;
+        assert!(!pool.contains("c1"));
+        // The cloned Arc still answers (its own close is independent).
+        s3.query(&QueryRequest::sql("SELECT 1")).await.expect("clone alive");
+        s3.close().await.expect("clone close");
+    }
+
+    #[tokio::test]
+    async fn pool_close_is_idempotent() {
+        let pool = SessionPool::new();
+        // Closing an unknown id is a no-op, never an error.
+        pool.close("never-opened").await;
+        pool.close("never-opened").await;
+        assert!(!pool.contains("never-opened"));
+    }
+
+    #[tokio::test]
+    async fn pool_concurrent_open_first_writer_wins() {
+        let (started_tx, mut started_rx) = mpsc::channel::<()>(4);
+        let (proceed_tx, proceed_rx) = mpsc::channel::<()>(4);
+        let made: Arc<Mutex<Vec<Arc<AtomicBool>>>> = Arc::new(Mutex::new(Vec::new()));
+        let driver = Arc::new(GatedDriver {
+            started: started_tx,
+            proceed: tokio::sync::Mutex::new(proceed_rx),
+            made: made.clone(),
+        });
+
+        let pool = Arc::new(SessionPool::new());
+        let cfg = dummy_cfg();
+        // Spawned futures must be 'static: move Arc clones into the block.
+        let h1 = tokio::spawn({
+            let pool = pool.clone();
+            let driver = driver.clone();
+            let cfg = cfg.clone();
+            async move { pool.open(driver.as_ref(), "race", &cfg).await }
+        });
+        // Wait until the first open is inside connect.
+        started_rx.recv().await.expect("first enter");
+        let h2 = tokio::spawn({
+            let pool = pool.clone();
+            let driver = driver.clone();
+            let cfg = cfg.clone();
+            async move { pool.open(driver.as_ref(), "race", &cfg).await }
+        });
+        started_rx.recv().await.expect("second enter");
+
+        // Release both connects.
+        proceed_tx.send(()).await.expect("release 1");
+        proceed_tx.send(()).await.expect("release 2");
+
+        let s1 = h1.await.expect("task 1").expect("open 1");
+        let s2 = h2.await.expect("task 2").expect("open 2");
+        // Both callers got the SAME (first-writer) session.
+        assert!(Arc::ptr_eq(&s1, &s2));
+        assert!(pool.contains("race"));
+        // Exactly one of the two created sessions was closed: the loser's.
+        // Guard is scoped so it is not held across the await below.
+        let closed_count = {
+            let flags = made.lock().unwrap();
+            assert_eq!(flags.len(), 2);
+            flags.iter().filter(|f| f.load(Ordering::SeqCst)).count()
+        };
+        assert_eq!(closed_count, 1, "exactly the race loser must be closed");
+        // The winner stays open.
+        assert!(!s1.query(&QueryRequest::sql("SELECT 1")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn pool_open_error_propagates_and_pools_nothing() {
+        let pool = SessionPool::new();
+        // FakeDriver::connect always errors.
+        let err = pool.open(&FakeDriver, "bad", &dummy_cfg()).await.expect_err("connect fails");
+        assert!(err.to_string().contains("not implemented"), "unexpected: {err}");
+        assert!(!pool.contains("bad"));
+        assert!(pool.get("bad").is_none());
     }
 }

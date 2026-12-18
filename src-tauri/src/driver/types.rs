@@ -128,6 +128,17 @@ impl TreeNode {
     }
 }
 
+/// Options controlling what [`crate::driver::Session::browse`] includes.
+///
+/// Default hides Microsoft-shipped system objects (Navicat-style default):
+/// schemas `sys` / `information_schema` and objects with `is_ms_shipped`.
+/// Set `include_system` to reveal them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BrowseOptions {
+    /// Include engine-shipped system objects. Default `false` (hidden).
+    pub include_system: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Connection config (engine-tagged, versioned — architecture.md)
 // ---------------------------------------------------------------------------

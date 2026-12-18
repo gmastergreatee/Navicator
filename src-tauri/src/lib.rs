@@ -1,8 +1,9 @@
 //! Navicator — free, open-source, customizable database administration tool.
 //!
-//! M1: driver layer + local storage + command layer. The frontend (React)
-//! talks only through the commands below and the engine-neutral types in
-//! [`driver::types`].
+//! Driver layer + local storage + command layer. The frontend (React) talks
+//! only through the commands below and the engine-neutral types in
+//! [`driver::types`]. M2 adds the schema browser: pooled sessions
+//! ([`driver::SessionPool`]), lazy catalog browse, and per-node DDL.
 
 pub mod commands;
 pub mod driver;
@@ -28,6 +29,9 @@ pub fn run() {
             let store = storage::Storage::open(&data_dir)?;
             app.manage(store);
             app.manage(driver::default_registry());
+            // M2: one pooled session per open connection, shared by every
+            // browse/DDL command (driver/mod.rs SessionPool).
+            app.manage(driver::SessionPool::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,6 +42,10 @@ pub fn run() {
             commands::connections_connect,
             commands::connections_test_config,
             commands::engines_list,
+            commands::connection_open,
+            commands::connection_close,
+            commands::catalog_browse,
+            commands::object_ddl,
             commands::settings_get,
             commands::settings_set,
             commands::settings_delete,

@@ -31,8 +31,8 @@ use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
-    Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, NodeId, QueryRequest, RowSet, Transport,
-    TreeNode,
+    BrowseOptions, Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, NodeId, QueryRequest,
+    RowSet, Transport, TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -45,6 +45,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Bound on the TDS login/handshake alone (config-level; complements the
 /// outer connect timeout).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Session ANSI settings, run once per connection at connect time (M2).
+/// Persisted computed columns fail with Msg 1934 unless all three are ON;
+/// DDL generation and catalog queries assume them too.
+const SESSION_ANSI_SQL: &str =
+    "SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON; SET ANSI_PADDING ON;";
 
 // ---------------------------------------------------------------------------
 // Transport
@@ -154,17 +160,38 @@ impl Driver for MssqlDriver {
 
         // The connect phase keeps its own bound (M0 note); a timeout here
         // means "discard", never "retry blindly".
-        let conn = tokio::time::timeout(CONNECT_TIMEOUT, Client::connect(config, stream))
+        let mut conn = tokio::time::timeout(CONNECT_TIMEOUT, Client::connect(config, stream))
             .await
             .map_err(|_| DriverError::Timeout {
                 secs: CONNECT_TIMEOUT.as_secs(),
             })?
             .map_err(|e| DriverError::engine(ENGINE, e))?;
 
+        // M2: ANSI settings run once per connection at connect time. Without
+        // all three ON the server rejects filtered indexes, indexes on
+        // computed columns, and persisted-computed NOT NULL columns
+        // (Msg 1934 — probes 12d-12g). A failed setup fails the connect.
+        if let Err(e) = run_ansi_setup(&mut conn).await {
+            let _ = conn.close().await;
+            return Err(e);
+        }
+
         Ok(Box::new(MssqlSession {
             conn: Mutex::new(Some(conn)),
         }))
     }
+}
+
+/// Run [`SESSION_ANSI_SQL`] and drain the (empty) result stream.
+async fn run_ansi_setup(conn: &mut Conn) -> DriverResult<()> {
+    let mut stream = conn
+        .simple_query(SESSION_ANSI_SQL)
+        .await
+        .map_err(|e| DriverError::engine(ENGINE, e))?;
+    while let Some(item) = stream.next().await {
+        item.map_err(|e| DriverError::engine(ENGINE, e))?;
+    }
+    Ok(())
 }
 
 /// Open the transport implied by the config. TCP may need SQL Browser
@@ -300,6 +327,71 @@ pub struct MssqlSession {
     conn: Mutex<Option<Conn>>,
 }
 
+// ---------------------------------------------------------------------------
+// M2: node-id codec.
+//
+// Ids are opaque to the frontend and regenerated on every expand. Each
+// segment is percent-encoded: `%` first (so `%` -> `%25`), then `:` -> `%3A`.
+// Decoding reverses the order (`%3A` -> `:` FIRST, then `%25` -> `%`), so a
+// segment containing the literal text "%3A" survives the round trip.
+// ---------------------------------------------------------------------------
+
+/// Percent-encode one identifier segment: `%` first, then `:`.
+fn encode_segment(seg: &str) -> String {
+    seg.replace('%', "%25").replace(':', "%3A")
+}
+
+/// Percent-decode one segment: `%3A` -> `:` first, then `%25` -> `%`.
+/// Order matters: decoding `%25` first would turn an encoded `%253A` into
+/// `%3A` and then mis-decode it as a colon.
+fn decode_segment(seg: &str) -> String {
+    seg.replace("%3A", ":").replace("%25", "%")
+}
+
+fn encode_id(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|s| encode_segment(s))
+        .collect::<Vec<String>>()
+        .join(":")
+}
+
+/// Split an id into raw encoded segments; empty string -> no segments.
+fn split_id(id: &str) -> Vec<&str> {
+    if id.is_empty() {
+        Vec::new()
+    } else {
+        id.split(':').collect()
+    }
+}
+
+/// Decode segments and validate the count. Returns decoded segments.
+fn validate_segments(raw: &[&str], expected: usize, kind: &str) -> DriverResult<Vec<String>> {
+    if raw.len() != expected {
+        return Err(DriverError::Config(format!(
+            "malformed {kind} node id: expected {expected} segment(s), got {}",
+            raw.len()
+        )));
+    }
+    Ok(raw.iter().map(|s| decode_segment(s)).collect())
+}
+
+/// SQL identifier literal: bracket-quote with `]` doubled.
+fn quote_ident(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
+/// M2: node-id kinds recognized by the browser.
+const KIND_DB: &str = "db";
+const KIND_SCHEMA: &str = "schema";
+const KIND_TABLE: &str = "table";
+const KIND_VIEW: &str = "view";
+const KIND_PROCEDURE: &str = "procedure";
+const KIND_FUNCTION: &str = "function";
+const KIND_COLUMN: &str = "column";
+const KIND_INDEX: &str = "index";
+const KIND_FK: &str = "fk";
+
 #[async_trait]
 impl Session for MssqlSession {
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
@@ -328,19 +420,89 @@ impl Session for MssqlSession {
         drain(stream).await
     }
 
-    async fn browse(&self, parent: NodeId) -> DriverResult<Vec<TreeNode>> {
-        let id = parent.as_str();
-        if id.is_empty() {
-            self.list_databases().await
-        } else if let Some(db) = id.strip_prefix("db:") {
-            if db.is_empty() {
-                // Defensive: the frontend must not hand us a bare "db:".
-                return Err(DriverError::Config("empty database name in node id".into()));
+    /// M2: browse dispatch on the node id.
+    ///
+    /// - `""`            -> online databases
+    /// - `db:<db>`       -> schemas
+    /// - `schema:<db>:<schema>` -> objects (tables/views/procedures/functions)
+    /// - `table|view:<db>:<schema>:<name>` -> columns + indexes + FKs
+    /// - `procedure|function|column|index|fk:...` -> empty (leaves)
+    /// - unknown kind    -> Config error
+    async fn browse(&self, parent: NodeId, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        let raw = split_id(parent.as_str());
+        if raw.is_empty() {
+            return self.list_databases().await;
+        }
+        let kind = raw[0];
+        match kind {
+            KIND_DB => {
+                let segs = validate_segments(&raw[1..], 1, "database")?;
+                self.list_schemas(&segs[0], opts).await
             }
-            self.list_schemas(db).await
-        } else {
-            // Deeper levels (tables, views, ...) arrive in M2.
-            Ok(Vec::new())
+            KIND_SCHEMA => {
+                let segs = validate_segments(&raw[1..], 2, "schema")?;
+                self.list_objects(&segs[0], &segs[1], opts).await
+            }
+            KIND_TABLE | KIND_VIEW => {
+                let segs = validate_segments(&raw[1..], 3, "table/view")?;
+                let type_filter = if kind == KIND_TABLE { 'U' } else { 'V' };
+                self.list_object_children(&segs[0], &segs[1], &segs[2], type_filter, opts)
+                    .await
+            }
+            // Leaves: procedures, functions, and the leaf metadata kinds.
+            KIND_PROCEDURE | KIND_FUNCTION | KIND_COLUMN | KIND_INDEX | KIND_FK => Ok(Vec::new()),
+            other => Err(DriverError::Config(format!(
+                "unknown node kind '{}' in node id",
+                other
+            ))),
+        }
+    }
+
+    /// M2: DDL dispatch on the node kind.
+    ///
+    /// - `table`    -> composed `CREATE TABLE` from introspection.
+    /// - `view` / `procedure` / `function` -> stored definition, verbatim.
+    /// - `database` / `schema` / `column` / `index` / `fk` -> no DDL.
+    ///
+    /// A `USE [db]; GO` prefix is prepended uniformly: `CREATE VIEW` must be
+    /// the first statement in a batch, and the prefix keeps the session's
+    /// default database (often `master`) from leaking into the result.
+    async fn ddl(&self, node: NodeId) -> DriverResult<String> {
+        let raw = split_id(node.as_str());
+        if raw.is_empty() {
+            return Err(DriverError::Config("no DDL for the tree root".into()));
+        }
+        match raw[0] {
+            KIND_TABLE => {
+                let segs = validate_segments(&raw[1..], 3, "table")?;
+                let ddl = self.compose_table_ddl(&segs[0], &segs[1], &segs[2]).await?;
+                Ok(format!("{}{}", ddl_batch_prefix(&segs[0]), ddl))
+            }
+            KIND_VIEW | KIND_PROCEDURE | KIND_FUNCTION => {
+                let segs = validate_segments(&raw[1..], 3, "module")?;
+                let type_filter = match raw[0] {
+                    KIND_VIEW => "'V'",
+                    KIND_PROCEDURE => "'P'",
+                    // FN / IF / TF: scalar and table-valued functions.
+                    _ => "'FN', 'IF', 'TF'",
+                };
+                let definition = self
+                    .module_definition(&segs[0], &segs[1], &segs[2], type_filter)
+                    .await?;
+                Ok(format!("{}{}", ddl_batch_prefix(&segs[0]), definition))
+            }
+            KIND_DB | KIND_SCHEMA => Err(DriverError::Config(format!(
+                "no DDL for '{}' nodes",
+                raw[0]
+            ))),
+            KIND_COLUMN | KIND_INDEX | KIND_FK => Err(DriverError::Config(format!(
+                "no DDL for '{}' nodes",
+                raw[0]
+            ))),
+            other => Err(DriverError::Config(format!(
+                "unknown node kind '{}' in node id",
+                other
+            ))),
         }
     }
 
@@ -354,20 +516,24 @@ impl Session for MssqlSession {
 }
 
 impl MssqlSession {
-    /// Root level: online databases. Minimal but honest (M1 plan): only
-    /// `state = 0` (ONLINE) databases; deeper levels arrive in M2.
+    /// Root level: online databases. Only `state = 0` (ONLINE).
     async fn list_databases(&self) -> DriverResult<Vec<TreeNode>> {
         const SQL: &str = "SELECT name FROM sys.databases WHERE state = 0 ORDER BY name";
         let mut out = Vec::new();
         for set in self.query(&QueryRequest::sql(SQL)).await? {
             for row in set.rows {
                 if let Some(name) = row.first().and_then(|v| v.as_str()).map(str::to_owned) {
-                    out.push(TreeNode::new(
-                        NodeId::new(format!("db:{name}")),
+                    let mut node = TreeNode::new(
+                        NodeId::new(encode_id(&[KIND_DB, &name])),
                         "database",
-                        name,
+                        name.clone(),
                         true,
-                    ));
+                    );
+                    node.meta.insert(
+                        "qualified_name".into(),
+                        serde_json::Value::String(name),
+                    );
+                    out.push(node);
                 }
             }
         }
@@ -375,30 +541,841 @@ impl MssqlSession {
     }
 
     /// Database level: schemas. `]` is escaped so a database name containing
-    /// it cannot break out of the bracket-quoted identifier.
-    ///
-    /// NOTE: schema node ids are `schema:<db>:<name>`. SQL Server allows `:`
-    /// in database names, which makes that shape ambiguous for the M2 parser
-    /// (split on the first two separators only, or encode). Revisit in M2 —
-    /// ids we generate here are always re-fed verbatim by the frontend.
-    async fn list_schemas(&self, db: &str) -> DriverResult<Vec<TreeNode>> {
-        let db = db.replace(']', "]]");
-        let sql = format!("SELECT name FROM [{db}].sys.schemas ORDER BY name");
+    /// it cannot break out of the bracket-quoted identifier. When
+    /// `!include_system`, `sys` and `information_schema` are hidden
+    /// (server-side filtering — no client-side post-filtering of large
+    /// catalogs).
+    async fn list_schemas(&self, db: &str, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        if db.is_empty() {
+            return Err(DriverError::Config("empty database name in node id".into()));
+        }
+        let mut sql = format!("USE {}; SELECT name FROM sys.schemas", use_target(db));
+        if !opts.include_system {
+            sql.push_str(" WHERE name NOT IN ('sys', 'information_schema')");
+        }
+        sql.push_str(" ORDER BY name");
+
         let mut out = Vec::new();
         for set in self.query(&QueryRequest::sql(sql)).await? {
             for row in set.rows {
                 if let Some(name) = row.first().and_then(|v| v.as_str()).map(str::to_owned) {
-                    out.push(TreeNode::new(
-                        NodeId::new(format!("schema:{db}:{name}")),
-                        "schema",
-                        name,
-                        true,
-                    ));
+                    let id = encode_id(&[KIND_SCHEMA, db, &name]);
+                    out.push(TreeNode::new(NodeId::new(id), "schema", name, true));
                 }
             }
         }
         Ok(out)
     }
+
+    /// Schema level: tables, views, procedures, and functions. Grouped
+    /// U/V/P/other by type, then by name. `is_ms_shipped = 0` filters
+    /// Microsoft-shipped objects when `!include_system`.
+    async fn list_objects(&self, db: &str, schema: &str, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        if db.is_empty() || schema.is_empty() {
+            return Err(DriverError::Config("empty database or schema name in node id".into()));
+        }
+        let mut sql = format!(
+            "USE {}; SELECT o.name, \
+             CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' \
+                  WHEN 'P' THEN 'procedure' ELSE 'function' END AS kind \
+             FROM sys.objects o \
+             WHERE SCHEMA_NAME(o.schema_id) = @P1 \
+               AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')",
+            use_target(db)
+        );
+        if !opts.include_system {
+            sql.push_str(" AND o.is_ms_shipped = 0");
+        }
+        sql.push_str(
+            " ORDER BY CASE o.type WHEN 'U' THEN 0 WHEN 'V' THEN 1 WHEN 'P' THEN 2 ELSE 3 END, o.name",
+        );
+
+        let req = QueryRequest {
+            sql,
+            params: vec![serde_json::Value::String(schema.to_owned())],
+        };
+        let mut out = Vec::new();
+        for set in self.query(&req).await? {
+            for row in set.rows {
+                let name = row.first().and_then(|v| v.as_str()).map(str::to_owned);
+                let kind = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
+                let (Some(name), Some(kind)) = (name, kind) else { continue };
+                let container = kind == "table" || kind == "view";
+                // The kind segment is what browse dispatches on: the CASE
+                // expression yields exactly the KIND_* strings.
+                let id = encode_id(&[&kind, db, schema, &name]);
+                let mut node = TreeNode::new(NodeId::new(id), kind, name.clone(), container);
+                if container {
+                    node.meta.insert(
+                        "qualified_name".into(),
+                        serde_json::Value::String(format!("{schema}.{name}")),
+                    );
+                }
+                out.push(node);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Object level: columns, indexes, and FKs of one table or view.
+    /// `type_filter` is `'U'` (table) or `'V'` (view). All three queries are
+    /// parameterized (@P1 = name, @P2 = schema, @P3 = type) and carry the
+    /// `USE` prefix (validated by probe 6).
+    async fn list_object_children(
+        &self,
+        db: &str,
+        schema: &str,
+        name: &str,
+        type_filter: char,
+        _opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
+        if db.is_empty() || schema.is_empty() || name.is_empty() {
+            return Err(DriverError::Config("empty name segment in node id".into()));
+        }
+        let type_str = type_filter.to_string();
+        let params: Vec<serde_json::Value> = vec![
+            serde_json::Value::String(name.to_owned()),
+            serde_json::Value::String(schema.to_owned()),
+            serde_json::Value::String(type_str),
+        ];
+
+        // -- columns ---------------------------------------------------------
+        let col_sql = format!(
+            "USE {}; \
+             SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
+                    c.is_nullable, c.is_identity, c.is_computed, \
+                    cc.definition, cc.is_persisted, dc.definition, \
+                    CASE WHEN c.is_identity = 1 \
+                      THEN IDENT_SEED(QUOTENAME(@P2) + N'.' + QUOTENAME(@P1)) END, \
+                    CASE WHEN c.is_identity = 1 \
+                      THEN IDENT_INCR(QUOTENAME(@P2) + N'.' + QUOTENAME(@P1)) END \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             LEFT JOIN sys.computed_columns cc \
+               ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 AND o.type = @P3 \
+             ORDER BY c.column_id",
+            use_target(db)
+        );
+        let col_req = QueryRequest { sql: col_sql, params: params.clone() };
+
+        // -- indexes + their parts (grouped client-side by index name) -------
+        let ix_sql = format!(
+            "USE {}; \
+             SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key, \
+                    i.is_unique_constraint, i.filter_definition, kc.is_enforced, \
+                    col.name, ic.key_ordinal, ic.is_included_column \
+             FROM sys.indexes i \
+             JOIN sys.objects o ON o.object_id = i.object_id \
+             JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns col \
+               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+             LEFT JOIN sys.key_constraints kc \
+               ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 AND o.type = @P3 \
+               AND i.name IS NOT NULL AND i.is_hypothetical = 0 \
+             ORDER BY i.name, ic.key_ordinal, ic.is_included_column",
+            use_target(db)
+        );
+        let ix_req = QueryRequest { sql: ix_sql, params: params.clone() };
+
+        // -- foreign keys (column pairs grouped client-side by FK name) ------
+        let fk_sql = format!(
+            "USE {}; \
+             SELECT fk.name, rs.name, rt.name, pc.name, rc.name, \
+                    fk.delete_desc, fk.update_desc \
+             FROM sys.foreign_keys fk \
+             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
+             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
+             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
+             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
+               AND pc.column_id = fkc.parent_column_id \
+             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
+               AND rc.column_id = fkc.referenced_column_id \
+             WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
+             ORDER BY fk.name, fkc.constraint_column_id",
+            use_target(db)
+        );
+        let fk_req = QueryRequest { sql: fk_sql, params };
+
+        // Columns.
+        let mut out = Vec::new();
+        for set in self.query(&col_req).await? {
+            for row in set.rows {
+                let col = column_info_from_row(&row);
+                let id = encode_id(&[KIND_COLUMN, db, schema, name, &col.name]);
+                out.push(TreeNode::new(
+                    NodeId::new(id),
+                    "column",
+                    col.name,
+                    false,
+                ));
+            }
+        }
+
+        // Indexes (grouped parts -> one node per index).
+        let mut ix_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+        for set in self.query(&ix_req).await? {
+            for row in set.rows {
+                ix_rows.push(row);
+            }
+        }
+        for index in group_index_parts(&ix_rows) {
+            let id = encode_id(&[KIND_INDEX, db, schema, name, &index.name]);
+            out.push(TreeNode::new(NodeId::new(id), "index", index.name, false));
+        }
+
+        // Foreign keys.
+        let mut fk_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+        for set in self.query(&fk_req).await? {
+            for row in set.rows {
+                fk_rows.push(row);
+            }
+        }
+        for fk in group_fks(&fk_rows) {
+            let id = encode_id(&[KIND_FK, db, schema, name, &fk.name]);
+            out.push(TreeNode::new(NodeId::new(id), "fk", fk.name, false));
+        }
+
+        Ok(out)
+    }
+
+    /// Compose `CREATE TABLE` DDL for one table (three introspection queries,
+    /// then the pure composer). 0 columns = the table does not exist.
+    async fn compose_table_ddl(&self, db: &str, schema: &str, table: &str) -> DriverResult<String> {
+        let params: Vec<serde_json::Value> = vec![
+            serde_json::Value::String(table.to_owned()),
+            serde_json::Value::String(schema.to_owned()),
+            serde_json::Value::String("U".to_owned()),
+        ];
+
+        let col_sql = format!(
+            "USE {}; \
+             SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
+                    c.is_nullable, c.is_identity, c.is_computed, \
+                    cc.definition, cc.is_persisted, dc.definition, \
+                    CASE WHEN c.is_identity = 1 \
+                      THEN IDENT_SEED(QUOTENAME(@P2) + N'.' + QUOTENAME(@P1)) END, \
+                    CASE WHEN c.is_identity = 1 \
+                      THEN IDENT_INCR(QUOTENAME(@P2) + N'.' + QUOTENAME(@P1)) END \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             LEFT JOIN sys.computed_columns cc \
+               ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 AND o.type = @P3 \
+             ORDER BY c.column_id",
+            use_target(db)
+        );
+        let mut cols: Vec<DdlColumn> = Vec::new();
+        for set in self
+            .query(&QueryRequest { sql: col_sql, params: params.clone() })
+            .await?
+        {
+            for row in set.rows {
+                cols.push(column_info_from_row(&row));
+            }
+        }
+        if cols.is_empty() {
+            return Err(DriverError::Config(format!(
+                "table '{schema}.{table}' not found in database '{db}'"
+            )));
+        }
+
+        let ix_sql = format!(
+            "USE {}; \
+             SELECT i.name, i.type_desc, i.is_unique, i.is_primary_key, \
+                    i.is_unique_constraint, i.filter_definition, kc.is_enforced, \
+                    col.name, ic.key_ordinal, ic.is_included_column \
+             FROM sys.indexes i \
+             JOIN sys.objects o ON o.object_id = i.object_id \
+             JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns col \
+               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+             LEFT JOIN sys.key_constraints kc \
+               ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 AND o.type = @P3 \
+               AND i.name IS NOT NULL AND i.is_hypothetical = 0 \
+             ORDER BY i.name, ic.key_ordinal, ic.is_included_column",
+            use_target(db)
+        );
+        let mut ix_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+        for set in self
+            .query(&QueryRequest { sql: ix_sql, params: params.clone() })
+            .await?
+        {
+            for row in set.rows {
+                ix_rows.push(row);
+            }
+        }
+        let indexes = group_index_parts(&ix_rows);
+
+        let fk_sql = format!(
+            "USE {}; \
+             SELECT fk.name, rs.name, rt.name, pc.name, rc.name, \
+                    fk.delete_desc, fk.update_desc \
+             FROM sys.foreign_keys fk \
+             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
+             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
+             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
+             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
+               AND pc.column_id = fkc.parent_column_id \
+             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
+               AND rc.column_id = fkc.referenced_column_id \
+             WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
+             ORDER BY fk.name, fkc.constraint_column_id",
+            use_target(db)
+        );
+        let mut fk_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+        for set in self
+            .query(&QueryRequest { sql: fk_sql, params })
+            .await?
+        {
+            for row in set.rows {
+                fk_rows.push(row);
+            }
+        }
+        let fks = group_fks(&fk_rows);
+
+        Ok(compose_table_ddl(schema, table, &cols, &indexes, &fks))
+    }
+
+    /// Stored module definition (view / procedure / function), verbatim.
+    async fn module_definition(
+        &self,
+        db: &str,
+        schema: &str,
+        name: &str,
+        type_filter: &str,
+    ) -> DriverResult<String> {
+        let sql = format!(
+            "USE {}; \
+             SELECT m.definition \
+             FROM sys.sql_modules m \
+             JOIN sys.objects o ON o.object_id = m.object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+               AND o.type IN ({type_filter})",
+            use_target(db)
+        );
+        let req = QueryRequest {
+            sql,
+            params: vec![
+                serde_json::Value::String(name.to_owned()),
+                serde_json::Value::String(schema.to_owned()),
+            ],
+        };
+        for set in self.query(&req).await? {
+            if let Some(def) = set.rows.first().and_then(|r| r.first().and_then(|v| v.as_str())) {
+                return Ok(def.to_owned());
+            }
+        }
+        Err(DriverError::Config(format!(
+            "no definition found for '{schema}.{name}' in database '{db}'"
+        )))
+    }
+}
+
+/// `USE [db];` batch prefix with `]` doubled. Every catalog/DDL query carries
+/// it so the session's default database (often `master`) cannot leak in.
+fn use_target(db: &str) -> String {
+    format!("USE [{}];", db.replace(']', "]]"))
+}
+
+/// DDL batch prefix: `USE [db];` then `GO`, so the DDL itself is the first
+/// statement of its batch (`CREATE VIEW` must be first in a batch) and the
+/// session's default database cannot leak in.
+fn ddl_batch_prefix(db: &str) -> String {
+    format!("USE [{}];\nGO\n", db.replace(']', "]]"))
+}
+
+// ---------------------------------------------------------------------------
+// Row parsers (pure — unit-tested offline)
+// ---------------------------------------------------------------------------
+
+/// Fixed column order of the column introspection query:
+/// 0 name, 1 type, 2 max_length, 3 precision, 4 scale, 5 is_nullable,
+/// 6 is_identity, 7 is_computed, 8 computed_def, 9 is_persisted,
+/// 10 default_def, 11 identity_seed, 12 identity_incr.
+fn column_info_from_row(row: &[serde_json::Value]) -> DdlColumn {
+    let get_str = |i: usize| row.get(i).and_then(|v| v.as_str()).map(str::to_owned);
+    let get_bool = |i: usize| row.get(i).and_then(|v| v.as_bool()).unwrap_or(false);
+    let get_opt_bool = |i: usize| row.get(i).and_then(|v| v.as_bool());
+    // tiberius maps identity seed/increment through sql_variant: either a
+    // JSON number or a full-precision numeric string. Accept both.
+    let get_i64 = |i: usize| {
+        row.get(i).and_then(|v| {
+            v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+        })
+    };
+    let get_i16 = |i: usize| {
+        row.get(i)
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i16)
+            .unwrap_or(0)
+    };
+    let get_u8 = |i: usize| {
+        row.get(i)
+            .and_then(|v| v.as_i64())
+            .map(|n| n.clamp(0, u8::MAX as i64) as u8)
+            .unwrap_or(0)
+    };
+
+    let name = get_str(0).unwrap_or_default();
+    let type_name = get_str(1).unwrap_or_default();
+    let max_length = get_i16(2) as i64;
+    let precision = get_u8(3) as i64;
+    let scale = get_u8(4) as i64;
+    // Missing is_nullable (malformed row) defaults to NULLABLE: for
+    // display/copy DDL a spurious NOT NULL is worse than a dropped one.
+    let not_null = get_opt_bool(5).map(|b| !b).unwrap_or(false);
+    let is_identity = get_bool(6);
+    let is_computed = get_bool(7);
+
+    let seed = get_i64(11);
+    let incr = get_i64(12);
+    let (identity, identity_unknown) = if is_identity {
+        match (seed, incr) {
+            (Some(s), Some(i)) => (Some((s, i)), false),
+            _ => (None, true), // bare IDENTITY fallback (M2 rule)
+        }
+    } else {
+        (None, false)
+    };
+
+    DdlColumn {
+        name,
+        type_sql: render_type(&type_name, max_length, precision, scale),
+        identity,
+        identity_unknown,
+        default: get_str(10),
+        not_null,
+        is_computed,
+        computed_def: get_str(8),
+        persisted: get_opt_bool(9),
+    }
+}
+
+/// Fixed column order of the index introspection query:
+/// 0 name, 1 type_desc, 2 is_unique, 3 is_primary_key, 4 is_unique_constraint,
+/// 5 filter_definition, 6 is_enforced, 7 col_name, 8 key_ordinal,
+/// 9 is_included. Rows arrive ordered by (index name, key_ordinal, included);
+/// INCLUDE columns carry key_ordinal = 0 (probe 12i J4).
+fn index_info_from_first_row(row: &[serde_json::Value]) -> IndexInfo {
+    let get_str = |i: usize| row.get(i).and_then(|v| v.as_str()).map(str::to_owned);
+    let get_bool = |i: usize| row.get(i).and_then(|v| v.as_bool()).unwrap_or(false);
+    IndexInfo {
+        name: get_str(0).unwrap_or_default(),
+        type_desc: get_str(1).unwrap_or_default(),
+        is_unique: get_bool(2),
+        is_primary_key: get_bool(3),
+        is_unique_constraint: get_bool(4),
+        filter_definition: get_str(5),
+        is_enforced: row.get(6).and_then(|v| v.as_bool()),
+        key_columns: Vec::new(),
+        included_columns: Vec::new(),
+    }
+}
+
+/// Group index part rows into one [`IndexInfo`] per index name. Key columns
+/// keep their `key_ordinal` order; included columns keep row order.
+fn group_index_parts(rows: &[Vec<serde_json::Value>]) -> Vec<IndexInfo> {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: std::collections::HashMap<String, (IndexInfo, Vec<(i64, String)>)> =
+        std::collections::HashMap::new();
+
+    for row in rows {
+        let name = row.first().and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        if !map.contains_key(&name) {
+            map.insert(name.clone(), (index_info_from_first_row(row), Vec::new()));
+            order.push(name.clone());
+        }
+        let col = row.get(7).and_then(|v| v.as_str()).map(str::to_owned);
+        let Some(col) = col else { continue };
+        let key_ord = row.get(8).and_then(|v| v.as_i64()).unwrap_or(0);
+        let included = row.get(9).and_then(|v| v.as_bool()).unwrap_or(false);
+        let (index, keys) = map.get_mut(&name).expect("inserted above");
+        if included {
+            index.included_columns.push(col);
+        } else {
+            keys.push((key_ord, col));
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|name| map.remove(&name))
+        .map(|(mut index, mut keys)| {
+            // Sort key columns by key_ordinal (INCLUDE rows carry 0 and are
+            // already separated into included_columns).
+            keys.sort_by_key(|(ord, _)| *ord);
+            index.key_columns = keys.into_iter().map(|(_, col)| col).collect();
+            index
+        })
+        .collect()
+}
+
+/// Fixed column order of the FK introspection query:
+/// 0 fk_name, 1 ref_schema, 2 ref_table, 3 parent_col, 4 ref_col,
+/// 5 delete_desc, 6 update_desc. Rows ordered by (fk name, constraint
+/// column id); column pairs stay parallel.
+fn group_fks(rows: &[Vec<serde_json::Value>]) -> Vec<FkInfo> {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: std::collections::HashMap<String, FkInfo> = std::collections::HashMap::new();
+
+    for row in rows {
+        let get_str = |i: usize| row.get(i).and_then(|v| v.as_str()).map(str::to_owned);
+        let name = get_str(0).unwrap_or_default();
+        if !map.contains_key(&name) {
+            map.insert(
+                name.clone(),
+                FkInfo {
+                    name: name.clone(),
+                    ref_schema: get_str(1).unwrap_or_default(),
+                    ref_table: get_str(2).unwrap_or_default(),
+                    parent_cols: Vec::new(),
+                    ref_cols: Vec::new(),
+                    delete_action: map_action(get_str(5).as_deref().unwrap_or("")),
+                    update_action: map_action(get_str(6).as_deref().unwrap_or("")),
+                },
+            );
+            order.push(name.clone());
+        }
+        let index = map.get_mut(&name).expect("inserted above");
+        if let Some(pc) = get_str(3) {
+            index.parent_cols.push(pc);
+        }
+        if let Some(rc) = get_str(4) {
+            index.ref_cols.push(rc);
+        }
+    }
+
+    order.into_iter().filter_map(|name| map.remove(&name)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// DDL composer (pure — unit-tested offline)
+// ---------------------------------------------------------------------------
+
+/// One column, ready to render. Built by [`column_info_from_row`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DdlColumn {
+    pub name: String,
+    pub type_sql: String,
+    /// `IDENTITY(seed, incr)` when both are known from the catalog.
+    pub identity: Option<(i64, i64)>,
+    /// Identity column whose seed/incr are unknown -> bare `IDENTITY`.
+    pub identity_unknown: bool,
+    /// Verbatim catalog default definition (already parenthesized).
+    pub default: Option<String>,
+    pub not_null: bool,
+    pub is_computed: bool,
+    /// Verbatim catalog computed definition (already parenthesized).
+    pub computed_def: Option<String>,
+    pub persisted: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexInfo {
+    pub name: String,
+    pub type_desc: String,
+    pub is_unique: bool,
+    pub is_primary_key: bool,
+    pub is_unique_constraint: bool,
+    pub filter_definition: Option<String>,
+    pub is_enforced: Option<bool>,
+    pub key_columns: Vec<String>,
+    pub included_columns: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FkInfo {
+    pub name: String,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub parent_cols: Vec<String>,
+    pub ref_cols: Vec<String>,
+    /// Mapped action text; empty = NO_ACTION (omit the clause).
+    pub delete_action: String,
+    pub update_action: String,
+}
+
+/// Map a catalog action descriptor (`CASCADE`, `SET_NULL`, `SET_DEFAULT`,
+/// `NO_ACTION`, ...) to DDL text. Empty string = omit the clause. Unknown
+/// descriptors pass through verbatim (probe 12i J5).
+fn map_action(desc: &str) -> String {
+    match desc {
+        "NO_ACTION" => String::new(),
+        "CASCADE" => "CASCADE".to_owned(),
+        "SET_NULL" => "SET NULL".to_owned(),
+        "SET_DEFAULT" => "SET DEFAULT".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn action_clause(word: &str, mapped: &str) -> String {
+    if mapped.is_empty() {
+        String::new()
+    } else {
+        format!(" ON {word} {mapped}")
+    }
+}
+
+/// Bracket-quoting for a column list: `[a], [b]`.
+fn ident_list(cols: &[String]) -> String {
+    cols.iter()
+        .map(|c| quote_ident(c))
+        .collect::<Vec<String>>()
+        .join(", ")
+}
+
+/// `CLUSTERED` / `NONCLUSTERED` from `sys.indexes.type_desc`; `None` for
+/// non-indexed kinds (XML, SPATIAL) — the keyword is omitted there.
+fn clustered_keyword(type_desc: &str) -> Option<&'static str> {
+    if type_desc.starts_with("NONCLUSTERED") {
+        Some("NONCLUSTERED")
+    } else if type_desc.starts_with("CLUSTERED") {
+        Some("CLUSTERED")
+    } else {
+        None
+    }
+}
+
+/// Render one column's type with its length/precision parameters.
+///
+/// Rules (probe 12j K6 + M2 findings):
+/// - `nchar`/`nvarchar`: `max_length` is BYTES -> divide by 2, floor, min 1.
+/// - `char`/`varchar`/`binary`/`varbinary`: `max_length` as-is; -1 -> MAX.
+/// - `decimal`/`numeric`: `DECIMAL(p, s)`; bare `DECIMAL` when p <= 0.
+/// - `datetime2`/`time`/`datetimeoffset`: `(p)` from `scale` only when p != 7.
+/// - `datetime`: NEVER a width (Msg 2716).
+/// - everything else: bare.
+fn render_type(type_name: &str, max_length: i64, precision: i64, scale: i64) -> String {
+    let upper = type_name.to_uppercase();
+    match type_name.to_lowercase().as_str() {
+        "nchar" | "nvarchar" => {
+            if max_length == -1 {
+                format!("{upper}(MAX)")
+            } else {
+                // Bytes -> characters: floor division, never below 1.
+                let chars = (max_length / 2).max(1);
+                format!("{upper}({chars})")
+            }
+        }
+        "char" | "varchar" | "binary" | "varbinary" => {
+            if max_length == -1 {
+                format!("{upper}(MAX)")
+            } else {
+                format!("{upper}({max_length})")
+            }
+        }
+        "decimal" | "numeric" => {
+            if precision <= 0 {
+                "DECIMAL".to_owned()
+            } else {
+                format!("DECIMAL({precision}, {scale})")
+            }
+        }
+        "datetime2" | "time" | "datetimeoffset" => {
+            if scale != 7 {
+                format!("{upper}({scale})")
+            } else {
+                upper
+            }
+        }
+        // datetime: no width ever (Msg 2716). float/real/bit/xml/date/
+        // smalldatetime/uniqueidentifier/money/tinyint/smallint/int/bigint/
+        // timestamp/rowversion/geography/geometry/sql_variant: bare.
+        _ => upper,
+    }
+}
+
+/// Render one column clause. Canonical form:
+/// `[name] type [IDENTITY(s,i)] [DEFAULT d] [NOT NULL]`.
+///
+/// Computed columns are TYPELESS (`col AS (def)` — typed form rejected,
+/// Msg 156) and NEVER carry an explicit `NULL` (Msg 8183). PERSISTED comes
+/// before NOT NULL; a computed NOT NULL column without catalog-persisted
+/// gets a defensive PERSISTED (Msg 8183 requires it — probe 12i J2).
+fn render_column(col: &DdlColumn) -> String {
+    let name = quote_ident(&col.name);
+    if col.is_computed {
+        let def = col.computed_def.as_deref().unwrap_or("NULL");
+        let mut out = format!("{name} AS ({def})");
+        // PERSISTED when the catalog says so, or defensively whenever the
+        // column is NOT NULL (Msg 8183 requires persisted for computed NOT NULL).
+        if col.persisted == Some(true) || col.not_null {
+            out.push_str(" PERSISTED");
+        }
+        if col.not_null {
+            out.push_str(" NOT NULL");
+        }
+        return out;
+    }
+
+    let mut out = format!("{name} {}", col.type_sql);
+    if let Some((seed, incr)) = col.identity {
+        out.push_str(&format!(" IDENTITY({seed}, {incr})"));
+    } else if col.identity_unknown {
+        out.push_str(" IDENTITY");
+    }
+    if let Some(default) = &col.default {
+        out.push_str(&format!(" DEFAULT {default}"));
+    }
+    if col.not_null {
+        out.push_str(" NOT NULL");
+    }
+    out
+}
+
+/// Table-level PK constraint. `NOT ENFORCED` only when the catalog reports
+/// `is_enforced = Some(false)` (probe: rejected on this server, but the DDL
+/// is for display/copy).
+fn render_pk(ix: &IndexInfo) -> String {
+    let kw = clustered_keyword(&ix.type_desc);
+    let mut out = format!(
+        "CONSTRAINT {} PRIMARY KEY{} ({})",
+        quote_ident(&ix.name),
+        kw.map(|k| format!(" {k}")).unwrap_or_default(),
+        ident_list(&ix.key_columns)
+    );
+    if ix.is_enforced == Some(false) {
+        out.push_str(" NOT ENFORCED");
+    }
+    out
+}
+
+/// Table-level UNIQUE constraint.
+fn render_uq(ix: &IndexInfo) -> String {
+    let kw = clustered_keyword(&ix.type_desc);
+    let mut out = format!(
+        "CONSTRAINT {} UNIQUE{} ({})",
+        quote_ident(&ix.name),
+        kw.map(|k| format!(" {k}")).unwrap_or_default(),
+        ident_list(&ix.key_columns)
+    );
+    if ix.is_enforced == Some(false) {
+        out.push_str(" NOT ENFORCED");
+    }
+    out
+}
+
+/// Table-level FK constraint. Action clauses are emitted only when mapped
+/// non-empty (NO_ACTION omits).
+fn render_fk(fk: &FkInfo) -> String {
+    let mut out = format!(
+        "CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {}.{} ({})",
+        quote_ident(&fk.name),
+        ident_list(&fk.parent_cols),
+        quote_ident(&fk.ref_schema),
+        quote_ident(&fk.ref_table),
+        ident_list(&fk.ref_cols)
+    );
+    out.push_str(&action_clause("DELETE", &fk.delete_action));
+    out.push_str(&action_clause("UPDATE", &fk.update_action));
+    out
+}
+
+/// Standalone `CREATE ... INDEX` statement. Columnstore indexes carry no
+/// column list; `filter_definition` is emitted verbatim (catalog form is
+/// already parenthesized + whitespace-normalized, probe 12i J3).
+fn render_create_index(ix: &IndexInfo, schema: &str, table: &str) -> String {
+    let mut out = String::from("CREATE ");
+    if ix.is_unique {
+        out.push_str("UNIQUE ");
+    }
+    if let Some(kw) = clustered_keyword(&ix.type_desc) {
+        out.push_str(kw);
+        out.push(' ');
+    }
+    if ix.type_desc.contains("COLUMNSTORE") {
+        out.push_str("COLUMNSTORE INDEX ");
+    } else {
+        out.push_str("INDEX ");
+    }
+    out.push_str(&quote_ident(&ix.name));
+    out.push_str(&format!(" ON {}.{}", quote_ident(schema), quote_ident(table)));
+    if !ix.type_desc.contains("COLUMNSTORE") && !ix.key_columns.is_empty() {
+        out.push_str(&format!(" ({})", ident_list(&ix.key_columns)));
+    }
+    if !ix.included_columns.is_empty() {
+        out.push_str(&format!(" INCLUDE ({})", ident_list(&ix.included_columns)));
+    }
+    if let Some(filter) = &ix.filter_definition {
+        out.push_str(&format!(" WHERE {filter}"));
+    }
+    out.push(';');
+    out
+}
+
+/// Compose the full `CREATE TABLE` script. Table-level constraints render
+/// inside the column list (PK, then UNIQUE constraints, then FKs);
+/// non-constraint indexes render as standalone statements after the closing
+/// paren, in catalog order. FK auto-support indexes (name + columns equal to
+/// an FK's) are omitted: the FOREIGN KEY clause recreates them.
+fn compose_table_ddl(
+    schema: &str,
+    table: &str,
+    columns: &[DdlColumn],
+    indexes: &[IndexInfo],
+    fks: &[FkInfo],
+) -> String {
+    let mut body: Vec<String> = columns.iter().map(render_column).collect();
+
+    let mut pk: Option<&IndexInfo> = None;
+    let mut uqs: Vec<&IndexInfo> = Vec::new();
+    let mut standalone: Vec<&IndexInfo> = Vec::new();
+    for ix in indexes {
+        if ix.is_primary_key {
+            pk = Some(ix);
+        } else if ix.is_unique_constraint {
+            uqs.push(ix);
+        } else if fks.iter().any(|fk| fk.name == ix.name && fk.parent_cols == ix.key_columns) {
+            // FK auto-support index: when a FOREIGN KEY is created without a
+            // covering index, SQL Server creates one named after the
+            // constraint. The FK clause below recreates it, so a standalone
+            // CREATE INDEX here would collide on the name when the script is
+            // re-run (probe 12l L3 verified the omit form on the server).
+            // Name AND column-pair must both match, so a genuine index that
+            // merely shares a constraint name still renders.
+            continue;
+        } else {
+            standalone.push(ix);
+        }
+    }
+
+    if let Some(pk) = pk {
+        body.push(render_pk(pk));
+    }
+    for uq in &uqs {
+        body.push(render_uq(uq));
+    }
+    for fk in fks {
+        body.push(render_fk(fk));
+    }
+
+    let mut out = format!("CREATE TABLE {}.{} (\n", quote_ident(schema), quote_ident(table));
+    for (i, clause) in body.iter().enumerate() {
+        out.push_str("    ");
+        out.push_str(clause);
+        if i + 1 < body.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str(");\n");
+
+    for ix in standalone {
+        out.push_str(&render_create_index(ix, schema, table));
+        out.push('\n');
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -991,15 +1968,662 @@ mod tests {
 
     #[test]
     fn browse_id_prefixes() {
-        // Root is empty; databases are "db:<name>"; schemas are
-        // "schema:<db>:<name>". Anything else yields no children (M2).
+        // Root is empty; ids are "<kind>:<encoded seg>:...". Encoding is
+        // percent-based so `:` and `%` inside identifiers survive.
         let root = NodeId::root();
         assert!(root.is_root());
-        let db = NodeId::new("db:master");
+        let db = NodeId::new(encode_id(&[KIND_DB, "master"]));
         assert_eq!(db.as_str(), "db:master");
-        assert_eq!("db:master".strip_prefix("db:"), Some("master"));
-        assert_eq!("schema:master:dbo".strip_prefix("db:"), None);
+        // A database name containing ':' is encoded, never split.
+        let odd = NodeId::new(encode_id(&[KIND_DB, "my:db"]));
+        assert_eq!(odd.as_str(), "db:my%3Adb");
+        // Full-shape ids used by the other levels.
+        assert_eq!(encode_id(&[KIND_SCHEMA, "master", "dbo"]), "schema:master:dbo");
+        assert_eq!(encode_id(&[KIND_TABLE, "master", "dbo", "t"]), "table:master:dbo:t");
+        // Malformed shapes are rejected by validate_segments (browse dispatch).
+        assert_eq!(split_id("").len(), 0);
+        assert_eq!(split_id("db:x").len(), 2);
     }
+
+    // -- M2: id codec ---------------------------------------------------------
+
+    #[test]
+    fn codec_round_trip_simple() {
+        assert_eq!(encode_segment("dbo"), "dbo");
+        assert_eq!(decode_segment("dbo"), "dbo");
+        assert_eq!(encode_id(&["master", "dbo"]), "master:dbo");
+        assert_eq!(encode_id(&["db", "master", "dbo", "tbl"]), "db:master:dbo:tbl");
+    }
+
+    #[test]
+    fn codec_round_trip_colon_and_percent() {
+        // ':' inside a segment must survive the round trip.
+        assert_eq!(encode_segment("my:db"), "my%3Adb");
+        assert_eq!(decode_segment("my%3Adb"), "my:db");
+        // '%' must survive: encoding maps % -> %25 FIRST.
+        assert_eq!(encode_segment("50%"), "50%25");
+        assert_eq!(decode_segment("50%25"), "50%");
+        // The adversarial pair: literal "%3A" in an identifier must NOT be
+        // mis-decoded as a colon. Decoding reverses the order (%3A first,
+        // then %25), so "%253A" -> "%3A" -> ... stays "%3A".
+        assert_eq!(encode_segment("%3A"), "%253A");
+        assert_eq!(decode_segment("%253A"), "%3A");
+        // Full id round trip with both characters in every segment.
+        let parts = ["we:ird", "50%:off", "%3A%25", ""];
+        let id = encode_id(&parts);
+        let raw = split_id(&id);
+        assert_eq!(raw.len(), parts.len());
+        for (seg, decoded) in raw.iter().zip(parts) {
+            assert_eq!(decode_segment(seg), decoded);
+        }
+        // Empty segment encodes to "" and decodes back.
+        assert_eq!(encode_segment(""), "");
+        assert_eq!(decode_segment(""), "");
+    }
+
+    #[test]
+    fn codec_validate_segment_counts() {
+        let ok = validate_segments(&["master", "dbo"], 2, "schema").expect("ok");
+        assert_eq!(ok, vec!["master".to_owned(), "dbo".to_owned()]);
+        // Too few / too many segments are Config errors, not panics.
+        let err = validate_segments(&["master"], 2, "schema").expect_err("too few");
+        assert!(err.to_string().contains("expected 2 segment"));
+        let err = validate_segments(&["a", "b", "c"], 2, "schema").expect_err("too many");
+        assert!(err.to_string().contains("got 3"));
+    }
+
+    #[test]
+    fn quote_ident_doubles_closing_bracket() {
+        assert_eq!(quote_ident("dbo"), "[dbo]");
+        assert_eq!(quote_ident("we]ird"), "[we]]ird]");
+        // Every `]` doubles: one `]` -> open + `]]` + close; two -> `]]]]`.
+        assert_eq!(quote_ident("]"), "[]]]");
+        assert_eq!(quote_ident("]]"), "[]]]]]");
+        assert_eq!(quote_ident(""), "[]");
+    }
+
+    #[test]
+    fn use_target_and_ddl_batch_prefix() {
+        assert_eq!(use_target("master"), "USE [master];");
+        assert_eq!(use_target("we]db"), "USE [we]]db];");
+        assert_eq!(ddl_batch_prefix("master"), "USE [master];\nGO\n");
+        assert_eq!(ddl_batch_prefix("we]db"), "USE [we]]db];\nGO\n");
+    }
+
+    // -- M2: render_type ------------------------------------------------------
+
+    #[test]
+    fn render_type_lengths_and_params() {
+        // nchar/nvarchar: max_length is BYTES -> /2 floor, min 1.
+        assert_eq!(render_type("nvarchar", 40, 0, 0), "NVARCHAR(20)");
+        assert_eq!(render_type("nchar", 3, 0, 0), "NCHAR(1)"); // floor to 1
+        assert_eq!(render_type("nvarchar", -1, 0, 0), "NVARCHAR(MAX)");
+        // char/varchar/binary/varbinary: as-is; -1 -> MAX.
+        assert_eq!(render_type("varchar", 50, 0, 0), "VARCHAR(50)");
+        assert_eq!(render_type("char", 10, 0, 0), "CHAR(10)");
+        assert_eq!(render_type("varbinary", -1, 0, 0), "VARBINARY(MAX)");
+        // decimal/numeric.
+        assert_eq!(render_type("decimal", 0, 10, 2), "DECIMAL(10, 2)");
+        assert_eq!(render_type("numeric", 0, 0, 0), "DECIMAL"); // p <= 0 -> bare
+        // datetime2/time/datetimeoffset: width only when scale != 7.
+        assert_eq!(render_type("datetime2", 0, 0, 7), "DATETIME2");
+        assert_eq!(render_type("datetime2", 0, 0, 3), "DATETIME2(3)");
+        assert_eq!(render_type("time", 0, 0, 0), "TIME(0)");
+        assert_eq!(render_type("datetimeoffset", 0, 0, 3), "DATETIMEOFFSET(3)");
+        // datetime NEVER gets a width (Msg 2716).
+        assert_eq!(render_type("datetime", 0, 0, 3), "DATETIME");
+        // Bare types.
+        for t in [
+            "int", "bigint", "tinyint", "smallint", "bit", "float", "real",
+            "date", "smalldatetime", "uniqueidentifier", "xml", "money",
+            "smallmoney", "timestamp", "rowversion", "geography", "geometry",
+            "sql_variant", "image", "text", "ntext",
+        ] {
+            assert_eq!(render_type(t, 4, 10, 2), t.to_uppercase(), "bare: {t}");
+        }
+    }
+
+    // -- M2: column rendering -------------------------------------------------
+
+    fn col(name: &str, type_sql: &str) -> DdlColumn {
+        DdlColumn {
+            name: name.into(),
+            type_sql: type_sql.into(),
+            identity: None,
+            identity_unknown: false,
+            default: None,
+            not_null: false,
+            is_computed: false,
+            computed_def: None,
+            persisted: None,
+        }
+    }
+
+    #[test]
+    fn render_column_canonical_order() {
+        // [name] type [IDENTITY(s,i)] [DEFAULT d] [NOT NULL]
+        let mut c = col("id", "INT");
+        c.identity = Some((7, 3));
+        c.not_null = true;
+        assert_eq!(render_column(&c), "[id] INT IDENTITY(7, 3) NOT NULL");
+
+        let mut d = col("note", "NVARCHAR(20)");
+        d.default = Some("(N'x')".into());
+        assert_eq!(render_column(&d), "[note] NVARCHAR(20) DEFAULT (N'x')");
+
+        // Identity with unknown seed/incr -> bare IDENTITY.
+        let mut b = col("id", "INT");
+        b.identity_unknown = true;
+        assert_eq!(render_column(&b), "[id] INT IDENTITY");
+    }
+
+    #[test]
+    fn render_column_computed_rules() {
+        // TYPELESS + defensive wrapping; never an explicit NULL.
+        let mut c = col("lit", "INT");
+        c.is_computed = true;
+        c.computed_def = Some("((2))".into());
+        // Nullable literal: no NOT NULL, no PERSISTED, no explicit NULL.
+        assert_eq!(render_column(&c), "[lit] AS (((2)))");
+
+        // Literal computed as reported by the catalog (not_null, persisted
+        // missing): defensive PERSISTED before NOT NULL (Msg 8183).
+        let mut l = col("lit", "INT");
+        l.is_computed = true;
+        l.computed_def = Some("((2))".into());
+        l.not_null = true;
+        assert_eq!(render_column(&l), "[lit] AS (((2))) PERSISTED NOT NULL");
+
+        // PERSISTED column: faithful emission.
+        let mut p = col("tot", "INT");
+        p.is_computed = true;
+        p.computed_def = Some("([amt])".into());
+        p.persisted = Some(true);
+        assert_eq!(render_column(&p), "[tot] AS (([amt])) PERSISTED");
+
+        // PERSISTED NOT NULL (order: PERSISTED before NOT NULL, probe 12i).
+        let mut q = col("tot", "INT");
+        q.is_computed = true;
+        q.computed_def = Some("([amt])".into());
+        q.persisted = Some(true);
+        q.not_null = true;
+        assert_eq!(render_column(&q), "[tot] AS (([amt])) PERSISTED NOT NULL");
+
+        // Defensive: computed NOT NULL but catalog persisted is Some(false).
+        let mut d = col("tot", "INT");
+        d.is_computed = true;
+        d.computed_def = Some("([amt])".into());
+        d.persisted = Some(false);
+        d.not_null = true;
+        assert_eq!(render_column(&d), "[tot] AS (([amt])) PERSISTED NOT NULL");
+
+        // Missing definition: defensive "AS (NULL)".
+        let mut m = col("x", "INT");
+        m.is_computed = true;
+        assert_eq!(render_column(&m), "[x] AS (NULL)");
+    }
+
+    // -- M2: FK action mapping -------------------------------------------------
+
+    #[test]
+    fn fk_action_mapping() {
+        assert_eq!(map_action("CASCADE"), "CASCADE");
+        assert_eq!(map_action("SET_NULL"), "SET NULL");
+        assert_eq!(map_action("SET_DEFAULT"), "SET DEFAULT");
+        assert_eq!(map_action("NO_ACTION"), "");
+        // Unknown descriptors pass through verbatim.
+        assert_eq!(map_action("SOME_FUTURE_ACTION"), "SOME_FUTURE_ACTION");
+        assert_eq!(action_clause("DELETE", ""), "");
+        assert_eq!(action_clause("UPDATE", "SET NULL"), " ON UPDATE SET NULL");
+    }
+
+    fn fk() -> FkInfo {
+        FkInfo {
+            name: "FK_x".into(),
+            ref_schema: "dbo".into(),
+            ref_table: "ref".into(),
+            parent_cols: vec!["ref".into()],
+            ref_cols: vec!["r".into()],
+            delete_action: String::new(),
+            update_action: String::new(),
+        }
+    }
+
+    #[test]
+    fn render_fk_action_clauses() {
+        let mut f = fk();
+        assert_eq!(
+            render_fk(&f),
+            "CONSTRAINT [FK_x] FOREIGN KEY ([ref]) REFERENCES [dbo].[ref] ([r])"
+        );
+        f.delete_action = "CASCADE".into();
+        f.update_action = "SET NULL".into();
+        assert_eq!(
+            render_fk(&f),
+            "CONSTRAINT [FK_x] FOREIGN KEY ([ref]) REFERENCES [dbo].[ref] ([r]) \
+             ON DELETE CASCADE ON UPDATE SET NULL"
+        );
+        // Multi-column pairs stay parallel.
+        let mut m = fk();
+        m.parent_cols = vec!["a".into(), "b".into()];
+        m.ref_cols = vec!["x".into(), "y".into()];
+        assert!(render_fk(&m).contains("FOREIGN KEY ([a], [b]) REFERENCES [dbo].[ref] ([x], [y])"));
+    }
+
+    // -- M2: index rendering ----------------------------------------------------
+
+    fn ix(name: &str, type_desc: &str) -> IndexInfo {
+        IndexInfo {
+            name: name.into(),
+            type_desc: type_desc.into(),
+            is_unique: false,
+            is_primary_key: false,
+            is_unique_constraint: false,
+            filter_definition: None,
+            is_enforced: None,
+            key_columns: Vec::new(),
+            included_columns: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn render_pk_uq_and_not_enforced_gating() {
+        let mut pk = ix("PK_t", "CLUSTERED");
+        pk.is_primary_key = true;
+        pk.key_columns = vec!["id".into()];
+        assert_eq!(render_pk(&pk), "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])");
+        // NOT ENFORCED only when the catalog says Some(false).
+        pk.is_enforced = Some(false);
+        assert_eq!(
+            render_pk(&pk),
+            "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id]) NOT ENFORCED"
+        );
+        pk.is_enforced = Some(true);
+        assert_eq!(
+            render_pk(&pk),
+            "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])"
+        );
+        // UNKNOWN (None) -> no NOT ENFORCED.
+        pk.is_enforced = None;
+        assert_eq!(render_pk(&pk), "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])");
+
+        let mut uq = ix("UQ_t", "NONCLUSTERED");
+        uq.is_unique_constraint = true;
+        uq.key_columns = vec!["email".into()];
+        assert_eq!(render_uq(&uq), "CONSTRAINT [UQ_t] UNIQUE NONCLUSTERED ([email])");
+    }
+
+    #[test]
+    fn render_create_index_shapes() {
+        // Plain nonclustered index.
+        let mut plain = ix("IX_t", "NONCLUSTERED");
+        plain.key_columns = vec!["amt".into()];
+        assert_eq!(
+            render_create_index(&plain, "dbo", "t"),
+            "CREATE NONCLUSTERED INDEX [IX_t] ON [dbo].[t] ([amt]);"
+        );
+
+        // Filtered index: filter_definition emitted verbatim.
+        let mut filtered = ix("IX_t", "NONCLUSTERED");
+        filtered.key_columns = vec!["amt".into()];
+        filtered.filter_definition = Some("([amt]>(0))".into());
+        assert_eq!(
+            render_create_index(&filtered, "dbo", "t"),
+            "CREATE NONCLUSTERED INDEX [IX_t] ON [dbo].[t] ([amt]) WHERE ([amt]>(0));"
+        );
+
+        // INCLUDE columns.
+        let mut incl = ix("IX_t", "NONCLUSTERED");
+        incl.key_columns = vec!["amt".into()];
+        incl.included_columns = vec!["note".into()];
+        assert_eq!(
+            render_create_index(&incl, "dbo", "t"),
+            "CREATE NONCLUSTERED INDEX [IX_t] ON [dbo].[t] ([amt]) INCLUDE ([note]);"
+        );
+
+        // Unique clustered.
+        let mut uniq = ix("IX_u", "CLUSTERED");
+        uniq.is_unique = true;
+        uniq.key_columns = vec!["k".into()];
+        assert_eq!(
+            render_create_index(&uniq, "dbo", "t"),
+            "CREATE UNIQUE CLUSTERED INDEX [IX_u] ON [dbo].[t] ([k]);"
+        );
+
+        // Columnstore: no column list.
+        let mut cs = ix("CX_t", "NONCLUSTERED COLUMNSTORE");
+        cs.key_columns = vec!["ignored".into()];
+        assert_eq!(
+            render_create_index(&cs, "dbo", "t"),
+            "CREATE NONCLUSTERED COLUMNSTORE INDEX [CX_t] ON [dbo].[t];"
+        );
+
+        // Keyword mapping.
+        assert_eq!(clustered_keyword("CLUSTERED"), Some("CLUSTERED"));
+        assert_eq!(clustered_keyword("NONCLUSTERED"), Some("NONCLUSTERED"));
+        assert_eq!(clustered_keyword("CLUSTERED COLUMNSTORE"), Some("CLUSTERED"));
+        assert_eq!(clustered_keyword("XML"), None);
+    }
+
+    // -- M2: full composer -----------------------------------------------------
+
+    #[test]
+    fn compose_table_ddl_full_shape() {
+        // Mirror of probe 12l L3: identity, default, decimal, computed
+        // (literal + persisted), PK, UQ, FK, filtered index with INCLUDE.
+        let mut id = col("id", "INT");
+        id.identity = Some((7, 3));
+        id.not_null = true;
+        let mut note = col("note", "NVARCHAR(20)");
+        note.default = Some("(N'x')".into());
+        let mut amt = col("amt", "DECIMAL(10, 2)");
+        amt.not_null = true;
+        let mut lit = col("lit", "INT");
+        lit.is_computed = true;
+        lit.computed_def = Some("((2))".into());
+        lit.not_null = true; // catalog: is_nullable=0, is_persisted=0
+        let cols = vec![id, note, amt, lit];
+
+        let mut pk = ix("PK_m2l3_tbl", "CLUSTERED");
+        pk.is_primary_key = true;
+        pk.key_columns = vec!["id".into()];
+        let mut uq = ix("UQ_m2l3_tbl", "NONCLUSTERED");
+        uq.is_unique_constraint = true;
+        uq.key_columns = vec!["note".into()];
+        let mut fki = ix("FK_m2l3_tbl", "NONCLUSTERED");
+        fki.key_columns = vec!["ref".into()];
+        let mut standalone = ix("IX_m2l3_tbl", "NONCLUSTERED");
+        standalone.key_columns = vec!["amt".into()];
+        standalone.included_columns = vec!["note".into()];
+        standalone.filter_definition = Some("([amt]>(0))".into());
+        let indexes = vec![pk, uq, fki, standalone];
+
+        let f = FkInfo {
+            name: "FK_m2l3_tbl".into(),
+            ref_schema: "dbo".into(),
+            ref_table: "m2l3_ref".into(),
+            parent_cols: vec!["ref".into()],
+            ref_cols: vec!["r".into()],
+            delete_action: "CASCADE".into(),
+            update_action: "SET NULL".into(),
+        };
+
+        let out = compose_table_ddl("dbo", "m2l3_tbl", &cols, &indexes, &[f]);
+        assert_eq!(
+            out,
+            "CREATE TABLE [dbo].[m2l3_tbl] (\n\
+             \x20   [id] INT IDENTITY(7, 3) NOT NULL,\n\
+             \x20   [note] NVARCHAR(20) DEFAULT (N'x'),\n\
+             \x20   [amt] DECIMAL(10, 2) NOT NULL,\n\
+             \x20   [lit] AS (((2))) PERSISTED NOT NULL,\n\
+             \x20   CONSTRAINT [PK_m2l3_tbl] PRIMARY KEY CLUSTERED ([id]),\n\
+             \x20   CONSTRAINT [UQ_m2l3_tbl] UNIQUE NONCLUSTERED ([note]),\n\
+             \x20   CONSTRAINT [FK_m2l3_tbl] FOREIGN KEY ([ref]) REFERENCES [dbo].[m2l3_ref] ([r]) ON DELETE CASCADE ON UPDATE SET NULL\n\
+             );\n\
+             CREATE NONCLUSTERED INDEX [IX_m2l3_tbl] ON [dbo].[m2l3_tbl] ([amt]) INCLUDE ([note]) WHERE ([amt]>(0));\n"
+        );
+    }
+
+    #[test]
+    fn compose_table_ddl_empty_indexes_and_no_constraints() {
+        let a = col("a", "INT");
+        let out = compose_table_ddl("dbo", "t", &[a], &[], &[]);
+        assert_eq!(out, "CREATE TABLE [dbo].[t] (\n    [a] INT\n);\n");
+    }
+
+    #[test]
+    fn compose_table_ddl_fk_auto_index_requires_name_and_columns_match() {
+        let a = col("a", "INT");
+        let b = col("b", "INT");
+        let fk = FkInfo {
+            name: "FK_x".into(),
+            ref_schema: "dbo".into(),
+            ref_table: "r".into(),
+            parent_cols: vec!["a".into()],
+            ref_cols: vec!["v".into()],
+            delete_action: String::new(),
+            update_action: String::new(),
+        };
+
+        // Same name as the FK but DIFFERENT key columns: a genuine standalone
+        // index (indexes and constraints have separate name namespaces) —
+        // must still render.
+        let mut same_name = ix("FK_x", "NONCLUSTERED");
+        same_name.key_columns = vec!["b".into()];
+        let out = compose_table_ddl(
+            "dbo",
+            "t",
+            &[a.clone(), b.clone()],
+            &[same_name],
+            std::slice::from_ref(&fk),
+        );
+        assert!(
+            out.contains("CREATE NONCLUSTERED INDEX [FK_x] ON [dbo].[t] ([b]);"),
+            "{out}"
+        );
+        assert!(
+            out.contains("FOREIGN KEY ([a]) REFERENCES [dbo].[r] ([v])"),
+            "{out}"
+        );
+
+        // Same name AND same columns: the FK auto-support index — must be
+        // omitted because the FOREIGN KEY clause recreates it (probe 12l L3).
+        let mut auto = ix("FK_x", "NONCLUSTERED");
+        auto.key_columns = vec!["a".into()];
+        let out2 = compose_table_ddl(
+            "dbo",
+            "t",
+            &[a.clone(), b.clone()],
+            &[auto],
+            std::slice::from_ref(&fk),
+        );
+        assert!(!out2.contains("CREATE NONCLUSTERED INDEX"), "{out2}");
+        assert!(
+            out2.contains("FOREIGN KEY ([a]) REFERENCES [dbo].[r] ([v])"),
+            "{out2}"
+        );
+
+        // Multi-column FK: columns must match IN ORDER. A reversed column
+        // list is not the auto-support index and must render.
+        let c = col("c", "INT");
+        let fk2 = FkInfo {
+            name: "FK_m".into(),
+            ref_schema: "dbo".into(),
+            ref_table: "r".into(),
+            parent_cols: vec!["a".into(), "b".into()],
+            ref_cols: vec!["v1".into(), "v2".into()],
+            delete_action: String::new(),
+            update_action: String::new(),
+        };
+        let mut rev = ix("FK_m", "NONCLUSTERED");
+        rev.key_columns = vec!["b".into(), "a".into()];
+        let out3 = compose_table_ddl(
+            "dbo",
+            "t",
+            &[a.clone(), b.clone(), c],
+            &[rev],
+            &[fk2],
+        );
+        assert!(
+            out3.contains("CREATE NONCLUSTERED INDEX [FK_m] ON [dbo].[t] ([b], [a]);"),
+            "{out3}"
+        );
+    }
+
+    // -- M2: row parsers -------------------------------------------------------
+
+    #[test]
+    fn column_info_from_row_parses_catalog_shape() {
+        // Full row as the introspection query returns it.
+        let row = vec![
+            serde_json::json!("id"),
+            serde_json::json!("int"),
+            serde_json::json!(4),          // max_length
+            serde_json::json!(10),         // precision
+            serde_json::json!(0),          // scale
+            serde_json::json!(false),      // is_nullable
+            serde_json::json!(true),       // is_identity
+            serde_json::json!(false),      // is_computed
+            serde_json::json!(null),       // computed_def
+            serde_json::json!(null),       // is_persisted
+            serde_json::json!(null),       // default_def
+            serde_json::json!(7),          // identity_seed (number)
+            serde_json::json!(3),          // identity_incr (number)
+        ];
+        let c = column_info_from_row(&row);
+        assert_eq!(c.name, "id");
+        assert_eq!(c.type_sql, "INT");
+        assert_eq!(c.identity, Some((7, 3)));
+        assert!(!c.identity_unknown);
+        assert!(c.not_null);
+        assert!(!c.is_computed);
+
+        // Identity seed/increment arriving as numeric STRINGS (sql_variant
+        // through tiberius renders Numeric as a string).
+        let row_str = vec![
+            serde_json::json!("id"),
+            serde_json::json!("bigint"),
+            serde_json::json!(8),
+            serde_json::json!(0),
+            serde_json::json!(0),
+            serde_json::json!(false),
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!("1000"),
+            serde_json::json!("1"),
+        ];
+        let c2 = column_info_from_row(&row_str);
+        assert_eq!(c2.identity, Some((1000, 1)));
+
+        // Identity with NULL seed (bare IDENTITY fallback).
+        let row_bare = vec![
+            serde_json::json!("id"),
+            serde_json::json!("int"),
+            serde_json::json!(4),
+            serde_json::json!(0),
+            serde_json::json!(0),
+            serde_json::json!(false),
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!(null),
+        ];
+        let c3 = column_info_from_row(&row_bare);
+        assert_eq!(c3.identity, None);
+        assert!(c3.identity_unknown);
+
+        // Computed literal column: not_null + persisted absent -> the
+        // composer's defensive path (tested in render_column_computed_rules).
+        let row_comp = vec![
+            serde_json::json!("lit"),
+            serde_json::json!("int"),
+            serde_json::json!(4),
+            serde_json::json!(0),
+            serde_json::json!(0),
+            serde_json::json!(false),      // is_nullable = 0
+            serde_json::json!(false),      // is_identity
+            serde_json::json!(true),       // is_computed
+            serde_json::json!("((2))"),
+            serde_json::json!(false),      // is_persisted = 0
+            serde_json::json!(null),
+            serde_json::json!(null),
+            serde_json::json!(null),
+        ];
+        let c4 = column_info_from_row(&row_comp);
+        assert!(c4.is_computed);
+        assert!(c4.not_null);
+        assert_eq!(c4.persisted, Some(false));
+        assert_eq!(c4.computed_def.as_deref(), Some("((2))"));
+
+        // Malformed/short row: everything defaults, never panics.
+        let c5 = column_info_from_row(&[]);
+        assert_eq!(c5.name, "");
+        assert_eq!(c5.type_sql, "");
+        assert!(!c5.not_null);
+        let c6 = column_info_from_row(&[serde_json::json!("x")]);
+        assert_eq!(c6.name, "x");
+        assert_eq!(c6.type_sql, "");
+    }
+
+    #[test]
+    fn group_index_parts_splits_key_and_include_columns() {
+        // Two indexes; the second has an INCLUDE column (key_ordinal = 0,
+        // probe 12i J4) and rows arrive out of key order.
+        let rows = vec![
+            vec![
+                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false), serde_json::json!(false),
+                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!(null),
+                serde_json::json!("note"), serde_json::json!(0), serde_json::json!(true),
+            ],
+            vec![
+                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false), serde_json::json!(false),
+                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!(null),
+                serde_json::json!("amt"), serde_json::json!(2), serde_json::json!(false),
+            ],
+            vec![
+                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false), serde_json::json!(false),
+                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!(null),
+                serde_json::json!("other"), serde_json::json!(1), serde_json::json!(false),
+            ],
+            vec![
+                serde_json::json!("PK_a"), serde_json::json!("CLUSTERED"),
+                serde_json::json!(true), serde_json::json!(true),
+                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!(null),
+                serde_json::json!("id"), serde_json::json!(1), serde_json::json!(false),
+            ],
+        ];
+        let out = group_index_parts(&rows);
+        assert_eq!(out.len(), 2);
+        // First-appearance order is preserved.
+        assert_eq!(out[0].name, "IX_b");
+        assert_eq!(out[0].key_columns, vec!["other".to_owned(), "amt".to_owned()]);
+        assert_eq!(out[0].included_columns, vec!["note".to_owned()]);
+        assert_eq!(out[1].name, "PK_a");
+        assert!(out[1].is_primary_key);
+        assert_eq!(out[1].key_columns, vec!["id".to_owned()]);
+        // Empty input.
+        assert!(group_index_parts(&[]).is_empty());
+    }
+
+    #[test]
+    fn group_fks_pairs_columns_and_maps_actions() {
+        let rows = vec![
+            vec![
+                serde_json::json!("FK_1"), serde_json::json!("dbo"),
+                serde_json::json!("parent_tbl"), serde_json::json!("a"),
+                serde_json::json!("x"), serde_json::json!("CASCADE"),
+                serde_json::json!("SET_NULL"),
+            ],
+            vec![
+                serde_json::json!("FK_1"), serde_json::json!("dbo"),
+                serde_json::json!("parent_tbl"), serde_json::json!("b"),
+                serde_json::json!("y"), serde_json::json!("CASCADE"),
+                serde_json::json!("SET_NULL"),
+            ],
+        ];
+        let out = group_fks(&rows);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].parent_cols, vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(out[0].ref_cols, vec!["x".to_owned(), "y".to_owned()]);
+        assert_eq!(out[0].delete_action, "CASCADE");
+        assert_eq!(out[0].update_action, "SET NULL");
+        assert!(group_fks(&[]).is_empty());
+    }
+
+    // -- browse id conventions ------------------------------------------------
 
     // -- adversarial: closed / never-opened sessions ------------------------
 
@@ -1008,12 +2632,72 @@ mod tests {
         // A session whose conn was taken (or never set) must answer every
         // operation with a clean error — never a panic.
         let session = MssqlSession { conn: Mutex::new(None) };
+        let opts = BrowseOptions::default();
         let err = session.query(&QueryRequest::sql("SELECT 1")).await.expect_err("closed");
         assert!(err.to_string().contains("closed"), "unexpected error: {err}");
-        session.browse(NodeId::root()).await.expect_err("closed");
+        session.browse(NodeId::root(), &opts).await.expect_err("closed");
+        session.browse(NodeId::new("db:master"), &opts).await.expect_err("closed");
+        session.browse(NodeId::new("table:master:dbo:t"), &opts).await.expect_err("closed");
+        session.ddl(NodeId::new("table:master:dbo:t")).await.expect_err("closed");
         // close() is idempotent: repeat calls on a closed session succeed.
         session.close().await.expect("first close");
         session.close().await.expect("second close");
+    }
+
+    // -- adversarial: empty database name guard ------------------------------
+
+    #[tokio::test]
+    async fn browse_empty_db_name_errors() {
+        // "db:" with no name must error, not send `USE [];`. The guard fires
+        // before any query, so a never-opened session (conn: None) still
+        // returns this Config error rather than "session is closed".
+        let session = MssqlSession { conn: Mutex::new(None) };
+        let opts = BrowseOptions::default();
+        let err = session
+            .browse(NodeId::new("db:"), &opts)
+            .await
+            .expect_err("empty db");
+        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+        // Same for schema level with an empty db segment.
+        let err = session
+            .browse(NodeId::new("schema::dbo"), &opts)
+            .await
+            .expect_err("empty db segment");
+        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+    }
+
+    // -- adversarial: malformed node ids in browse/ddl -------------------------
+
+    #[tokio::test]
+    async fn malformed_node_ids_error_cleanly() {
+        let session = MssqlSession { conn: Mutex::new(None) };
+        let opts = BrowseOptions::default();
+        // Unknown kind -> Config error (fires before any query).
+        let err = session
+            .browse(NodeId::new("bogus:master:dbo"), &opts)
+            .await
+            .expect_err("unknown kind");
+        assert!(err.to_string().contains("unknown node kind"), "unexpected: {err}");
+        // Wrong segment count -> Config error.
+        let err = session
+            .browse(NodeId::new("db:only:one:extra"), &opts)
+            .await
+            .expect_err("too many segments");
+        assert!(err.to_string().contains("expected 1 segment"), "unexpected: {err}");
+        let err = session
+            .browse(NodeId::new("schema:only-one"), &opts)
+            .await
+            .expect_err("too few segments");
+        assert!(err.to_string().contains("expected 2 segment"), "unexpected: {err}");
+        // DDL dispatch mirrors the same guards.
+        let err = session.ddl(NodeId::root()).await.expect_err("root");
+        assert!(err.to_string().contains("tree root"), "unexpected: {err}");
+        let err = session.ddl(NodeId::new("bogus:x")).await.expect_err("unknown");
+        assert!(err.to_string().contains("unknown node kind"), "unexpected: {err}");
+        let err = session.ddl(NodeId::new("db:master")).await.expect_err("db kind");
+        assert!(err.to_string().contains("no DDL"), "unexpected: {err}");
+        let err = session.ddl(NodeId::new("table:short")).await.expect_err("short");
+        assert!(err.to_string().contains("expected 3 segment"), "unexpected: {err}");
     }
 
     // -- adversarial: numeric extremes in parameters ------------------------
@@ -1042,15 +2726,5 @@ mod tests {
             BoundParam::Real(f) => assert_eq!(f, 1e30),
             other => panic!("expected Real, got {other:?}"),
         }
-    }
-
-    // -- adversarial: empty database name guard ------------------------------
-
-    #[tokio::test]
-    async fn browse_empty_db_name_errors() {
-        // "db:" with no name must error, not send `FROM [].sys.schemas`.
-        let session = MssqlSession { conn: Mutex::new(None) };
-        let err = session.browse(NodeId::new("db:")).await.expect_err("empty db");
-        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
     }
 }

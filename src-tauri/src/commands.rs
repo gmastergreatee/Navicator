@@ -6,7 +6,10 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::driver::{Capabilities, ConnectionConfig, DriverRegistry, MssqlAuth, QueryRequest};
+use crate::driver::{
+    BrowseOptions, Capabilities, ConnectionConfig, DriverRegistry, MssqlAuth, NodeId, QueryRequest,
+    SessionPool, TreeNode,
+};
 use crate::storage::{
     ConnectionSummary, SaveConnectionRequest, SaveModeRequest, SettingEntry, Storage, StorageError,
     UiMode,
@@ -158,6 +161,71 @@ pub fn engines_list(registry: State<'_, DriverRegistry>) -> Vec<EngineInfo> {
             capabilities: driver.capabilities(),
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// M2: schema browser — pooled sessions + catalog browse + DDL
+// ---------------------------------------------------------------------------
+
+/// Open (or reuse) the pooled session for connection `id`. One session per
+/// connection is shared by every browse/DDL command until it is closed.
+#[tauri::command]
+pub async fn connection_open(
+    storage: State<'_, Storage>,
+    registry: State<'_, DriverRegistry>,
+    pool: State<'_, SessionPool>,
+    id: String,
+) -> Result<(), String> {
+    // Config (with password re-injected) is fetched under the storage lock,
+    // then the guard is dropped before any await (same discipline as
+    // connections_connect).
+    let config = storage.connection_config(&id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = registry
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    pool.open(driver, &id, &config).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Close the pooled session for `id`. Idempotent: closing an unknown or
+/// already-closed id is a no-op, never an error.
+#[tauri::command]
+pub async fn connection_close(pool: State<'_, SessionPool>, id: String) -> Result<(), String> {
+    pool.close(&id).await;
+    Ok(())
+}
+
+/// Children of `parent` on connection `id`'s pooled session. An empty `parent`
+/// is the tree root (online databases). `include_system` reveals shipped
+/// objects (frontend sends camelCase `includeSystem`).
+#[tauri::command]
+pub async fn catalog_browse(
+    pool: State<'_, SessionPool>,
+    id: String,
+    parent: String,
+    include_system: bool,
+) -> Result<Vec<TreeNode>, String> {
+    let session = pool
+        .get(&id)
+        .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
+    session
+        .browse(NodeId::new(parent), &BrowseOptions { include_system })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// DDL text for one node on connection `id`'s pooled session.
+#[tauri::command]
+pub async fn object_ddl(
+    pool: State<'_, SessionPool>,
+    id: String,
+    node: String,
+) -> Result<String, String> {
+    let session = pool
+        .get(&id)
+        .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
+    session.ddl(NodeId::new(node)).await.map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
