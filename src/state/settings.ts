@@ -5,7 +5,7 @@
  */
 
 import { BUILTIN_THEMES, type ThemeId } from "../theme/builtin";
-import { DEFAULT_FONTS, type FontSettings } from "../theme/engine";
+import { DEFAULT_FONTS, type FontSettings, type MotionPref } from "../theme/engine";
 import type { Density } from "../theme/modes";
 import type { TokenOverrides } from "../theme/tokens";
 import type { VariantPref } from "../theme/resolve";
@@ -32,6 +32,12 @@ export interface UiSettings {
   };
   fonts: FontSettings;
   density: Density;
+  /** Global animation level (Off / Normal / Extra / Party). */
+  motion: MotionPref;
+  /** Per-mode user override for the sidebar collapse state. The effective
+   * state is `override ?? mode.layout.sidebarCollapsed`; keys absent here
+   * fall through to the mode default. */
+  sidebarCollapsed: Record<string, boolean>;
 }
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -44,7 +50,11 @@ export const DEFAULT_SETTINGS: UiSettings = {
   },
   fonts: { ...DEFAULT_FONTS },
   density: "compact",
+  motion: "normal",
+  sidebarCollapsed: {},
 };
+
+const MOTION_LEVELS = new Set<string>(["off", "normal", "extra", "party"]);
 
 const THEME_IDS = new Set<string>(BUILTIN_THEMES.map((t) => t.id));
 
@@ -101,12 +111,28 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
+  // Per-mode sidebar-collapse overrides: keep only boolean values, drop
+  // everything else so a corrupt record degrades to "use mode defaults".
+  const sidebarCollapsed: Record<string, boolean> = {};
+  if (typeof raw.sidebarCollapsed === "object" && raw.sidebarCollapsed !== null) {
+    for (const [modeId, value] of Object.entries(raw.sidebarCollapsed as Record<string, unknown>)) {
+      if (modeId.length > 0 && typeof value === "boolean") {
+        sidebarCollapsed[modeId] = value;
+      }
+    }
+  }
+
   return {
     mode,
     theme: { base, variant, schemes, overrides },
     fonts: mergeFonts(raw.fonts as Record<string, unknown> | undefined),
     density:
       raw.density === "compact" || raw.density === "comfortable" ? raw.density : d.density,
+    motion:
+      typeof raw.motion === "string" && MOTION_LEVELS.has(raw.motion)
+        ? (raw.motion as MotionPref)
+        : d.motion,
+    sidebarCollapsed,
   };
 }
 

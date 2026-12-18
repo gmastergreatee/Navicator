@@ -49,7 +49,30 @@
   --nv-line-height: 1.5;
 
   --nv-radius: 6px;
-  --nv-transition: 120ms ease;
+
+  /* --- motion system -----------------------------------------------------
+     html[data-motion] (src/theme/engine.ts -> applyMotion) overrides these
+     per level, so EVERY transition/animation in this stylesheet scales or
+     zeroes from one place. Levels: off | normal | extra | party. */
+  --nv-motion-duration: 160ms;
+  --nv-motion-slow: 320ms;
+  --nv-motion-stagger: 26ms;
+  --nv-motion-ease: cubic-bezier(0.33, 1, 0.68, 1);
+  /* Loop durations: the boot pulse and the party hover wiggle. Kept as
+     variables so EVERY duration in this file is var-driven (contract test). */
+  --nv-motion-pulse: 1400ms;
+  --nv-motion-wiggle: 450ms;
+
+  --nv-transition: var(--nv-motion-duration) var(--nv-motion-ease);
+
+  /* Single source of truth for control height: inputs, selects, color
+     pickers and buttons all align to it (perfect control alignment). */
+  --nv-control-h: 28px;
+
+  /* Single source of truth for sidebar width: the rail, the fixed inner
+     wrapper and the edge toggle all align to it, so collapsing animates
+     width without ever reflowing content. */
+  --nv-sidebar-w: 260px;
 }
 
 * {
@@ -93,6 +116,15 @@ textarea {
   transition: border-color var(--nv-transition), box-shadow var(--nv-transition);
 }
 
+/* Perfect alignment: every single-line control shares one height, so form
+   rows, toolbars and inline forms sit on the same baseline. */
+input:not([type="color"]),
+select {
+  height: var(--nv-control-h);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 input:focus,
 select:focus,
 textarea:focus {
@@ -102,8 +134,8 @@ textarea:focus {
 
 input[type="color"] {
   padding: 2px;
-  width: 34px;
-  height: 26px;
+  width: 36px;
+  height: var(--nv-control-h);
   cursor: pointer;
 }
 
@@ -122,12 +154,173 @@ input[type="color"] {
   background: transparent;
 }
 
+/* --- motion levels (html[data-motion], set by src/theme/engine.ts) -------
+
+   Every animation/transition duration in this file derives from the
+   --nv-motion-* variables, so each level scales or zeroes the whole system
+   from one place. "party" keeps normal-ish speeds but swaps in springy
+   easing plus the color chaos at the bottom of the file. */
+
+html[data-motion="off"] {
+  --nv-motion-duration: 0ms;
+  --nv-motion-slow: 0ms;
+  --nv-motion-stagger: 0ms;
+}
+
+html[data-motion="extra"] {
+  --nv-motion-duration: 280ms;
+  --nv-motion-slow: 500ms;
+  --nv-motion-stagger: 42ms;
+  --nv-motion-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+html[data-motion="party"] {
+  --nv-motion-duration: 220ms;
+  --nv-motion-slow: 420ms;
+  --nv-motion-stagger: 48ms;
+  --nv-motion-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Off hard-stops everything, including the infinite party loops. */
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+  transition-delay: 0ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+/* The OS reduce-motion hint is honored for Off/Normal (and before the
+   engine has applied a level); an explicit Extra/Party choice wins. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html:not([data-motion="extra"]):not([data-motion="party"]) *,
+  html:not([data-motion="extra"]):not([data-motion="party"]) *::before,
+  html:not([data-motion="extra"]):not([data-motion="party"]) *::after {
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* --- keyframes (durations come from --nv-motion-* at the call sites) ----- */
+
+@keyframes nv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes nv-slide-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-palette-in {
+  from {
+    transform: translateY(-16px) scale(0.94);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-rise-in {
+  from {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-item-in {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-pop-in {
+  from {
+    transform: scale(0.95);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes nv-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-10deg);
+  }
+  75% {
+    transform: rotate(10deg);
+  }
+}
+
+/* Party entrances: overshoot and settle instead of gliding in. */
+@keyframes nv-spring-in {
+  0% {
+    transform: translateX(36px) scale(0.96);
+    opacity: 0;
+  }
+  60% {
+    transform: translateX(-6px) scale(1.01);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes nv-pop-spring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
   }
 }
 
@@ -148,22 +341,30 @@ input[type="color"] {
 .nv-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-height: var(--nv-control-h);
   padding: 6px 12px;
   border-radius: var(--nv-radius);
   border: 1px solid var(--nv-border-strong);
   background: var(--nv-bg-raised);
-  transition: background var(--nv-transition), border-color var(--nv-transition);
+  transition: background var(--nv-transition), border-color var(--nv-transition),
+    transform var(--nv-transition);
 }
 
 .nv-btn:hover:not(:disabled) {
   background: var(--nv-bg-sunken);
   border-color: var(--nv-text-faint);
+  transform: translateY(-1px);
 }
 
 .nv-btn:focus-visible {
   outline: 2px solid var(--nv-focus-ring);
   outline-offset: 1px;
+}
+
+.nv-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .nv-btn:disabled {
@@ -196,16 +397,21 @@ input[type="color"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--nv-control-h);
+  height: var(--nv-control-h);
   border-radius: var(--nv-radius);
   color: var(--nv-text-muted);
-  transition: background var(--nv-transition), color var(--nv-transition);
+  transition: background var(--nv-transition), color var(--nv-transition),
+    transform var(--nv-transition);
 }
 
 .nv-icon-btn:hover:not(:disabled) {
   background: var(--nv-bg-sunken);
   color: var(--nv-text);
+}
+
+.nv-icon-btn:active:not(:disabled) {
+  transform: scale(0.9);
 }
 
 .nv-icon-btn:disabled {
@@ -226,6 +432,10 @@ input[type="color"] {
   justify-content: center;
   gap: 10px;
   color: var(--nv-text-muted);
+}
+
+.nv-boot svg {
+  animation: nv-pulse var(--nv-motion-pulse) var(--nv-motion-ease) infinite;
 }
 
 /* --- app frame ---------------------------------------------------------- */
@@ -269,6 +479,116 @@ input[type="color"] {
   letter-spacing: 0.02em;
 }
 
+/* --- menu bar -------------------------------------------------------------
+
+   Renders the data-driven model (src/menus/model.ts) — the renderer never
+   knows specific menus. Dropdowns anchor to the bar (position: relative on
+   .nv-menubar) and float above the body. */
+
+.nv-menubar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  background: var(--nv-bg-raised);
+  border-bottom: 1px solid var(--nv-border);
+  padding: 0 4px;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.nv-menubar-item {
+  background: none;
+  border: none;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  color: var(--nv-text-muted);
+  cursor: default;
+  border-radius: 0;
+}
+
+.nv-menubar-item:hover,
+.nv-menubar-item[data-open],
+.nv-menubar-item:focus-visible {
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+}
+
+.nv-menu-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 230px;
+  padding: 4px;
+  background: var(--nv-bg-raised);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--nv-bg-sunken) 55%, transparent);
+  z-index: 60;
+  animation: nv-pop-in var(--nv-motion-duration) var(--nv-motion-ease);
+}
+
+.nv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  font-size: 12.5px;
+  color: var(--nv-text);
+  text-align: left;
+  cursor: default;
+}
+
+.nv-menu-item:hover:not(:disabled),
+.nv-menu-item[data-active=""] {
+  background: var(--nv-accent);
+  color: var(--nv-accent-text);
+}
+
+.nv-menu-item:disabled {
+  color: var(--nv-text-faint);
+}
+
+.nv-menu-check {
+  width: 14px;
+  flex: 0 0 auto;
+  text-align: center;
+  color: var(--nv-accent);
+  font-size: 11px;
+}
+
+.nv-menu-item:hover:not(:disabled) .nv-menu-check,
+.nv-menu-item[data-active=""] .nv-menu-check {
+  color: var(--nv-accent-text);
+}
+
+.nv-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nv-menu-shortcut {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--nv-text-faint);
+  font-size: 11px;
+}
+
+.nv-menu-item:hover:not(:disabled) .nv-menu-shortcut,
+.nv-menu-item[data-active=""] .nv-menu-shortcut {
+  color: var(--nv-accent-text);
+  opacity: 0.85;
+}
+
+.nv-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--nv-border);
+}
+
 .nv-titlebar-actions {
   display: flex;
   gap: 2px;
@@ -278,14 +598,27 @@ input[type="color"] {
   flex: 1 1 auto;
   display: flex;
   min-height: 0;
+  /* Anchor for the edge toggle (absolute, rides the sidebar width). */
+  position: relative;
 }
 
 .nv-sidebar {
-  width: 260px;
+  width: var(--nv-sidebar-w);
   flex: 0 0 auto;
   background: var(--nv-bg-raised);
   border-right: 1px solid var(--nv-border);
-  overflow-y: auto;
+  /* Clipping instead of scrolling: the collapse animates this width to 0
+     while the fixed-width inner wrapper keeps its own layout (no reflow). */
+  overflow: hidden;
+  transition: width var(--nv-motion-slow) var(--nv-motion-ease),
+    border-right-width var(--nv-motion-slow) var(--nv-motion-ease);
+}
+
+/* Collapsed: zero width, no border line. Driven by the body flag so the
+   edge toggle moves in lockstep with the same state. */
+.nv-body[data-sidebar-collapsed] .nv-sidebar {
+  width: 0;
+  border-right-width: 0;
 }
 
 .nv-workspace {
@@ -315,9 +648,53 @@ input[type="color"] {
 /* --- sidebar ------------------------------------------------------------ */
 
 .nv-sidebar-inner {
+  /* Fixed width: content never reflows while the sidebar collapses. */
+  width: var(--nv-sidebar-w);
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow-y: auto;
+}
+
+/* Blender-style edge toggle: a thin rail pinned to the sidebar edge. It
+   rides the sidebar width (left: var(--nv-sidebar-w)) and slides to the
+   window edge (left: 0) while the sidebar collapses — one transition
+   driven by the same body flag. */
+
+.nv-edge-toggle {
+  position: absolute;
+  top: 50%;
+  left: var(--nv-sidebar-w);
+  transform: translateY(-50%);
+  z-index: 6;
+  width: 14px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--nv-border);
+  border-left: none;
+  border-radius: 0 var(--nv-radius) var(--nv-radius) 0;
+  background: var(--nv-bg-raised);
+  color: var(--nv-text-muted);
+  cursor: pointer;
+  transition: left var(--nv-motion-slow) var(--nv-motion-ease),
+    background var(--nv-transition), color var(--nv-transition);
+}
+
+.nv-edge-toggle:hover {
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+}
+
+.nv-edge-toggle svg {
+  width: 12px;
+  height: 12px;
+}
+
+.nv-body[data-sidebar-collapsed] .nv-edge-toggle {
+  left: 0;
 }
 
 .nv-sidebar-head {
@@ -351,6 +728,11 @@ input[type="color"] {
 .nv-conn-row {
   border-radius: var(--nv-radius);
   margin-bottom: 2px;
+  transition: background var(--nv-transition);
+}
+
+.nv-conn-row:hover {
+  background: color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
 }
 
 .nv-conn-row.selected {
@@ -364,6 +746,11 @@ input[type="color"] {
   width: 100%;
   padding: 7px 8px;
   text-align: left;
+  transition: transform var(--nv-transition);
+}
+
+.nv-conn-row:hover .nv-conn-main {
+  transform: translateX(2px);
 }
 
 .nv-conn-dot {
@@ -414,6 +801,7 @@ input[type="color"] {
   align-items: center;
   gap: 6px;
   word-break: break-word;
+  animation: nv-pop-in var(--nv-motion-duration) var(--nv-motion-ease);
 }
 
 .nv-conn-result.ok {
@@ -433,6 +821,7 @@ input[type="color"] {
   border-radius: var(--nv-radius);
   background: var(--nv-bg-sunken);
   font-size: 11.5px;
+  animation: nv-pop-in var(--nv-motion-duration) var(--nv-motion-ease);
 }
 
 .nv-confirm.inline {
@@ -464,6 +853,19 @@ input[type="color"] {
   padding: 24px;
 }
 
+/* Staggered entrance: brand, then any status line, then actions. */
+.nv-welcome > * {
+  animation: nv-rise-in var(--nv-motion-slow) var(--nv-motion-ease) backwards;
+}
+
+.nv-welcome > *:nth-child(2) {
+  animation-delay: var(--nv-motion-stagger);
+}
+
+.nv-welcome > *:nth-child(3) {
+  animation-delay: calc(var(--nv-motion-stagger) * 2);
+}
+
 .nv-welcome-brand svg {
   color: var(--nv-accent);
 }
@@ -483,6 +885,51 @@ input[type="color"] {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* Advanced-mode cheat sheet. Stays behind the actions in the entrance
+   stagger, so it settles last. */
+.nv-welcome-tips {
+  margin-top: 20px;
+  max-width: 480px;
+  padding: 12px 16px;
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-bg-raised);
+  text-align: left;
+  animation-delay: calc(var(--nv-motion-stagger) * 3);
+}
+
+.nv-welcome-tips h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nv-text-muted);
+}
+
+.nv-welcome-tips ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nv-welcome-tips li {
+  font-size: 12px;
+  color: var(--nv-text-muted);
+  padding-left: 14px;
+  position: relative;
+}
+
+.nv-welcome-tips li::before {
+  content: "›";
+  position: absolute;
+  left: 0;
+  color: var(--nv-accent);
 }
 
 .nv-load-error {
@@ -551,12 +998,50 @@ input[type="color"] {
   display: flex;
   justify-content: flex-end;
   z-index: 40;
+  animation: nv-fade-in var(--nv-motion-duration) ease-out;
 }
 
 .palette-overlay {
   align-items: flex-start;
   justify-content: center;
   padding-top: 12vh;
+}
+
+/* About dialog: centered small modal. No exit phase in M1 (the three main
+   overlays carry the two-phase close machinery). */
+
+.about-overlay {
+  align-items: center;
+  justify-content: center;
+}
+
+.nv-about-card {
+  width: 380px;
+  max-width: 92vw;
+  padding: 22px;
+  background: var(--nv-bg-raised);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 14px 44px color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
+  text-align: center;
+  animation: nv-pop-in var(--nv-motion-slow) var(--nv-motion-ease);
+}
+
+.nv-about-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.nv-about-brand svg {
+  color: var(--nv-accent);
+}
+
+.nv-about-brand h2 {
+  margin: 0;
+  font-size: 18px;
 }
 
 .nv-slide-over {
@@ -567,22 +1052,12 @@ input[type="color"] {
   border-left: 1px solid var(--nv-border);
   display: flex;
   flex-direction: column;
-  animation: nv-slide-in var(--nv-transition);
+  box-shadow: -12px 0 32px color-mix(in srgb, var(--nv-bg-sunken) 45%, transparent);
+  animation: nv-slide-in var(--nv-motion-slow) var(--nv-motion-ease);
 }
 
 .nv-slide-over.wide {
   width: 560px;
-}
-
-@keyframes nv-slide-in {
-  from {
-    transform: translateX(16px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
 }
 
 .nv-slide-head {
@@ -605,6 +1080,31 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* Staggered entrance: each settings/form section rises in sequence. */
+.nv-slide-body > section {
+  animation: nv-rise-in var(--nv-motion-slow) var(--nv-motion-ease) backwards;
+}
+
+.nv-slide-body > section:nth-child(2) {
+  animation-delay: var(--nv-motion-stagger);
+}
+
+.nv-slide-body > section:nth-child(3) {
+  animation-delay: calc(var(--nv-motion-stagger) * 2);
+}
+
+.nv-slide-body > section:nth-child(4) {
+  animation-delay: calc(var(--nv-motion-stagger) * 3);
+}
+
+.nv-slide-body > section:nth-child(5) {
+  animation-delay: calc(var(--nv-motion-stagger) * 4);
+}
+
+.nv-slide-body > section:nth-child(6) {
+  animation-delay: calc(var(--nv-motion-stagger) * 5);
 }
 
 .nv-slide-body section h3 {
@@ -720,7 +1220,13 @@ input[type="color"] {
   border-radius: var(--nv-radius);
   border: 1px solid var(--nv-border);
   font-size: 11.5px;
-  transition: border-color var(--nv-transition);
+  transition: border-color var(--nv-transition), transform var(--nv-transition),
+    box-shadow var(--nv-transition);
+}
+
+.nv-theme-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--nv-bg-sunken) 50%, transparent);
 }
 
 .nv-theme-card.selected {
@@ -748,18 +1254,34 @@ input[type="color"] {
   border: 1px solid var(--nv-border);
   border-radius: var(--nv-radius);
   overflow: hidden;
-  margin: 0 8px 12px 0;
+  margin: 0;
+}
+
+/* Flex row keeping preference controls (variant / density / motion) on one
+   aligned, wrapping line with equal gaps and identical heights. */
+.nv-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .nv-segmented button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-height: var(--nv-control-h);
   padding: 5px 10px;
   font-size: 11.5px;
   color: var(--nv-text-muted);
   border-right: 1px solid var(--nv-border);
-  transition: background var(--nv-transition);
+  transition: background var(--nv-transition), color var(--nv-transition),
+    transform var(--nv-transition);
+}
+
+.nv-segmented button:active {
+  transform: scale(0.95);
 }
 
 .nv-segmented button:last-child {
@@ -845,18 +1367,7 @@ input[type="color"] {
   flex-direction: column;
   overflow: hidden;
   box-shadow: 0 12px 40px color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
-  animation: nv-palette-in var(--nv-transition);
-}
-
-@keyframes nv-palette-in {
-  from {
-    transform: translateY(-8px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
+  animation: nv-palette-in var(--nv-motion-slow) var(--nv-motion-ease);
 }
 
 .nv-palette-input {
@@ -910,6 +1421,9 @@ input[type="color"] {
   text-align: left;
   font-size: 12.5px;
   color: var(--nv-text-muted);
+  /* Staggered cascade: --i is set per row by CommandPalette.tsx. */
+  animation: nv-item-in var(--nv-motion-duration) var(--nv-motion-ease) backwards;
+  animation-delay: calc(var(--i, 0) * var(--nv-motion-stagger));
 }
 
 .nv-palette-item.active {
@@ -965,4 +1479,111 @@ html[data-density="comfortable"] {
 [data-density="comfortable"] .nv-slide-body {
   padding: 18px;
   gap: 18px;
+}
+
+/* --- party time (html[data-motion="party"]) -------------------------------
+
+   Modeled on FL Studio's "Entertain me" animation level: the fun comes from
+   the interaction itself, not from constant background noise. Spring
+   physics on every entrance, hover pops on controls, transient wiggles on
+   icons and connection dots. Easing is springy via --nv-motion-ease; the
+   "off" level's !important block (above) freezes everything here too. */
+
+/* Spring entrances: pop, overshoot, settle. Gated on the mount-time
+   data-enter flag (components/overlay-motion.ts, useEnterMotion) rather
+   than the live html[data-motion]: changing an element's computed
+   animation-name RESTARTS it, so keying the swap off the live level would
+   replay the entrance on overlays that were already open when Party time
+   was selected. The attribute is fixed at mount, so toggling the level
+   never replays anything. Specificity (0,2,0) still beats the base
+   entrance rules (0,1,0) and loses to the exit rules at the bottom. */
+.nv-slide-over[data-enter="party"] {
+  animation-name: nv-spring-in;
+}
+
+.nv-palette[data-enter="party"] {
+  animation-name: nv-pop-spring;
+}
+
+.nv-about-card[data-enter="party"] {
+  animation-name: nv-pop-spring;
+}
+
+.nv-welcome[data-enter="party"] > * {
+  animation-name: nv-pop-spring;
+}
+
+/* Hover pops: controls lean into the pointer with a spring. */
+html[data-motion="party"] .nv-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.04);
+}
+
+html[data-motion="party"] .nv-theme-card:hover {
+  transform: translateY(-3px) scale(1.03);
+}
+
+/* Transient wiggles: only while the pointer is on them. */
+html[data-motion="party"] .nv-icon-btn:hover:not(:disabled) svg,
+html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
+  animation: nv-wiggle var(--nv-motion-wiggle) var(--nv-motion-ease) infinite;
+}
+
+/* --- exit phase (data-closing) -------------------------------------------
+
+   Appended at the END of the file on purpose: source order after the
+   party section, so the exit rules win every tie against entrance and
+   party rules. Specificity is stacked the same way: `.nv-overlay[...]`
+   (0,2,0) beats the base entrance (0,1,0); `.nv-overlay[data-closing]
+   .nv-slide-over` (0,3,0) beats the party swap (0,2,0).
+
+   The overlay root carries the scrim fade-out; its OWN animationend is
+   what unmounts the element (components/overlay-motion.ts, target check),
+   and every child exit runs on the same duration, so the unmount lands
+   exactly when the last exit frame has played — seamless. The 700ms
+   timeout in the hook is the safety net for engines that never fire
+   animationend (motion "off" zeroes durations but still fires events in
+   Chromium/WebKit/Gecko). */
+
+@keyframes nv-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes nv-slide-out {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes nv-palette-out {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-16px) scale(0.94);
+    opacity: 0;
+  }
+}
+
+.nv-overlay[data-closing] {
+  animation: nv-fade-out var(--nv-motion-duration) ease-in forwards;
+  pointer-events: none;
+}
+
+.nv-overlay[data-closing] .nv-slide-over {
+  animation: nv-slide-out var(--nv-motion-duration) var(--nv-motion-ease) forwards;
+}
+
+.nv-overlay[data-closing] .nv-palette {
+  animation: nv-palette-out var(--nv-motion-duration) var(--nv-motion-ease) forwards;
 }

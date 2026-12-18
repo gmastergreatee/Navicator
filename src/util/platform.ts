@@ -14,6 +14,12 @@ export const isMac =
 /** The platform-correct palette shortcut label (i18n-sourced). */
 export const modShortcut = isMac ? en.shortcuts.paletteMac : en.shortcuts.palette;
 
+/** Platform-correct modifier prefix for menu shortcut labels: "Ctrl+Z" on
+ * Windows/Linux, "⌘Z" on macOS. Display only — bindings are global. */
+export function modKey(key: string): string {
+  return isMac ? `⌘${key}` : `Ctrl+${key}`;
+}
+
 /** Substitute `{shortcut}` placeholders in locale strings. */
 export function withShortcut(text: string): string {
   return text.replace("{shortcut}", modShortcut);

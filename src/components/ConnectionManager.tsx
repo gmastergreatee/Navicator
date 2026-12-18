@@ -17,8 +17,10 @@ import {
   saveConnection,
   testConfig,
   useApp,
+  requestCloseManager,
 } from "../state/store";
 import { Icon } from "./icons";
+import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 
 const DEFAULT_CONFIG: MssqlConfig = {
   engine: "mssql",
@@ -125,6 +127,13 @@ function localErrors(f: FormState): string[] {
 export default function ConnectionManager({ onClose }: { onClose: () => void }) {
   const state = useApp();
   const editing = state.connections.find((c) => c.id === state.editingId) ?? null;
+  // Store-driven exit phase: scrim click / Escape call requestCloseManager,
+  // which keeps the overlay mounted while its exit animation plays; onClose
+  // fires when the animation ends (or after the fallback timeout). Saving
+  // skips the exit entirely — the store hard-closes on success.
+  const { onAnimationEnd } = useOverlayClose(state.managerClosing, onClose);
+  const requestClose = requestCloseManager;
+  const partyEnter = useEnterMotion();
 
   const initial = useMemo<FormState>(() => {
     const base = configToForm(editing ? (editing.config as MssqlConfig) : DEFAULT_CONFIG);
@@ -193,16 +202,22 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   const engines = state.engines;
 
   return (
-    <div className="nv-overlay" onClick={onClose}>
+    <div
+      className="nv-overlay"
+      data-closing={state.managerClosing ? "" : undefined}
+      onClick={requestClose}
+      onAnimationEnd={onAnimationEnd}
+    >
       <div
         className="nv-slide-over"
+        data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label={editing ? t.connections.edit : t.connections.add}
       >
         <header className="nv-slide-head">
           <h2>{editing ? t.connections.edit : t.connections.add}</h2>
-          <button className="nv-icon-btn" onClick={onClose} aria-label={t.settings.close}>
+          <button className="nv-icon-btn" onClick={requestClose} aria-label={t.settings.close}>
             <Icon name="x" />
           </button>
         </header>
@@ -432,7 +447,7 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
                   <span>{t.connections.deleteConfirm}</span>
                   <button
                     className="nv-btn danger sm"
-                    onClick={() => void deleteConnection(editing.id).then(onClose)}
+                    onClick={() => void deleteConnection(editing.id).then(requestClose)}
                   >
                     {t.connections.delete}
                   </button>

@@ -22,6 +22,7 @@ import { resolveTheme, type VariantPref } from "../theme/resolve";
 import {
   applyDensity,
   applyFonts,
+  applyMotion,
   applyTokens,
   currentVariant,
   systemPrefersDark,
@@ -45,6 +46,14 @@ export interface AppState {
   selectedConnectionId: string | null;
   paletteOpen: boolean;
   settingsOpen: boolean;
+  /** About dialog (Help menu). No exit phase in M1 — closes immediately. */
+  aboutOpen: boolean;
+  /** Exit phase of the overlays: while true, `open` stays true so the
+   * element stays mounted and plays its exit animation; `closeX()` finishes
+   * it. `openX()` clears the flag, cancelling an in-flight exit. */
+  managerClosing: boolean;
+  paletteClosing: boolean;
+  settingsClosing: boolean;
   /** Per-connection test feedback, keyed by connection id. */
   testResults: Record<string, ConnectTest | string>;
   busy: boolean;
@@ -65,6 +74,10 @@ const initialState: AppState = {
   selectedConnectionId: null,
   paletteOpen: false,
   settingsOpen: false,
+  aboutOpen: false,
+  managerClosing: false,
+  paletteClosing: false,
+  settingsClosing: false,
   testResults: {},
   busy: false,
 };
@@ -117,6 +130,7 @@ export function applyTheme(state: AppState): void {
   applyTokens(resolved.tokens, resolved.variant);
   applyDensity(state.settings.density);
   applyFonts(state.settings.fonts);
+  applyMotion(state.settings.motion);
 }
 
 /** Start the OS color-scheme listener (once at app start). */
@@ -176,7 +190,9 @@ export async function saveConnection(req: SaveConnectionRequest): Promise<Connec
   try {
     const summary = await api.connectionsSave(req);
     const connections = await api.connectionsList();
-    store.set({ connections, busy: false, editingId: null, managerOpen: false });
+    // Instant hard close on save success (no exit animation — the dialog's
+    // job is done; a closing phase here would replay the scrim fade needlessly).
+    store.set({ connections, busy: false, editingId: null, managerOpen: false, managerClosing: false });
     return summary;
   } catch (e) {
     store.set({ busy: false, testResults: { ...store.getState().testResults, [req.id ?? "new"]: errText(e) } });
@@ -227,27 +243,78 @@ export async function testConfig(req: SaveConnectionRequest): Promise<ConnectTes
 }
 
 export function openManager(editingId: string | null = null): void {
-  store.set({ managerOpen: true, editingId });
+  // Opening clears any in-flight exit: the overlay keeps its element mounted
+  // and re-enters (no replay glitch — the entrance animation is mounted-state,
+  // not re-triggered by this flag flip).
+  store.set({ managerOpen: true, managerClosing: false, editingId });
+}
+
+export function requestCloseManager(): void {
+  const s = store.getState();
+  if (!s.managerOpen || s.managerClosing) return;
+  store.set({ managerClosing: true });
 }
 
 export function closeManager(): void {
-  store.set({ managerOpen: false, editingId: null });
+  store.set({ managerOpen: false, managerClosing: false, editingId: null });
 }
 
 export function openPalette(): void {
-  store.set({ paletteOpen: true });
+  store.set({ paletteOpen: true, paletteClosing: false });
+}
+
+export function requestClosePalette(): void {
+  const s = store.getState();
+  if (!s.paletteOpen || s.paletteClosing) return;
+  store.set({ paletteClosing: true });
 }
 
 export function closePalette(): void {
-  store.set({ paletteOpen: false });
+  store.set({ paletteOpen: false, paletteClosing: false });
 }
 
 export function openSettings(): void {
-  store.set({ settingsOpen: true });
+  store.set({ settingsOpen: true, settingsClosing: false });
+}
+
+export function requestCloseSettings(): void {
+  const s = store.getState();
+  if (!s.settingsOpen || s.settingsClosing) return;
+  store.set({ settingsClosing: true });
 }
 
 export function closeSettings(): void {
-  store.set({ settingsOpen: false });
+  store.set({ settingsOpen: false, settingsClosing: false });
+}
+
+export function openAbout(): void {
+  store.set({ aboutOpen: true });
+}
+
+export function closeAbout(): void {
+  store.set({ aboutOpen: false });
+}
+
+// --- Sidebar collapse ---------------------------------------------------------
+
+/** Effective sidebar collapse state: per-mode user override wins over the
+ * active mode's default. */
+export function selectSidebarCollapsed(state: AppState): boolean {
+  const mode = selectActiveMode(state);
+  const override = state.settings.sidebarCollapsed[mode.id];
+  return override ?? mode.layout.sidebarCollapsed;
+}
+
+/** Toggle the sidebar collapse state for the active mode and persist it as a
+ * per-mode user override (the mode default itself is never mutated). */
+export async function toggleSidebarCollapsed(): Promise<void> {
+  const s = store.getState();
+  const mode = selectActiveMode(s);
+  const effective = selectSidebarCollapsed(s);
+  await persistSettings({
+    ...s.settings,
+    sidebarCollapsed: { ...s.settings.sidebarCollapsed, [mode.id]: !effective },
+  });
 }
 
 export async function setMode(id: string): Promise<void> {
@@ -268,6 +335,11 @@ export async function setThemeVariant(variant: VariantPref): Promise<void> {
 export async function setDensity(density: UiSettings["density"]): Promise<void> {
   const s = store.getState().settings;
   await persistSettings({ ...s, density });
+}
+
+export async function setMotion(motion: UiSettings["motion"]): Promise<void> {
+  const s = store.getState().settings;
+  await persistSettings({ ...s, motion });
 }
 
 export async function setFonts(fonts: UiSettings["fonts"]): Promise<void> {

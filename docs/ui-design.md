@@ -11,9 +11,10 @@ matters twice: better UX, and clean separation from Navicat's trade dress (see
 
 1. **The editor is the product.** The premium experience wins or loses in the
    SQL editor and the results grid. Everything else stays out of the way.
-2. **Calm by default.** Two built-in modes — **Minimal** (chrome-free, focus
-   on content) and **Advanced** (full tooling visible). Custom modes let users
-   save any combination they like. No permanent toolbar spam.
+2. **Calm by default.** Three built-in modes — **Minimal** (chrome-free, focus
+   on content), **Normal** (the everyday default), and **Advanced** (full
+   tooling visible). Custom modes let users save any combination they like.
+   No permanent toolbar spam.
 3. **Customizable beats opinionated.** Layout, density, fonts, and every color
    are settings, not constants — saved as named schemes users can keep and
    switch between.
@@ -30,21 +31,31 @@ matters twice: better UX, and clean separation from Navicat's trade dress (see
 ## UI modes (the "look" presets)
 
 A **mode** is a saved combination of layout + density + feature visibility.
-Two defaults ship in the box; users can save as many custom modes as they want.
+Three defaults ship in the box (Minimal, Normal, Advanced); users can save as
+many custom modes as they want. Two pieces of chrome render in EVERY mode —
+the menu bar (File / Edit / View / Tools / Window / Help) and the thin,
+informational status bar — so nothing essential ever depends on the mode.
 
 ### Minimal (default)
 
 The calm, focus-first mode. Nothing visible that isn't being used.
 
-- Single pane: editor + results only. Sidebar and status bar hidden.
-- Editor takes the full window; results area appears only after running.
-- No status bar; run state shown as a transient progress pill near the Run
-  button (hover to expand details).
+- The connection list starts **collapsed**; a Blender-style edge toggle on the
+  window edge brings it back on demand. The workspace owns the full window.
+- The persistent status bar still renders at the bottom — thin, informational,
+  never hidden in any mode.
 - Command palette (⌘K/Ctrl+K) is the primary navigation — schema tree,
   connections, history, settings all reachable from it.
 - Contextual affordances on hover/selection (toolbar appears when text is
   selected; connection indicator is a subtle dot, tooltip on hover).
 - Density: compact chrome, generous content spacing.
+
+### Normal (everyday default)
+
+The Navicat-style default view, minus the ribbon: connection list visible on
+the left, one calm content area, persistent status bar. No inspector, no
+pinned toolbars, no side panels. Most users will live here; it is also the
+baseline the other modes build on.
 
 ### Advanced (power mode)
 
@@ -60,8 +71,8 @@ Everything visible for heavy daily use.
 
 ### Custom modes
 
-- Users can duplicate either default, tweak anything (layout, visibility,
-  density, fonts, colors), and **save it as a named mode**.
+- Users can duplicate any built-in default, tweak anything (layout,
+  visibility, density, fonts, colors), and **save it as a named mode**.
 - Modes are stored in the local SQLite store (`ui_modes` table, see
   `architecture.md`) and synced across windows via the theme service.
 - Switching modes is instant (one command in the palette, or a toolbar
@@ -165,8 +176,14 @@ Light/dark and all custom themes are just different token values:
 - **Command palette** (Ctrl/⌘+K): fuzzy search over connections, schemas,
   tables, saved queries, history, modes, themes, and every command. The single
   most important navigation surface in Minimal mode.
-- **Status bar** (Advanced mode): connection, database, execution timer, row
-  count, mode indicator. In Minimal mode it collapses to a hover pill.
+- **Status bar** — always visible in EVERY mode: connection, database,
+  execution timer, row count, mode indicator. Thin and informational; it is
+  never mode-dependent chrome.
+- **Menu bar** (File / Edit / View / Tools / Window / Help) — renders in every
+  mode, built from a pure data model: commands derive their enabled/checked
+  state from app state (so behaviour is testable without a DOM), and future
+  milestones register new items in the model, never in the renderer.
+  Not-yet-built features appear disabled from day one.
 
 ## The premium editor experience (M3 focus)
 
@@ -254,6 +271,25 @@ DataGrip/TablePlus-grade intelligence, in a Tauri webview.
   tokens, screen-reader labels on all controls, high-contrast theme, reduced-
   motion option (respects OS preference where available).
 
+## Motion
+
+Four global levels (Settings → Motion), wired through `html[data-motion]`
+and `--nv-motion-*` CSS variables so a single switch scales or zeroes every
+transition and animation in the app:
+
+- **Off** — all motion stopped; also the mapping of the OS
+  `prefers-reduced-motion` hint unless the user picks a louder level.
+- **Normal** — calm ~160ms ease-out transitions, staggered entrances.
+- **Extra Cool** — slower, springy easing with overshoot; bouncier entrances.
+- **Party time** — in the spirit of FL Studio's "Entertain me" animation
+  level: spring-physics entrances, hover pops, transient pointer-triggered
+  wiggles. The fun comes from the interaction itself, not from constant
+  background noise.
+
+Every duration and easing curve derives from the variables, so new
+animations inherit the active level automatically. An explicit Extra/Party
+choice overrides the OS reduced-motion hint; Off/Normal honor it.
+
 ## Settings model
 
 All UI state is one JSON document per scope, stored in SQLite:
@@ -273,7 +309,8 @@ All UI state is one JSON document per scope, stored in SQLite:
     }
   },
   "fonts": { "ui": "…", "editor": "…", "editorSize": 13, "lineHeight": 1.5 },
-  "density": "compact"
+  "density": "compact",
+  "motion": "normal"               // off | normal | extra | party
 }
 ```
 
@@ -301,7 +338,7 @@ and icon set. Navicator differentiates:
 
 - **Original logo** (compass/navigation motif) — not a table/grid glyph.
 - **Lucide icons** (ISC) instead of Navicat's proprietary icon font.
-- **Layout presets** (Minimal/Advanced/custom) instead of a fixed ribbon.
+- **Layout presets** (Minimal/Normal/Advanced/custom) instead of a fixed ribbon.
 - **Token-driven theming** with six+ base palettes instead of one blue theme.
 - Distinct typography and spacing scale; no Navicat-style tab strips or
   toolbar iconography.

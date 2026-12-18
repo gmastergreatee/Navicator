@@ -2,15 +2,21 @@
  * The application shell. Layout is driven entirely by the active UI mode
  * (docs/ui-design.md, "UI modes"):
  *
- * - Minimal: no sidebar, no status bar; the command palette is the primary
- *   navigation surface. A slim titlebar keeps brand + palette affordances.
- * - Advanced: titlebar + sidebar (connections) + workspace + status bar.
+ * - Minimal: connection list (starts collapsed, Blender-style edge toggle)
+ *   + the persistent status bar; the command palette is the primary
+ *   navigation for everything else.
+ * - Normal: Navicat-style default view — sidebar + status bar, calm content.
+ * - Advanced: full tooling — sidebar, status bar, inspector, editor
+ *   toolbar, side panels, welcome cheat sheet.
  *
- * Custom modes reuse this same two-branch structure via their layout flags.
+ * The menu bar and the status bar render in EVERY mode (product decision:
+ * both are thin, informational chrome that never hides). Custom modes reuse
+ * this same structure via their layout flags (they may hide the sidebar).
  */
 
 import { en as t } from "../i18n/en";
 import {
+  closeAbout,
   closeManager,
   closePalette,
   closeSettings,
@@ -19,10 +25,13 @@ import {
   openSettings,
   selectActiveMode,
   selectConnection,
+  selectSidebarCollapsed,
+  toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
 import { modShortcut } from "../util/platform";
 import { Icon } from "./icons";
+import MenuBar from "./MenuBar";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Welcome from "./Welcome";
@@ -30,10 +39,12 @@ import ConnectionDetail from "./ConnectionDetail";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
+import AboutDialog from "./AboutDialog";
 
 export default function AppShell() {
   const state = useApp();
   const mode = selectActiveMode(state);
+  const collapsed = selectSidebarCollapsed(state);
   const selected =
     state.connections.find((c) => c.id === state.selectedConnectionId) ?? null;
 
@@ -73,11 +84,26 @@ export default function AppShell() {
         </div>
       </header>
 
-      <div className="nv-body">
+      <MenuBar />
+
+      <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
         {mode.layout.sidebar && (
-          <aside className="nv-sidebar">
+          <aside className="nv-sidebar" id="nv-connection-list" data-collapsed={collapsed ? "" : undefined}>
             <Sidebar />
           </aside>
+        )}
+
+        {mode.layout.sidebar && (
+          <button
+            className="nv-edge-toggle"
+            onClick={() => void toggleSidebarCollapsed()}
+            title={collapsed ? t.sidebar.expand : t.sidebar.collapse}
+            aria-label={collapsed ? t.sidebar.expand : t.sidebar.collapse}
+            aria-expanded={!collapsed}
+            aria-controls="nv-connection-list"
+          >
+            <Icon name={collapsed ? "chevronRight" : "chevronLeft"} />
+          </button>
         )}
 
         <main
@@ -96,13 +122,15 @@ export default function AppShell() {
         </main>
       </div>
 
-      {mode.layout.statusBar && <StatusBar />}
+      {/* Always visible in every mode — see header comment. */}
+      <StatusBar />
 
       {/* Overlays mount only while open. Escape is handled globally in
           App.tsx (single handler, no per-component listeners). */}
       {state.managerOpen && <ConnectionManager onClose={closeManager} />}
       {state.paletteOpen && <CommandPalette onClose={closePalette} />}
       {state.settingsOpen && <SettingsPanel onClose={closeSettings} />}
+      {state.aboutOpen && <AboutDialog onClose={closeAbout} />}
     </div>
   );
 }

@@ -1,17 +1,21 @@
 /**
- * Empty workspace state. In Minimal mode this is the only navigation
- * surface besides the palette, so it doubles as the mode's affordance hub.
+ * Empty workspace state. The connection list lives in the sidebar in every
+ * mode, so the workspace only offers affordances: new connection, palette,
+ * settings. Advanced mode additionally shows a power-user cheat sheet.
  */
 
 import { en as t } from "../i18n/en";
-import { openManager, openPalette, openSettings, useApp } from "../state/store";
+import { openManager, openPalette, openSettings, selectActiveMode, useApp } from "../state/store";
 import { modShortcut, withShortcut } from "../util/platform";
+import { useEnterMotion } from "./overlay-motion";
 import { Icon } from "./icons";
 
 export default function Welcome() {
   const state = useApp();
+  const mode = selectActiveMode(state);
+  const partyEnter = useEnterMotion();
   return (
-    <div className="nv-welcome">
+    <div className="nv-welcome" data-enter={partyEnter ? "party" : undefined}>
       <div className="nv-welcome-brand">
         <Icon name="compass" size={48} />
         <h1>{t.app.name}</h1>
@@ -36,6 +40,18 @@ export default function Welcome() {
         <p className="nv-muted nv-hint">
           {state.connections.length} {withShortcut(t.connections.countHint)}
         </p>
+      )}
+
+      {mode.layout.welcomeTips && (
+        <aside className="nv-welcome-tips">
+          <h2>{t.welcome.tipsTitle}</h2>
+          <ul>
+            <li>{t.welcome.tipPalette}</li>
+            <li>{t.welcome.tipSidebar}</li>
+            <li>{t.welcome.tipModes}</li>
+            <li>{t.welcome.tipTheme}</li>
+          </ul>
+        </aside>
       )}
     </div>
   );

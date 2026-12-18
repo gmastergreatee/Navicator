@@ -2,6 +2,28 @@
 
 **Status:** 🟨 in progress (code complete; manual acceptance pass pending) · **Depends on:** M0 · **Blocks:** M2–M7
 
+## Progress (2026-12-18)
+
+- **Motion system, menu bar, About dialog, and the full test suite landed:**
+  - Global motion switch (Settings → Off / Normal / Extra Cool / Party time)
+    wired through `html[data-motion]` + `--nv-motion-*` tokens; party mode is
+    interaction-driven delight (mount-time gating prevents re-triggers);
+    exit animations for overlays with a store-driven close handshake and a
+    700 ms hard timeout fallback.
+  - Menu bar (File / Edit / View / Tools / Window / Help) built from a pure
+    data model (`src/menus/model.ts`); About dialog; connection list visible
+    in ALL modes (Minimal starts collapsed via edge toggle); status bar always
+    visible in EVERY mode.
+  - Tests: **14 files / 240 tests green** (was 5/56 at last progress note),
+    including an `App.css` contract test (21 tests) that pins the motion
+    keyframes, duration variables, party swap map, exit-rule ordering, and
+    the cross-file close-timeout contract; jsdom shims (scrollIntoView,
+    AnimationEvent) wired via `test.setupFiles`; `test.css: { include:
+    [/\?raw$/] }` so `?raw` CSS imports survive vitest's stubbing.
+  - `tsc --noEmit` and `vite build` green; live UIA verification confirmed the
+    six menu items, status bar, and theme/motion controls render after a
+    config-triggered reload.
+
 ## Progress (2026-12-17)
 
 - **Tasks 1–7 implemented** (see per-task notes below). Backend: 65/65 Rust
@@ -36,8 +58,8 @@ milestone builds on it.
 1. **Scaffold:** Tauri v2 + React + TS + Vite (create-tauri-app, react-ts
    template). Add ESLint/Prettier, Vitest.
    → **done** (deviation: ESLint/Prettier deferred — not blocking; Vitest
-   installed and executed: 5 suites / 56 tests pass; `tsc --noEmit` +
-   `vite build` green).
+   installed and executed; suite has since grown to 14 files / 240 tests;
+   `tsc --noEmit` + `vite build` green).
 2. **Design tokens & theme engine:** implement the CSS-variable token system
    from [ui-design.md](../ui-design.md) ("Theme tokens" section): all six base
    color themes in dark + light variants, system-follow mode, per-tab and
@@ -46,17 +68,20 @@ milestone builds on it.
    `tauri-plugin-sql` (SQLite) and applied without reload.
    → **done** (deviation: persisted via `rusqlite` directly — same SQLite
    decision, retry log; per-tab override *plumbing* lands with M3 tabs).
-3. **UI modes:** implement the Minimal and Advanced default modes (layout +
+3. **UI modes:** implement the built-in default modes (layout +
    density + feature visibility) and the custom-mode save/switch system from
    [ui-design.md](../ui-design.md) ("UI modes" section). Modes stored in
    SQLite (`ui_modes`), switchable instantly, never losing open tabs.
-   → **done** (tab preservation is moot until M3 adds tabs).
+   → **done** (three built-ins shipped — Minimal, Normal, Advanced — supersedes
+   the earlier two-mode plan; connection list visible in ALL modes, status bar
+   always visible in EVERY mode; tab preservation is moot until M3 adds tabs).
 4. **App shell:** titlebar (custom draggable region), sidebar (connections
-   list + placeholder objects tree, hidden in Minimal), workspace tab bar
-   (tabs as documents), status bar (Advanced; hover pill in Minimal), and the
-   command palette (Ctrl/⌘+K) as the primary navigation surface. Layout
+   list + placeholder objects tree), workspace tab bar (tabs as documents),
+   status bar, menu bar (File/Edit/View/Tools/Window/Help + About dialog), and
+   the command palette (Ctrl/⌘+K) as the primary navigation surface. Layout
    presets with persisted panel sizes.
-   → **partial**: sidebar, status bar (Advanced), command palette done;
+   → **partial**: sidebar (all modes; Minimal collapsed-by-default with edge
+   toggle), status bar (every mode), menu bar + About, command palette done;
    custom titlebar, workspace tab bar and persisted panel sizes deferred
    (M2/M3 — no tabs exist yet).
 5. **Storage layer:** SQLite schema (`connections`, `ui_settings`, `ui_modes`,
@@ -87,7 +112,8 @@ milestone builds on it.
 
 - App launches < 2 s; theme/mode/scheme changes apply instantly and persist
   across restarts.
-- Both default modes (Minimal, Advanced) render correctly; a saved custom mode
+- All three built-in modes (Minimal, Normal, Advanced) render correctly; the
+  status bar and menu bar are present in every mode; a saved custom mode
   restores its full layout/density/theme on switch without losing open tabs.
 - Per-tab and per-window color/font overrides apply and persist; inherited
   values are marked and clearable.

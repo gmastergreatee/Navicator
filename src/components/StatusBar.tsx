@@ -1,8 +1,7 @@
 /**
- * Persistent status bar (Advanced mode + custom modes with
- * `layout.statusBar`). Shows the active mode, the selected connection and
- * readiness. M1 keeps it informational; query/session state arrives with
- * M2/M3.
+ * Persistent status bar — visible in every mode (product decision). Shows
+ * the active mode, the selected connection and readiness. M1 keeps it
+ * informational; query/session state arrives with M2/M3.
  */
 
 import { en as t } from "../i18n/en";

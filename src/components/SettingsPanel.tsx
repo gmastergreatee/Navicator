@@ -16,22 +16,32 @@ import {
   selectActiveMode,
   setDensity,
   setFonts,
+  setMotion,
   setThemeBase,
   setThemeVariant,
   setWindowOverride,
   useApp,
+  requestCloseSettings,
   WINDOW_SCOPE,
 } from "../state/store";
 import { BUILTIN_THEMES, getBuiltinTheme } from "../theme/builtin";
 import { currentVariant } from "../theme/engine";
 import { resolveTheme } from "../theme/resolve";
 import { TOKEN_KEYS } from "../theme/tokens";
+import { toColorInput } from "../util/color";
 import { Icon } from "./icons";
+import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 
 export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const state = useApp();
   const s = state.settings;
   const mode = selectActiveMode(state);
+  // Store-driven exit phase: scrim click / Escape call requestCloseSettings,
+  // which keeps the overlay mounted while its exit animation plays; onClose
+  // fires when the animation ends (or after the fallback timeout).
+  const { onAnimationEnd } = useOverlayClose(state.settingsClosing, onClose);
+  const requestClose = requestCloseSettings;
+  const partyEnter = useEnterMotion();
 
   const [schemeName, setSchemeName] = useState("");
   const [modeName, setModeName] = useState("");
@@ -44,16 +54,22 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const windowOverrides = s.theme.overrides[WINDOW_SCOPE] ?? {};
 
   return (
-    <div className="nv-overlay" onClick={onClose}>
+    <div
+      className="nv-overlay"
+      data-closing={state.settingsClosing ? "" : undefined}
+      onClick={requestClose}
+      onAnimationEnd={onAnimationEnd}
+    >
       <div
         className="nv-slide-over wide"
+        data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label={t.settings.title}
       >
         <header className="nv-slide-head">
           <h2>{t.settings.title}</h2>
-          <button className="nv-icon-btn" onClick={onClose} aria-label={t.settings.close}>
+          <button className="nv-icon-btn" onClick={requestClose} aria-label={t.settings.close}>
             <Icon name="x" />
           </button>
         </header>
@@ -62,58 +78,93 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
           <section>
             <h3>{t.theme.base}</h3>
             <div className="nv-theme-grid">
-              {BUILTIN_THEMES.map((theme) => (
+              {BUILTIN_THEMES.map((theme) => {
+                // Cards preview the ACTIVE variant (light cards under Light,
+                // dark cards under Dark) so the grid matches what clicking
+                // does.
+                const preview = theme[resolved.variant];
+                return (
+                  <button
+                    key={theme.id}
+                    className={
+                      s.theme.base === theme.id ? "nv-theme-card selected" : "nv-theme-card"
+                    }
+                    onClick={() => void setThemeBase(theme.id)}
+                    title={theme.character}
+                  >
+                    <span className="nv-theme-swatch" style={{ background: preview.bg }}>
+                      <span className="nv-theme-dot" style={{ background: preview.accent }} />
+                      <span className="nv-theme-dot" style={{ background: preview.accentHover }} />
+                    </span>
+                    <span>{theme.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="nv-controls-row">
+              <div className="nv-segmented" role="group" aria-label={t.theme.title}>
                 <button
-                  key={theme.id}
-                  className={
-                    s.theme.base === theme.id ? "nv-theme-card selected" : "nv-theme-card"
-                  }
-                  onClick={() => void setThemeBase(theme.id)}
-                  title={theme.character}
+                  className={s.theme.variant === "dark" ? "selected" : ""}
+                  onClick={() => void setThemeVariant("dark")}
                 >
-                  <span className="nv-theme-swatch" style={{ background: theme.dark.bg }}>
-                    <span className="nv-theme-dot" style={{ background: theme.dark.accent }} />
-                    <span className="nv-theme-dot" style={{ background: theme.dark.accentHover }} />
-                  </span>
-                  <span>{theme.name}</span>
+                  <Icon name="moon" /> {t.theme.variantDark}
                 </button>
-              ))}
-            </div>
+                <button
+                  className={s.theme.variant === "light" ? "selected" : ""}
+                  onClick={() => void setThemeVariant("light")}
+                >
+                  <Icon name="sun" /> {t.theme.variantLight}
+                </button>
+                <button
+                  className={s.theme.variant === "system" ? "selected" : ""}
+                  onClick={() => void setThemeVariant("system")}
+                >
+                  <Icon name="monitor" /> {t.theme.variantSystem}
+                </button>
+              </div>
 
-            <div className="nv-segmented" role="group" aria-label={t.theme.title}>
-              <button
-                className={s.theme.variant === "dark" ? "selected" : ""}
-                onClick={() => void setThemeVariant("dark")}
-              >
-                <Icon name="moon" /> {t.theme.variantDark}
-              </button>
-              <button
-                className={s.theme.variant === "light" ? "selected" : ""}
-                onClick={() => void setThemeVariant("light")}
-              >
-                <Icon name="sun" /> {t.theme.variantLight}
-              </button>
-              <button
-                className={s.theme.variant === "system" ? "selected" : ""}
-                onClick={() => void setThemeVariant("system")}
-              >
-                <Icon name="monitor" /> {t.theme.variantSystem}
-              </button>
-            </div>
+              <div className="nv-segmented" role="group" aria-label={t.theme.density}>
+                <button
+                  className={s.density === "compact" ? "selected" : ""}
+                  onClick={() => void setDensity("compact")}
+                >
+                  {t.theme.densityCompact}
+                </button>
+                <button
+                  className={s.density === "comfortable" ? "selected" : ""}
+                  onClick={() => void setDensity("comfortable")}
+                >
+                  {t.theme.densityComfortable}
+                </button>
+              </div>
 
-            <div className="nv-segmented" role="group" aria-label={t.theme.density}>
-              <button
-                className={s.density === "compact" ? "selected" : ""}
-                onClick={() => void setDensity("compact")}
-              >
-                {t.theme.densityCompact}
-              </button>
-              <button
-                className={s.density === "comfortable" ? "selected" : ""}
-                onClick={() => void setDensity("comfortable")}
-              >
-                {t.theme.densityComfortable}
-              </button>
+              <div className="nv-segmented" role="group" aria-label={t.theme.motion}>
+                <button
+                  className={s.motion === "off" ? "selected" : ""}
+                  onClick={() => void setMotion("off")}
+                >
+                  {t.theme.motionOff}
+                </button>
+                <button
+                  className={s.motion === "normal" ? "selected" : ""}
+                  onClick={() => void setMotion("normal")}
+                >
+                  {t.theme.motionNormal}
+                </button>
+                <button
+                  className={s.motion === "extra" ? "selected" : ""}
+                  onClick={() => void setMotion("extra")}
+                >
+                  {t.theme.motionExtra}
+                </button>
+                <button
+                  className={s.motion === "party" ? "selected" : ""}
+                  onClick={() => void setMotion("party")}
+                >
+                  {t.theme.motionParty}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -144,7 +195,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 placeholder={t.theme.schemeName}
               />
               <button
-                className="nv-btn sm"
+                className="nv-btn"
                 disabled={schemeName.trim() === ""}
                 onClick={() => {
                   void saveScheme(schemeName.trim());
@@ -265,7 +316,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 placeholder={t.modes.saveName}
               />
               <button
-                className="nv-btn sm"
+                className="nv-btn"
                 disabled={modeName.trim() === ""}
                 onClick={() => {
                   void saveCustomMode(modeName.trim(), mode);
@@ -279,26 +330,11 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         </div>
 
         <footer className="nv-slide-foot">
-          <button className="nv-btn primary" onClick={onClose}>
+          <button className="nv-btn primary" onClick={requestClose}>
             {t.settings.close}
           </button>
         </footer>
       </div>
     </div>
   );
-}
-
-/**
- * Color inputs only accept #rrggbb. Token values may be rgba(...) or other
- * formats; fall back to the token's hex-ish prefix so editing still works.
- */
-function toColorInput(value: string): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(value.trim());
-  if (m) return `#${m[1]}`;
-  const short = /^#([0-9a-f]{3})$/i.exec(value.trim());
-  if (short) {
-    const h = short[1];
-    return `#${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}`;
-  }
-  return "#808080";
 }

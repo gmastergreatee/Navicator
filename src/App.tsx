@@ -1,18 +1,20 @@
 /**
  * Navicator app root: boots the store (settings + connections + modes),
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
- * (Ctrl+K palette; Escape closes overlays). Layout itself lives in
- * AppShell and is driven by the active UI mode.
+ * (Ctrl+K palette, Ctrl+N new connection; Escape closes overlays). Layout
+ * itself lives in AppShell and is driven by the active UI mode.
  */
 
 import { useEffect } from "react";
 import "./App.css";
 import {
-  closeManager,
-  closePalette,
-  closeSettings,
   loadAll,
+  closeAbout,
+  openManager,
   openPalette,
+  requestCloseManager,
+  requestClosePalette,
+  requestCloseSettings,
   startSystemWatch,
   useApp,
 } from "./state/store";
@@ -35,10 +37,20 @@ export default function App() {
         openPalette();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        openManager(null);
+        return;
+      }
       if (e.key === "Escape") {
-        closePalette();
-        closeSettings();
-        closeManager();
+        // Ask every open overlay to close through its own exit animation
+        // (store-driven closing phase, see components/overlay-motion.ts).
+        // Closed overlays: requestCloseX guards itself — no-op. The About
+        // dialog has no exit phase (M1) — it closes immediately.
+        requestCloseManager();
+        requestClosePalette();
+        requestCloseSettings();
+        closeAbout();
       }
     }
     window.addEventListener("keydown", onKeyDown);

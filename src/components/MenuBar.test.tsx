@@ -1,0 +1,492 @@
+// @vitest-environment jsdom
+/**
+ * MenuBar interaction contract (src/components/MenuBar.tsx). The menu MODEL
+ * is covered in src/menus/model.test.ts; this file tests the renderer:
+ * open/close/toggle, hover-switch only while open, outside-click close,
+ * the full keyboard surface (Alt/F10, arrows, Enter/Space, Escape), cursor
+ * stepping that skips separators and disabled items, checked markers,
+ * shortcut labels, and the live Maximize/Restore label.
+ */
+
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MenuBar from "./MenuBar";
+import { store } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { en } from "../i18n/en";
+import { isWindowMaximized } from "../util/window";
+import { modKey } from "../util/platform";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("../util/window", () => ({
+  closeWindow: vi.fn(),
+  isWindowMaximized: vi.fn(async () => false),
+  minimizeWindow: vi.fn(),
+  reloadWebview: vi.fn(),
+  toggleMaximizeWindow: vi.fn(),
+}));
+
+function resetStore(): void {
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue(undefined);
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: null,
+    paletteOpen: false,
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+  });
+}
+
+function renderBar() {
+  const view = render(<MenuBar />);
+  const bar = view.container.querySelector<HTMLElement>(".nv-menubar")!;
+  return { ...view, bar };
+}
+
+function sectionButton(bar: HTMLElement, label: string): HTMLButtonElement {
+  const btn = [...bar.querySelectorAll<HTMLButtonElement>(".nv-menubar-item")].find(
+    (b) => b.textContent === label,
+  );
+  if (!btn) throw new Error(`section button not found: ${label}`);
+  return btn;
+}
+
+/** Index of the cursor-active menu item (data-active), or -1. */
+function activeItemIndex(container: HTMLElement): number {
+  const items = [...container.querySelectorAll<HTMLElement>(".nv-menu-item")];
+  return items.findIndex((el) => el.hasAttribute("data-active"));
+}
+
+function menuItems(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(".nv-menu-item")];
+}
+
+describe("MenuBar rendering", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  it("renders the six sections in order with i18n labels", () => {
+    const { bar } = renderBar();
+    expect(bar.getAttribute("role")).toBe("menubar");
+    const labels = [...bar.querySelectorAll(".nv-menubar-item")].map((b) => b.textContent);
+    expect(labels).toEqual([
+      en.menu.file,
+      en.menu.edit,
+      en.menu.view,
+      en.menu.tools,
+      en.menu.window,
+      en.menu.help,
+    ]);
+  });
+});
+
+describe("MenuBar mouse interaction", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  it("click opens a section; clicking it again closes it", () => {
+    const { bar, container } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+
+    fireEvent.click(fileBtn);
+    expect(fileBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+    expect(menuItems(container).map((m) => m.querySelector(".nv-menu-label")?.textContent)).toEqual([
+      en.menu.newConnection,
+      en.menu.connectionManager,
+      en.menu.exit,
+    ]);
+
+    fireEvent.click(fileBtn);
+    expect(fileBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("clicking another section while one is open switches to it", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+
+    expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+    expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("false");
+    expect(menuItems(container)[0].querySelector(".nv-menu-label")?.textContent).toBe(
+      en.menu.commandPalette,
+    );
+  });
+
+  it("hovering a section switches ONLY while a dropdown is open", () => {
+    const { bar, container } = renderBar();
+
+    // Nothing open: hovering must not open anything.
+    fireEvent.mouseEnter(sectionButton(bar, en.menu.view));
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+
+    // Open File, then hover Tools -> switches.
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    fireEvent.mouseEnter(sectionButton(bar, en.menu.tools));
+    expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+    expect(menuItems(container)[0].querySelector(".nv-menu-label")?.textContent).toBe(
+      en.menu.commandPalette,
+    );
+
+    // Hovering the ALREADY-open section keeps it open (no flicker/close).
+    fireEvent.mouseEnter(sectionButton(bar, en.menu.tools));
+    expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("mousedown outside the bar closes the open dropdown", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+
+    fireEvent.mouseDown(document.body);
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("mousedown inside the bar does not close via the outside handler", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    fireEvent.mouseDown(bar);
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
+  it("clicking a menu item runs it, closes the dropdown and refocuses the section", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const newItem = menuItems(container)[0];
+    expect(newItem.querySelector(".nv-menu-label")?.textContent).toBe(en.menu.newConnection);
+
+    fireEvent.click(newItem);
+    expect(store.getState().managerOpen).toBe(true); // openManager(null)
+    expect(store.getState().editingId).toBeNull();
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
+  });
+});
+
+describe("MenuBar keyboard interaction", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  it("F10 and Alt focus the first section button", () => {
+    const { bar } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+
+    fireEvent.keyDown(bar, { key: "F10" });
+    expect(document.activeElement).toBe(fileBtn);
+
+    // Blur, then Alt (no modifiers) re-focuses.
+    (document.activeElement as HTMLElement)?.blur();
+    fireEvent.keyDown(bar, { key: "Alt" });
+    expect(document.activeElement).toBe(fileBtn);
+
+    // Alt WITH ctrl/meta is a different shortcut (not menu focus).
+    (document.activeElement as HTMLElement)?.blur();
+    fireEvent.keyDown(bar, { key: "Alt", ctrlKey: true });
+    expect(document.activeElement).not.toBe(fileBtn);
+  });
+
+  it("F10 while a dropdown is open closes it and refocuses the section", () => {
+    const { bar, container } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+    fireEvent.click(fileBtn);
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+
+    fireEvent.keyDown(bar, { key: "F10" });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(fileBtn);
+  });
+
+  it("arrow keys move focus between sections while the bar is closed (wrapping)", () => {
+    const { bar } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+    const editBtn = sectionButton(bar, en.menu.edit);
+    const helpBtn = sectionButton(bar, en.menu.help);
+
+    fireEvent.focus(fileBtn); // sets focusId
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(editBtn);
+
+    fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(fileBtn);
+
+    // Wrapping backwards from the first section lands on the last.
+    fireEvent.focus(fileBtn);
+    fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(helpBtn);
+  });
+
+  it("Enter / ArrowDown / Space open the focused section (or the first one)", () => {
+    const { bar, container } = renderBar();
+    const viewBtn = sectionButton(bar, en.menu.view);
+
+    fireEvent.focus(viewBtn);
+    fireEvent.keyDown(bar, { key: "Enter" });
+    expect(sectionButton(bar, en.menu.view).getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[role="menu"]')).not.toBeNull();
+
+    cleanup();
+    resetStore();
+    const bar2 = renderBar().bar;
+    fireEvent.keyDown(bar2, { key: "ArrowDown" }); // no focusId -> first section
+    expect(sectionButton(bar2, en.menu.file).getAttribute("aria-expanded")).toBe("true");
+
+    cleanup();
+    resetStore();
+    const bar3 = renderBar().bar;
+    fireEvent.keyDown(bar3, { key: " " });
+    expect(sectionButton(bar3, en.menu.file).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("arrow up/down step the cursor, skipping separators and disabled items (wrapping)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
+    // new(0) manager(1) exit(2) — all runnable.
+    expect(activeItemIndex(container)).toBe(0);
+
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    expect(activeItemIndex(container)).toBe(1);
+
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over the separator
+    expect(activeItemIndex(container)).toBe(2);
+
+    fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over the separator
+    expect(activeItemIndex(container)).toBe(1);
+
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
+    expect(activeItemIndex(container)).toBe(0);
+
+    // Wrap: up from the first item lands on the last runnable.
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
+    expect(activeItemIndex(container)).toBe(2);
+  });
+
+  it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    // Tools: palette(0) enabled, test(1) + delete(2) disabled without selection.
+    expect(activeItemIndex(container)).toBe(0);
+
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    expect(activeItemIndex(container)).toBe(0);
+    fireEvent.keyDown(bar, { key: "ArrowUp" });
+    expect(activeItemIndex(container)).toBe(0);
+  });
+
+  it("left/right arrows switch sections while a dropdown is open", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+    expect(menuItems(container)[0].querySelector(".nv-menu-label")?.textContent).toBe(
+      en.menu.commandPalette,
+    );
+
+    fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    expect(sectionButton(bar, en.menu.view).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("Enter and Space run the cursor item, close the menu and refocus the section", () => {
+    const { bar, container } = renderBar();
+    const editBtn = sectionButton(bar, en.menu.edit);
+    fireEvent.click(editBtn);
+    // Edit cursor starts on Preferences (the only runnable item).
+    fireEvent.keyDown(bar, { key: "Enter" });
+    expect(store.getState().settingsOpen).toBe(true); // openSettings()
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(editBtn);
+
+    cleanup();
+    resetStore();
+    const second = renderBar();
+    fireEvent.click(sectionButton(second.bar, en.menu.file));
+    fireEvent.keyDown(second.bar, { key: " " }); // Space runs file.new
+    expect(store.getState().managerOpen).toBe(true);
+    expect(second.container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("Escape closes the dropdown and refocuses the section button", () => {
+    const { bar, container } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+    fireEvent.click(fileBtn);
+
+    fireEvent.keyDown(bar, { key: "Escape" });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(fileBtn);
+  });
+
+  it("Escape while closed is a harmless no-op", () => {
+    const { bar, container } = renderBar();
+    expect(() => fireEvent.keyDown(bar, { key: "Escape" })).not.toThrow();
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("unhandled keys do nothing", () => {
+    const { bar, container } = renderBar();
+    fireEvent.keyDown(bar, { key: "a" });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).not.toBe(sectionButton(bar, en.menu.file));
+  });
+});
+
+describe("MenuBar rendered content", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  it("runs the action wired by the model (File > Connection manager)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const items = menuItems(container);
+    fireEvent.click(items[1]); // file.manager
+    expect(store.getState().managerOpen).toBe(true);
+  });
+
+  it("renders platform-correct shortcut labels", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const shortcuts = [...container.querySelectorAll(".nv-menu-shortcut")].map(
+      (s) => s.textContent,
+    );
+    expect(shortcuts).toContain(modKey("N"));
+  });
+
+  it("Tools items are disabled without a selection and enabled with one", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const testBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.testConnection,
+    )!;
+    const deleteBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    expect((testBtn as HTMLButtonElement).disabled).toBe(true);
+    expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+
+    cleanup();
+    resetStore();
+    store.set({ selectedConnectionId: "c1" });
+    const view = renderBar();
+    fireEvent.click(sectionButton(view.bar, en.menu.tools));
+    const items = menuItems(view.container);
+    const testBtn2 = items.find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.testConnection,
+    )!;
+    expect((testBtn2 as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("View > Connection list checkbox mirrors the effective collapse state", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    const sidebarItem = menuItems(container)[0];
+    // Minimal defaults to collapsed -> the list checkbox is unchecked.
+    expect(sidebarItem.getAttribute("aria-checked")).toBe("false");
+    expect(sidebarItem.querySelector(".nv-menu-check")?.textContent).toBe("");
+
+    cleanup();
+    resetStore();
+    // User expanded it via the per-mode override -> checked, with the mark.
+    store.set({
+      settings: { ...structuredClone(DEFAULT_SETTINGS), sidebarCollapsed: { minimal: false } },
+    });
+    const view = renderBar();
+    fireEvent.click(sectionButton(view.bar, en.menu.view));
+    const sidebarItem2 = menuItems(view.container)[0];
+    expect(sidebarItem2.getAttribute("aria-checked")).toBe("true");
+    expect(sidebarItem2.querySelector(".nv-menu-check")?.textContent).toBe("✓");
+  });
+
+  it("only the active mode item is checked", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    const checked = menuItems(container)
+      .filter((m) => m.getAttribute("aria-checked") === "true")
+      .map((m) => m.querySelector(".nv-menu-label")?.textContent);
+    expect(checked).toEqual([`${en.menu.switchMode}: Minimal`]);
+
+    cleanup();
+    resetStore();
+    store.set({ settings: { ...structuredClone(DEFAULT_SETTINGS), mode: "advanced" } });
+    const view = renderBar();
+    fireEvent.click(sectionButton(view.bar, en.menu.view));
+    const checked2 = menuItems(view.container)
+      .filter((m) => m.getAttribute("aria-checked") === "true")
+      .map((m) => m.querySelector(".nv-menu-label")?.textContent);
+    // Advanced's layout default is sidebarCollapsed: false, so with no user
+    // override the "Connection list" checkbox is checked too (DOM order:
+    // the sidebar item comes first, then the mode items).
+    expect(checked2).toEqual([en.menu.connectionList, `${en.menu.switchMode}: Advanced`]);
+  });
+
+  it("View > Connection list toggle runs toggleSidebarCollapsed", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    fireEvent.click(menuItems(container)[0]);
+    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "settings_set",
+      expect.objectContaining({
+        key: "ui.settings",
+      }),
+    );
+  });
+});
+
+describe("MenuBar window state (live Maximize/Restore label)", () => {
+  beforeEach(resetStore);
+  afterEach(() => {
+    cleanup();
+    vi.mocked(isWindowMaximized).mockResolvedValue(false);
+  });
+
+  it("fetches window state only when the Window menu opens", async () => {
+    const { bar } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(vi.mocked(isWindowMaximized)).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(sectionButton(bar, en.menu.window));
+    });
+    expect(vi.mocked(isWindowMaximized)).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows Maximize when the window is not maximized", async () => {
+    vi.mocked(isWindowMaximized).mockResolvedValue(false);
+    const { bar, container } = renderBar();
+    await act(async () => {
+      fireEvent.click(sectionButton(bar, en.menu.window));
+    });
+    const labels = [...container.querySelectorAll(".nv-menu-label")].map((l) => l.textContent);
+    expect(labels).toContain(en.menu.maximize);
+    expect(labels).not.toContain(en.menu.restore);
+  });
+
+  it("flips to Restore when the window is maximized", async () => {
+    vi.mocked(isWindowMaximized).mockResolvedValue(true);
+    const { bar, container } = renderBar();
+    await act(async () => {
+      fireEvent.click(sectionButton(bar, en.menu.window));
+    });
+    const labels = [...container.querySelectorAll(".nv-menu-label")].map((l) => l.textContent);
+    expect(labels).toContain(en.menu.restore);
+    expect(labels).not.toContain(en.menu.maximize);
+  });
+});
+

@@ -21,6 +21,7 @@ vi.mock("../theme/engine", () => ({
   applyTokens: vi.fn(),
   applyDensity: vi.fn(),
   applyFonts: vi.fn(),
+  applyMotion: vi.fn(),
   systemPrefersDark: () => true,
   watchSystemDark: () => () => undefined,
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
@@ -28,17 +29,35 @@ vi.mock("../theme/engine", () => ({
 
 import type { ConnectionSummary, MssqlConfig } from "../api";
 import { DEFAULT_SETTINGS } from "./settings";
+import { BUILTIN_MODES } from "../theme/modes";
 import {
   WINDOW_SCOPE,
+  applyTheme,
+  closeAbout,
+  closeManager,
+  closePalette,
+  closeSettings,
   deleteConnection,
   loadAll,
+  openAbout,
+  openManager,
+  openPalette,
+  openSettings,
+  requestCloseManager,
+  requestClosePalette,
+  requestCloseSettings,
   saveConnection,
   saveScheme,
   selectConnection,
+  selectSidebarCollapsed,
+  setMode,
+  setMotion,
   setWindowOverride,
   startSystemWatch,
   store,
+  testConfig,
   testConnection,
+  toggleSidebarCollapsed,
 } from "./store";
 
 function mssqlConfig(overrides: Partial<MssqlConfig> = {}): MssqlConfig {
@@ -93,6 +112,10 @@ function resetStore(): void {
     selectedConnectionId: null,
     paletteOpen: false,
     settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
     testResults: {},
     busy: false,
   });
@@ -263,6 +286,57 @@ describe("saveConnection", () => {
     expect(s.busy).toBe(false);
   });
 
+  it("hard-closes instantly on success, cancelling an in-flight exit", async () => {
+    // Mid-exit (scrim clicked, animation still playing): a successful save
+    // must finish the whole close immediately — no second exit phase.
+    store.set({ managerOpen: true, managerClosing: true, editingId: "c1" });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connections_save") return summary("c1", "renamed");
+      if (cmd === "connections_list") return [summary("c1", "renamed")];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await saveConnection({
+      id: "c1",
+      name: "renamed",
+      config: mssqlConfig(),
+      password: null,
+      color: null,
+      note: null,
+    });
+
+    const s = store.getState();
+    expect(s.managerOpen).toBe(false);
+    expect(s.managerClosing).toBe(false);
+    expect(s.editingId).toBeNull();
+    expect(s.busy).toBe(false);
+  });
+
+  it("keeps the manager mounted (exit intact) when the save fails", async () => {
+    store.set({ managerOpen: true, managerClosing: true, editingId: "c1" });
+    invokeMock.mockRejectedValue(new Error("bad config"));
+    let threw = false;
+    try {
+      await saveConnection({
+        id: "c1",
+        name: "x",
+        config: mssqlConfig(),
+        password: null,
+        color: null,
+        note: null,
+      });
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(true);
+    const s = store.getState();
+    expect(s.managerOpen).toBe(true);
+    expect(s.managerClosing).toBe(true);
+    expect(s.editingId).toBe("c1");
+    expect(s.busy).toBe(false);
+    expect(s.testResults["c1"]).toBe("bad config");
+  });
+
   it("records the error under the request id and rethrows", async () => {
     invokeMock.mockRejectedValue(new Error("bad config"));
     let threw = false;
@@ -354,5 +428,335 @@ describe("startSystemWatch", () => {
   it("records the OS dark preference at start", () => {
     startSystemWatch();
     expect(store.getState().prefersDark).toBe(true);
+  });
+});
+
+describe("setMotion", () => {
+  beforeEach(resetStore);
+
+  it("updates state and persists the full settings document", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setMotion("party");
+
+    expect(store.getState().settings.motion).toBe("party");
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({ motion: "party" }),
+    });
+  });
+
+  it("keeps the local change when persistence fails (optimistic update)", async () => {
+    invokeMock.mockRejectedValue(new Error("boom"));
+    await setMotion("off");
+    expect(store.getState().settings.motion).toBe("off");
+  });
+
+  it("applyTheme forwards the current level to the engine", async () => {
+    store.set({ settings: { ...store.getState().settings, motion: "extra" } });
+    applyTheme(store.getState());
+
+    const { applyMotion } = await import("../theme/engine");
+    expect(applyMotion).toHaveBeenCalledWith("extra");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Overlay lifecycle (two-phase store-driven closing)
+// ---------------------------------------------------------------------------
+
+describe("overlay open/close lifecycle", () => {
+  beforeEach(resetStore);
+
+  const overlays = [
+    {
+      name: "manager",
+      open: openManager,
+      requestClose: requestCloseManager,
+      close: closeManager,
+      openFlag: "managerOpen",
+      closingFlag: "managerClosing",
+    },
+    {
+      name: "palette",
+      open: openPalette,
+      requestClose: requestClosePalette,
+      close: closePalette,
+      openFlag: "paletteOpen",
+      closingFlag: "paletteClosing",
+    },
+    {
+      name: "settings",
+      open: openSettings,
+      requestClose: requestCloseSettings,
+      close: closeSettings,
+      openFlag: "settingsOpen",
+      closingFlag: "settingsClosing",
+    },
+  ] as const;
+
+  for (const ov of overlays) {
+    it(`${ov.name}: open sets the open flag and clears any closing flag`, () => {
+      // Reopen during an in-flight exit cancels the exit instead of the
+      // fresh instance closing.
+      store.set({ [ov.openFlag]: true, [ov.closingFlag]: true });
+      ov.open();
+      const s = store.getState();
+      expect(s[ov.openFlag]).toBe(true);
+      expect(s[ov.closingFlag]).toBe(false);
+    });
+
+    it(`${ov.name}: requestClose is a no-op while closed`, () => {
+      ov.requestClose();
+      expect(store.getState()[ov.closingFlag]).toBe(false);
+    });
+
+    it(`${ov.name}: requestClose starts the exit phase without unmounting`, () => {
+      ov.open();
+      ov.requestClose();
+      const s = store.getState();
+      expect(s[ov.openFlag]).toBe(true); // still mounted, playing its exit
+      expect(s[ov.closingFlag]).toBe(true);
+    });
+
+    it(`${ov.name}: requestClose is idempotent while already closing`, () => {
+      ov.open();
+      ov.requestClose();
+      ov.requestClose();
+      ov.requestClose();
+      const s = store.getState();
+      expect(s[ov.openFlag]).toBe(true);
+      expect(s[ov.closingFlag]).toBe(true);
+    });
+
+    it(`${ov.name}: close finishes the phase completely`, () => {
+      ov.open();
+      ov.requestClose();
+      ov.close();
+      const s = store.getState();
+      expect(s[ov.openFlag]).toBe(false);
+      expect(s[ov.closingFlag]).toBe(false);
+    });
+
+    it(`${ov.name}: close on a never-opened overlay stays closed`, () => {
+      ov.close();
+      const s = store.getState();
+      expect(s[ov.openFlag]).toBe(false);
+      expect(s[ov.closingFlag]).toBe(false);
+    });
+  }
+});
+
+describe("manager editing id", () => {
+  beforeEach(resetStore);
+
+  it("openManager(null) opens the new-connection form", () => {
+    openManager(null);
+    expect(store.getState().managerOpen).toBe(true);
+    expect(store.getState().editingId).toBeNull();
+  });
+
+  it("openManager(id) opens the edit form for that connection", () => {
+    openManager("c1");
+    expect(store.getState().managerOpen).toBe(true);
+    expect(store.getState().editingId).toBe("c1");
+  });
+
+  it("closeManager clears the editing id", () => {
+    openManager("c1");
+    closeManager();
+    expect(store.getState().editingId).toBeNull();
+  });
+});
+
+describe("about dialog", () => {
+  beforeEach(resetStore);
+
+  it("openAbout / closeAbout toggle aboutOpen (no exit phase in M1)", () => {
+    openAbout();
+    expect(store.getState().aboutOpen).toBe(true);
+    openAbout(); // idempotent
+    expect(store.getState().aboutOpen).toBe(true);
+    closeAbout();
+    expect(store.getState().aboutOpen).toBe(false);
+    closeAbout(); // idempotent
+    expect(store.getState().aboutOpen).toBe(false);
+  });
+
+  it("about state is independent of the three closing flags", () => {
+    store.set({ managerClosing: true, paletteClosing: true, settingsClosing: true });
+    openAbout();
+    const s = store.getState();
+    expect(s.aboutOpen).toBe(true);
+    expect(s.managerClosing).toBe(true);
+    expect(s.paletteClosing).toBe(true);
+    expect(s.settingsClosing).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sidebar collapse (per-mode override over mode default)
+// ---------------------------------------------------------------------------
+
+describe("selectSidebarCollapsed", () => {
+  beforeEach(resetStore);
+
+  it("falls through to the mode default when no override exists", () => {
+    // Minimal starts collapsed, Normal/Advanced expanded.
+    expect(selectSidebarCollapsed(store.getState())).toBe(true);
+    store.set({ settings: { ...store.getState().settings, mode: "normal" } });
+    expect(selectSidebarCollapsed(store.getState())).toBe(false);
+    store.set({ settings: { ...store.getState().settings, mode: "advanced" } });
+    expect(selectSidebarCollapsed(store.getState())).toBe(false);
+  });
+
+  it("a per-mode override wins over the mode default", () => {
+    store.set({
+      settings: { ...store.getState().settings, sidebarCollapsed: { minimal: false } },
+    });
+    expect(selectSidebarCollapsed(store.getState())).toBe(false);
+
+    store.set({
+      settings: { ...store.getState().settings, mode: "normal", sidebarCollapsed: { normal: true } },
+    });
+    expect(selectSidebarCollapsed(store.getState())).toBe(true);
+  });
+
+  it("overrides for other modes do not leak into the active mode", () => {
+    store.set({
+      settings: { ...store.getState().settings, sidebarCollapsed: { normal: true } },
+    });
+    // Active mode is minimal (default) — its own default (collapsed) applies.
+    expect(selectSidebarCollapsed(store.getState())).toBe(true);
+  });
+
+  it("an unknown active mode id falls back to Minimal (findMode)", () => {
+    store.set({ settings: { ...store.getState().settings, mode: "ghost-mode" } });
+    expect(selectSidebarCollapsed(store.getState())).toBe(true);
+  });
+});
+
+describe("toggleSidebarCollapsed", () => {
+  beforeEach(resetStore);
+
+  it("persists a per-mode override and leaves the mode default intact", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    // Minimal defaults to collapsed (true) -> toggling EXPANDS it, so the
+    // override records the negation: false.
+    await toggleSidebarCollapsed();
+
+    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
+    expect(selectSidebarCollapsed(store.getState())).toBe(false);
+    // The built-in default object was never mutated.
+    expect(BUILTIN_MODES[0].layout.sidebarCollapsed).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({
+        sidebarCollapsed: { minimal: false },
+      }),
+    });
+  });
+
+  it("toggling twice returns to the original state", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await toggleSidebarCollapsed(); // collapsed -> expanded (override false)
+    await toggleSidebarCollapsed(); // expanded -> collapsed (override true)
+    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(true);
+    expect(selectSidebarCollapsed(store.getState())).toBe(true);
+  });
+
+  it("writes only the active mode's key", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    store.set({ settings: { ...store.getState().settings, mode: "advanced" } });
+    await toggleSidebarCollapsed();
+    expect(store.getState().settings.sidebarCollapsed).toEqual({ advanced: true });
+  });
+
+  it("keeps the local change when persistence fails", async () => {
+    invokeMock.mockRejectedValue(new Error("disk full"));
+    await toggleSidebarCollapsed();
+    // persistSettings is optimistic: the override is applied before the
+    // backend write and survives a rejection (next save retries).
+    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
+    expect(selectSidebarCollapsed(store.getState())).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// setMode
+// ---------------------------------------------------------------------------
+
+describe("setMode", () => {
+  beforeEach(resetStore);
+
+  it("applies the mode's own density", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setMode("advanced");
+    expect(store.getState().settings.mode).toBe("advanced");
+    expect(store.getState().settings.density).toBe("comfortable");
+
+    await setMode("minimal");
+    expect(store.getState().settings.mode).toBe("minimal");
+    expect(store.getState().settings.density).toBe("compact");
+  });
+
+  it("an unknown mode id falls back to Minimal's density", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setMode("ghost-mode");
+    // The id is stored as-is (custom modes may appear later); the density
+    // comes from findMode's Minimal fallback.
+    expect(store.getState().settings.mode).toBe("ghost-mode");
+    expect(store.getState().settings.density).toBe(BUILTIN_MODES[0].density);
+  });
+
+  it("persists the merged settings document", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setMode("normal");
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({ mode: "normal", density: "comfortable" }),
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// testConfig (unsaved form test — never touches the connection list)
+// ---------------------------------------------------------------------------
+
+describe("testConfig", () => {
+  beforeEach(resetStore);
+
+  it("returns the result and clears busy without recording it", async () => {
+    invokeMock.mockResolvedValue({ server_version: "MS SQL 2025", latency_ms: 3 });
+    const result = await testConfig({
+      id: null,
+      name: "scratch",
+      config: mssqlConfig(),
+      password: null,
+      color: null,
+      note: null,
+    });
+    expect(result.latency_ms).toBe(3);
+    expect(store.getState().busy).toBe(false);
+    expect(store.getState().testResults).toEqual({});
+    expect(store.getState().connections).toHaveLength(0);
+  });
+
+  it("clears busy on failure and rethrows", async () => {
+    invokeMock.mockRejectedValue(new Error("refused"));
+    let threw = false;
+    try {
+      await testConfig({
+        id: null,
+        name: "scratch",
+        config: mssqlConfig(),
+        password: null,
+        color: null,
+        note: null,
+      });
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(true);
+    expect(store.getState().busy).toBe(false);
   });
 });

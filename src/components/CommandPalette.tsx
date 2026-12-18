@@ -4,7 +4,7 @@
  * connections, modes, themes, and commands; full keyboard operation.
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { en as t } from "../i18n/en";
 import {
   selectModes,
@@ -14,10 +14,12 @@ import {
   useApp,
   openManager,
   openSettings,
+  requestClosePalette,
 } from "../state/store";
 import { BUILTIN_THEMES } from "../theme/builtin";
 import { fuzzyMatch } from "../util/fuzzy";
 import { Icon, type IconName } from "./icons";
+import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 
 interface PaletteItem {
   key: string;
@@ -34,6 +36,12 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Store-driven exit phase: scrim click / Escape call requestClosePalette,
+  // which keeps the overlay mounted while its exit animation plays; onClose
+  // fires when the animation ends (or after the fallback timeout).
+  const { onAnimationEnd } = useOverlayClose(state.paletteClosing, onClose);
+  const requestClose = requestClosePalette;
+  const partyEnter = useEnterMotion();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -114,7 +122,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
 
   function runItem(item: PaletteItem) {
     item.run();
-    onClose();
+    requestClose();
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -134,8 +142,18 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const sections = ["connections", "modes", "themes", "commands"] as const;
 
   return (
-    <div className="nv-overlay palette-overlay" onClick={onClose}>
-      <div className="nv-palette" onClick={(e) => e.stopPropagation()} role="dialog">
+    <div
+      className="nv-overlay palette-overlay"
+      data-closing={state.paletteClosing ? "" : undefined}
+      onClick={requestClose}
+      onAnimationEnd={onAnimationEnd}
+    >
+      <div
+        className="nv-palette"
+        data-enter={partyEnter ? "party" : undefined}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+      >
         <div className="nv-palette-input">
           <Icon name="search" />
           <input
@@ -162,6 +180,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
                       key={item.key}
                       data-palette-index={index}
                       className={index === active ? "nv-palette-item active" : "nv-palette-item"}
+                      style={{ "--i": index } as CSSProperties}
                       onClick={() => runItem(item)}
                       onMouseEnter={() => setActive(index)}
                     >

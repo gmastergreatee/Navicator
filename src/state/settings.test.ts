@@ -107,4 +107,62 @@ describe("mergeSettings", () => {
   it("invalid density falls back to the default", () => {
     expect(mergeSettings({ density: "huge" }).density).toBe(DEFAULT_SETTINGS.density);
   });
+
+  it("every valid motion level round-trips", () => {
+    expect(mergeSettings({ motion: "off" }).motion).toBe("off");
+    expect(mergeSettings({ motion: "normal" }).motion).toBe("normal");
+    expect(mergeSettings({ motion: "extra" }).motion).toBe("extra");
+    expect(mergeSettings({ motion: "party" }).motion).toBe("party");
+  });
+
+  it("missing, invalid, mis-cased and non-string motion fall back to the default", () => {
+    expect(mergeSettings({}).motion).toBe(DEFAULT_SETTINGS.motion);
+    expect(mergeSettings({ motion: "wild" }).motion).toBe(DEFAULT_SETTINGS.motion);
+    expect(mergeSettings({ motion: "NORMAL" }).motion).toBe(DEFAULT_SETTINGS.motion);
+    expect(mergeSettings({ motion: null }).motion).toBe(DEFAULT_SETTINGS.motion);
+    expect(mergeSettings({ motion: 42 }).motion).toBe(DEFAULT_SETTINGS.motion);
+    expect(mergeSettings({ motion: ["party"] }).motion).toBe(DEFAULT_SETTINGS.motion);
+  });
+});
+
+describe("mergeSettings — sidebarCollapsed", () => {
+  it("absent field yields the empty default (mode defaults apply)", () => {
+    expect(mergeSettings({}).sidebarCollapsed).toEqual({});
+    expect(mergeSettings(null).sidebarCollapsed).toEqual({});
+  });
+
+  it("non-object values degrade to the empty default", () => {
+    expect(mergeSettings({ sidebarCollapsed: "yes" }).sidebarCollapsed).toEqual({});
+    expect(mergeSettings({ sidebarCollapsed: 42 }).sidebarCollapsed).toEqual({});
+    expect(mergeSettings({ sidebarCollapsed: null }).sidebarCollapsed).toEqual({});
+    expect(mergeSettings({ sidebarCollapsed: [] }).sidebarCollapsed).toEqual({});
+  });
+
+  it("keeps boolean values, drops non-boolean ones and empty mode ids", () => {
+    const m = mergeSettings({
+      sidebarCollapsed: {
+        minimal: true,
+        normal: false,
+        advanced: "true", // string -> dropped
+        "tab:leak": 1, // number -> dropped
+        "": true, // empty mode id -> dropped
+        ghost: null, // null -> dropped
+        nested: { a: 1 }, // object -> dropped
+      },
+    });
+    expect(m.sidebarCollapsed).toEqual({ minimal: true, normal: false });
+  });
+
+  it("a corrupt record degrades to 'use mode defaults' (never throws)", () => {
+    // The effective state falls through to the mode default for every mode.
+    const m = mergeSettings({ sidebarCollapsed: { minimal: "collapsed?" } });
+    expect(m.sidebarCollapsed).toEqual({});
+  });
+
+  it("the result is a fresh object (no aliasing with DEFAULT_SETTINGS)", () => {
+    const m = mergeSettings({ sidebarCollapsed: { minimal: true } });
+    m.sidebarCollapsed["normal"] = true;
+    expect(DEFAULT_SETTINGS.sidebarCollapsed).toEqual({});
+    expect(m.sidebarCollapsed).toEqual({ minimal: true, normal: true });
+  });
 });

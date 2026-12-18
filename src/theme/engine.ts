@@ -39,6 +39,18 @@ export function applyDensity(density: "compact" | "comfortable"): void {
   document.documentElement.dataset.density = density;
 }
 
+/**
+ * Global motion level (docs/ui-design.md, "Motion"). A data attribute, same
+ * pattern as density: App.css derives every transition/animation duration
+ * and easing from `--nv-motion-*` variables that each level overrides, so
+ * one switch scales (or zeroes) the entire motion system.
+ */
+export type MotionPref = "off" | "normal" | "extra" | "party";
+
+export function applyMotion(motion: MotionPref): void {
+  document.documentElement.dataset.motion = motion;
+}
+
 export function applyFonts(fonts: FontSettings): void {
   const root = document.documentElement.style;
   root.setProperty("--nv-font-ui", fonts.ui);

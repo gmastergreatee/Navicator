@@ -17,6 +17,8 @@ Start here. Everything is split into small, focused files.
 - [Feature inventory](features/navicat-feature-inventory.md) — every known
   Navicat feature, mapped to v1 / v1.x / out of scope
 - [v1 scope](features/v1-scope.md) — implementation approach per v1 feature
+- [Keybinding system](features/keybinding-system.md) — Helix-style chord idea
+  (note only; revisit at M3)
 
 ## Design & architecture
 

@@ -1,6 +1,7 @@
 /**
- * Sidebar (Advanced mode + custom modes with `layout.sidebar`): the
- * connection list. Selection drives the workspace; per-row actions are
+ * Sidebar: the connection list, shown in every built-in mode (connecting
+ * must never depend on the active mode). Custom modes may hide it via
+ * `layout.sidebar`. Selection drives the workspace; per-row actions are
  * test / edit / delete (delete asks for confirmation inline — no modal
  * storms).
  */

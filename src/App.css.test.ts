@@ -1,0 +1,307 @@
+/**
+ * Contract test for src/App.css — the stylesheet IS the motion contract.
+ *
+ * The CSS is not decoration. Every duration derives from the --nv-motion-*
+ * variables so the Settings switch (off | normal | extra | party) scales or
+ * zeroes the whole system from one place; party entrances swap keyframes via
+ * the mount-time data-enter attribute (never replaying overlays that were
+ * already open); exits run `forwards` on the same duration so the
+ * animationend-driven unmount in components/overlay-motion.ts is seamless;
+ * motion "off" hard-stops even the infinite loops. These assertions pin that
+ * contract: a stray hardcoded duration, a renamed keyframe, or a
+ * replay-prone selector must fail here.
+ *
+ * The stylesheet is read through Vite's ?raw loader (the repo has no
+ * @types/node, so no node:fs). Comments are masked before structural checks
+ * so prose can never satisfy a rule — and so the "700ms" mention inside the
+ * exit-phase comment is provably a comment, not a live value.
+ */
+import css from "./App.css?raw";
+import hookSource from "./components/overlay-motion?raw";
+import { describe, expect, it } from "vitest";
+
+const ENTRANCE_KEYFRAMES = [
+  "nv-fade-in",
+  "nv-slide-in",
+  "nv-palette-in",
+  "nv-rise-in",
+  "nv-item-in",
+  "nv-pop-in",
+  "nv-pulse",
+  "nv-wiggle",
+  "nv-spring-in",
+  "nv-pop-spring",
+];
+const EXIT_KEYFRAMES = ["nv-fade-out", "nv-slide-out", "nv-palette-out"];
+const SPRING_EASE = "cubic-bezier\\(0\\.34,\\s*1\\.56,\\s*0\\.64,\\s*1\\)";
+
+/**
+ * Mask every `/* ... *\/` comment to spaces, newlines preserved: assertions
+ * below see only real CSS, and the line structure stays intact for debugging.
+ * (No CSS string in this file contains `/*`, and comments never nest.)
+ */
+function maskComments(source: string): string {
+  let out = "";
+  let inComment = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const pair = source[i] + source[i + 1];
+    if (!inComment && pair === "/*") {
+      inComment = true;
+      out += "  ";
+      i += 1;
+    } else if (inComment && pair === "*/") {
+      inComment = false;
+      out += "  ";
+      i += 1;
+    } else {
+      out += inComment && source[i] !== "\n" ? " " : source[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * Full rule text (selector through the matching close brace). `selectorText`
+ * must be the complete rule-opening line INCLUDING the opening brace, e.g.
+ * `"\n.nv-overlay {"`. The leading newline anchors the match to a top-level
+ * rule start — never a nested or suffixed selector — and the brace keeps the
+ * anchor unique even when another rule shares the selector prefix (e.g. the
+ * hard-stop rule `html[data-motion="off"] *` shares the off block's prefix).
+ * The duplicate check turns any future ambiguity into a loud failure instead
+ * of a silent first-match.
+ */
+function ruleBlock(source: string, selectorText: string): string {
+  const at = source.indexOf(selectorText);
+  if (at === -1) throw new Error(`selector not found: ${selectorText}`);
+  if (source.indexOf(selectorText, at + selectorText.length) !== -1)
+    throw new Error(`ambiguous selector, appears more than once: ${selectorText}`);
+  let depth = 0;
+  for (let i = at + selectorText.length - 1; i < source.length; i += 1) {
+    // the anchor's last character is the rule's opening brace
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(at, i + 1);
+    }
+  }
+  throw new Error(`unbalanced braces after: ${selectorText}`);
+}
+
+const stripped = maskComments(css);
+
+describe("App.css: every raw time token is a variable or a zero literal", () => {
+  it("appears only on --nv-* definitions or as 0ms (comments masked)", () => {
+    const offenders: string[] = [];
+    for (const line of stripped.split("\n")) {
+      const tokens = line.match(/\b\d+(?:ms|s)\b/g);
+      if (tokens === null) continue;
+      for (const token of tokens) {
+        const isNvDefinition = new RegExp(`--nv-[a-z-]+\\s*:\\s*${token}`).test(line);
+        const isZeroLiteral = token === "0ms";
+        if (!isNvDefinition && !isZeroLiteral) offenders.push(line.trim());
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("App.css: motion levels", () => {
+  it("root defines the normal-level defaults everything else scales from", () => {
+    const root = ruleBlock(stripped, "\n:root {");
+    expect(root).toMatch(/--nv-motion-duration:\s*160ms;/);
+    expect(root).toMatch(/--nv-motion-slow:\s*320ms;/);
+    expect(root).toMatch(/--nv-motion-stagger:\s*26ms;/);
+    expect(root).toMatch(/--nv-motion-ease:\s*cubic-bezier\(0\.33,\s*1,\s*0\.68,\s*1\);/);
+    expect(root).toMatch(/--nv-motion-pulse:\s*1400ms;/);
+    expect(root).toMatch(/--nv-motion-wiggle:\s*450ms;/);
+    expect(root).toMatch(
+      /--nv-transition:\s*var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\);/,
+    );
+  });
+
+  it("off zeroes the system", () => {
+    const block = ruleBlock(stripped, '\nhtml[data-motion="off"] {');
+    expect(block).toMatch(/--nv-motion-duration:\s*0ms;/);
+    expect(block).toMatch(/--nv-motion-slow:\s*0ms;/);
+    expect(block).toMatch(/--nv-motion-stagger:\s*0ms;/);
+  });
+
+  it("extra and party slow down, then go springy", () => {
+    const extra = ruleBlock(stripped, '\nhtml[data-motion="extra"] {');
+    expect(extra).toMatch(/--nv-motion-duration:\s*280ms;/);
+    expect(extra).toMatch(/--nv-motion-slow:\s*500ms;/);
+    expect(extra).toMatch(/--nv-motion-stagger:\s*42ms;/);
+    expect(extra).toMatch(new RegExp(`--nv-motion-ease:\\s*${SPRING_EASE};`));
+
+    const party = ruleBlock(stripped, '\nhtml[data-motion="party"] {');
+    expect(party).toMatch(/--nv-motion-duration:\s*220ms;/);
+    expect(party).toMatch(/--nv-motion-slow:\s*420ms;/);
+    expect(party).toMatch(/--nv-motion-stagger:\s*48ms;/);
+    expect(party).toMatch(new RegExp(`--nv-motion-ease:\\s*${SPRING_EASE};`));
+  });
+
+  it("normal has no override block — it lives on the :root defaults", () => {
+    expect(stripped).not.toMatch(/html\[data-motion="normal"\s*\{/);
+  });
+
+  it("off hard-stops everything, including the infinite loops", () => {
+    expect(stripped).toMatch(
+      /html\[data-motion="off"\]\s*\*,\s*html\[data-motion="off"\]\s*\*::before,\s*html\[data-motion="off"\]\s*\*::after\s*\{\s*transition-duration:\s*0ms !important;\s*animation-duration:\s*0ms !important;\s*transition-delay:\s*0ms !important;\s*animation-delay:\s*0ms !important;\s*animation-iteration-count:\s*1 !important;\s*\}/,
+    );
+  });
+
+  it("OS reduce-motion zeroes Off/Normal but yields to explicit Extra/Party", () => {
+    expect(stripped).toMatch(
+      /@media \(prefers-reduced-motion:\s*reduce\)\s*\{\s*html:not\(\[data-motion="extra"\]\):not\(\[data-motion="party"\]\)\s*\*,\s*html:not\(\[data-motion="extra"\]\):not\(\[data-motion="party"\]\)\s*\*::before,\s*html:not\(\[data-motion="extra"\]\):not\(\[data-motion="party"\]\)\s*\*::after\s*\{\s*transition-duration:\s*0ms !important;\s*animation-duration:\s*0ms !important;\s*animation-iteration-count:\s*1 !important;\s*\}\s*\}/,
+    );
+  });
+});
+
+describe("App.css: keyframes and shorthands", () => {
+  it("the keyframe set is exactly ten entrances plus three exits, no duplicates", () => {
+    const names = [...stripped.matchAll(/@keyframes\s+([\w-]+)\s*\{/g)].map((m) => m[1]);
+    expect(names).toHaveLength(ENTRANCE_KEYFRAMES.length + EXIT_KEYFRAMES.length);
+    expect(new Set(names)).toEqual(new Set([...ENTRANCE_KEYFRAMES, ...EXIT_KEYFRAMES]));
+  });
+
+  it("every animation shorthand names a defined keyframe and takes a var duration", () => {
+    // (?<![-\w]) skips custom-property names like --nv-transition.
+    const declarations = [...stripped.matchAll(/(?<![-\w])animation:\s*([^;}]+);/g)].map(
+      (m) => m[1].trim(),
+    );
+    expect(declarations).toHaveLength(15);
+    for (const declaration of declarations) {
+      const [name, duration] = declaration.split(/\s+/);
+      expect([...ENTRANCE_KEYFRAMES, ...EXIT_KEYFRAMES]).toContain(name);
+      expect(duration).toMatch(/^var\(--nv-motion-/);
+    }
+  });
+
+  it("every transition entry takes a var duration", () => {
+    const declarations = [...stripped.matchAll(/(?<![-\w])transition:\s*([^;]+);/g)].map(
+      (m) => m[1],
+    );
+    expect(declarations).toHaveLength(9);
+    for (const declaration of declarations) {
+      for (const entry of declaration.split(",")) {
+        const parts = entry.trim().split(/\s+/);
+        expect(parts.length).toBeGreaterThanOrEqual(2);
+        expect(parts[1]).toMatch(/^var\(--nv-(?:motion-[a-z]+|transition)\)/);
+      }
+    }
+  });
+
+  it("each overlay root and panel carries its entrance animation", () => {
+    expect(ruleBlock(stripped, "\n.nv-overlay {")).toMatch(
+      /animation:\s*nv-fade-in\s+var\(--nv-motion-duration\)/,
+    );
+    expect(ruleBlock(stripped, "\n.nv-about-card {")).toMatch(
+      /animation:\s*nv-pop-in\s+var\(--nv-motion-slow\)/,
+    );
+    expect(ruleBlock(stripped, "\n.nv-slide-over {")).toMatch(
+      /animation:\s*nv-slide-in\s+var\(--nv-motion-slow\)/,
+    );
+    expect(ruleBlock(stripped, "\n.nv-palette {")).toMatch(
+      /animation:\s*nv-palette-in\s+var\(--nv-motion-slow\)/,
+    );
+  });
+});
+
+describe("App.css: party swaps and exit phase", () => {
+  it("exactly four animation-name overrides exist, all gated on data-enter=\"party\"", () => {
+    const rules = [...stripped.matchAll(/([^{}]+)\{\s*animation-name:\s*([\w-]+);\s*\}/g)];
+    expect(rules).toHaveLength(4);
+    const swaps = rules.map((m) => [m[1].trim().replace(/\s+/g, " "), m[2]]);
+    expect(swaps).toEqual([
+      ['.nv-slide-over[data-enter="party"]', "nv-spring-in"],
+      ['.nv-palette[data-enter="party"]', "nv-pop-spring"],
+      ['.nv-about-card[data-enter="party"]', "nv-pop-spring"],
+      ['.nv-welcome[data-enter="party"] > *', "nv-pop-spring"],
+    ]);
+  });
+
+  it("exit rules come after the party swaps so they win every tie", () => {
+    expect(stripped.indexOf(".nv-overlay[data-closing]")).toBeGreaterThan(
+      stripped.indexOf('[data-enter="party"]'),
+    );
+  });
+
+  it("the overlay root exits with nv-fade-out forwards and blocks pointer events", () => {
+    expect(stripped).toMatch(
+      /\.nv-overlay\[data-closing\]\s*\{\s*animation:\s*nv-fade-out\s+var\(--nv-motion-duration\)\s+ease-in\s+forwards;\s*pointer-events:\s*none;\s*\}/,
+    );
+  });
+
+  it("slide-over and palette exit with their own keyframes, forwards", () => {
+    expect(stripped).toMatch(
+      /\.nv-overlay\[data-closing\]\s+\.nv-slide-over\s*\{\s*animation:\s*nv-slide-out\s+var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\)\s+forwards;\s*\}/,
+    );
+    expect(stripped).toMatch(
+      /\.nv-overlay\[data-closing\]\s+\.nv-palette\s*\{\s*animation:\s*nv-palette-out\s+var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\)\s+forwards;\s*\}/,
+    );
+  });
+
+  it("each exit keyframe is referenced by exactly one animation shorthand", () => {
+    for (const name of EXIT_KEYFRAMES) {
+      const uses = [...stripped.matchAll(new RegExp(`(?<![-\\w])animation:\\s*${name}\\b`, "g"))];
+      expect(uses).toHaveLength(1);
+    }
+  });
+});
+
+describe("App.css: sidebar width has one source of truth", () => {
+  it("the root defines --nv-sidebar-w and nothing hardcodes the width", () => {
+    expect(ruleBlock(stripped, "\n:root {")).toMatch(/--nv-sidebar-w:\s*260px;/);
+    expect(stripped).not.toMatch(/width:\s*260px/);
+  });
+
+  it("the rail, its inner wrapper and the edge toggle all ride the variable", () => {
+    const rail = ruleBlock(stripped, "\n.nv-sidebar {");
+    expect(rail).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
+    expect(rail).toMatch(/transition:\s*width\s+var\(--nv-motion-slow\)/);
+    expect(ruleBlock(stripped, "\n.nv-sidebar-inner {")).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
+    const toggle = ruleBlock(stripped, "\n.nv-edge-toggle {");
+    expect(toggle).toMatch(/left:\s*var\(--nv-sidebar-w\);/);
+    expect(toggle).toMatch(/transition:\s*left\s+var\(--nv-motion-slow\)/);
+  });
+
+  it("collapse zeroes the rail width and parks the toggle at the edge", () => {
+    const collapsedRail = ruleBlock(
+      stripped,
+      "\n.nv-body[data-sidebar-collapsed] .nv-sidebar {",
+    );
+    expect(collapsedRail).toMatch(/width:\s*0;/);
+    expect(collapsedRail).toMatch(/border-right-width:\s*0;/);
+    expect(
+      ruleBlock(stripped, "\n.nv-body[data-sidebar-collapsed] .nv-edge-toggle {"),
+    ).toMatch(/left:\s*0;/);
+  });
+
+  it("the other 260px in the file is the palette's max-height, not a width", () => {
+    expect(stripped).toMatch(/max-height:\s*260px/);
+  });
+});
+
+describe("App.css: the exit timeout contract", () => {
+  it("the documented fallback outlives every finite animation and matches the hook", () => {
+    const hookFallback = /EXIT_FALLBACK_MS = (\d+)/.exec(hookSource);
+    expect(hookFallback).not.toBeNull();
+    const fallbackMs = Number(hookFallback?.[1]);
+
+    // The stylesheet documents the same constant — and only in a comment.
+    const documented = /(\d+)ms\s+timeout in the hook/.exec(css);
+    expect(documented).not.toBeNull();
+    expect(Number(documented?.[1])).toBe(fallbackMs);
+    expect(stripped).not.toMatch(/700ms/);
+
+    // Every finite entrance/exit duration across all four levels (the
+    // duration and slow channels; pulse and wiggle are infinite loops)
+    // stays under the fallback, so an overlay whose animationend never
+    // fires still closes on time.
+    const finite = [...stripped.matchAll(/--nv-motion-(?:duration|slow):\s*(\d+)ms;/g)].map(
+      (m) => Number(m[1]),
+    );
+    expect(finite).toHaveLength(8);
+    expect(Math.max(...finite)).toBeLessThan(fallbackMs);
+  });
+});

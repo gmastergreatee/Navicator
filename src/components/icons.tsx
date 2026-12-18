@@ -26,6 +26,7 @@ export type IconName =
   | "layers"
   | "palette"
   | "chevronRight"
+  | "chevronLeft"
   | "command";
 
 /** Lucide-style 24x24 stroke geometry. */
@@ -137,6 +138,7 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   chevronRight: <path d="m9 18 6-6-6-6" />,
+  chevronLeft: <path d="m15 18-6-6 6-6" />,
   command: (
     <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />
   ),
