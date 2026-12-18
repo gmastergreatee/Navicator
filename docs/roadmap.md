@@ -7,7 +7,7 @@ scope, implementation notes, and acceptance criteria.
 |---|---|---|---|
 | M0 | [Driver spike (tiberius)](roadmap/m0-driver-spike.md) | ✅ done — [results](spike-results.md) | Dec 2026 |
 | M1 | [App shell & connection manager](roadmap/m1-app-shell.md) | ✅ done | Jan 2027 |
-| M2 | [Schema browser](roadmap/m2-schema-browser.md) | ⬜ planned | Jan 2027 |
+| M2 | [Schema browser](roadmap/m2-schema-browser.md) | ✅ done | Jan 2027 |
 | M3 | [SQL editor & results grid](roadmap/m3-sql-editor.md) | ⬜ planned | Feb 2027 |
 | M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | ⬜ planned | Feb–Mar 2027 |
 | M5 | [ER diagrams](roadmap/m5-er-diagrams.md) | ⬜ planned | Mar 2027 |

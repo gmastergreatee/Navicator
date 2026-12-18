@@ -9,7 +9,7 @@ matters twice: better UX, and clean separation from Navicat's trade dress (see
 
 ## See it running
 
-Current build (M1 — app shell & connection manager), captured live on Windows:
+Current build (M2 — schema browser), captured live on Windows:
 
 <img src="screenshots/main-window.png" alt="Navicator main window" width="720">
 
@@ -17,6 +17,13 @@ Current build (M1 — app shell & connection manager), captured live on Windows:
 controls, menu bar, the connection list in the sidebar with per-connection
 test/edit/delete actions, connection details, and the always-visible status
 bar.*
+
+<img src="screenshots/m2-schema-tree.png" alt="Schema browser tree" width="720">
+
+*Schema browser in Advanced mode: the selected connection's tree expands
+databases → schemas → objects with lazy loading and per-node refresh/copy
+actions; selecting a node opens the workspace detail pane (catalog metadata +
+lazy DDL viewer).*
 
 Further shots — connection manager, command palette, settings, the light
 theme variant and Minimal mode — are in the [README](../README.md#screenshots)

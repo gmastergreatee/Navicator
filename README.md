@@ -15,6 +15,24 @@ revamped UI you can theme and rearrange.
 selecting a connection shows its details, and the status bar is always
 visible. Borderless titlebar with window controls.
 
+<img src="docs/screenshots/m2-schema-tree.png" alt="Schema browser tree" width="760">
+
+**Schema browser** — lazy-loaded tree: databases, schemas, tables, views,
+procedures, columns, keys and foreign keys, with per-node refresh and copy
+actions. System objects are hidden by default (Settings → Schema).
+
+<img src="docs/screenshots/m2-node-detail.png" alt="Node detail pane" width="760">
+
+**Node detail** — selecting a table shows its catalog metadata (qualified
+name and columns with type, nullability, identity flags) and a lazy DDL
+viewer.
+
+<img src="docs/screenshots/m2-ddl.png" alt="Generated DDL" width="760">
+
+**Generated DDL** — `CREATE TABLE` composed in the driver from live
+introspection: exact types, defaults and PK/unique/FK constraints; copyable
+with one click.
+
 <img src="docs/screenshots/connection-manager.png" alt="Connection manager" width="760">
 
 **Connection manager** — one form for every connection setting: engine,
