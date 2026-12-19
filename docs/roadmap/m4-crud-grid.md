@@ -1,6 +1,6 @@
 # M4 — CRUD data grid
 
-**Status:** ⬜ planned · **Depends on:** M2, M3 (shared grid component) · **Blocks:** —
+**Status:** 🚧 in progress · **Depends on:** M2, M3 (shared grid component) · **Blocks:** —
 
 ## Goal
 
