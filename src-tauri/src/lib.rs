@@ -20,6 +20,9 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // M3 Stage D: native save dialog for CSV export (frontend picks the
+        // path; the backend writer never touches UI).
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             use tauri::Manager;
             // App data dir: %APPDATA%/dev.navicator.app/ (Windows) or

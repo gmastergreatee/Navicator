@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+/**
+ * Result grid contract (src/editor/ResultGrid.tsx): a loading note precedes
+ * windowed rendering from queryPage; NULLs render ghosts; numeric-looking
+ * strings right-align; objects/arrays render as compact JSON; later pages are
+ * fetched on demand with in-flight de-duplication; unfetched windows render
+ * EMPTY cells (never fake NULLs); evicted ids surface the error text; empty
+ * result sets show a no-rows note; changing the result id resets and refetches.
+ * Pure helpers: visibleRange clamps negatives/zero totals and applies
+ * overscan; cellDisplay classifies null/number/boolean/string/structure.
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const queryPageMock = vi.hoisted(() => vi.fn());
+vi.mock("../api", () => ({
+  queryPage: (...a: unknown[]) => queryPageMock(...a),
+}));
+
+import ResultGrid, {
+  cellDisplay,
+  visibleRange,
+  OVERSCAN_ROWS,
+  PAGE_SIZE,
+  ROW_HEIGHT,
+} from "./ResultGrid";
+import type { ColumnMeta, ResultPage } from "../api";
+import { en as t } from "../i18n/en";
+
+const COLS: ColumnMeta[] = [
+  { name: "id", type_tag: "Intn" },
+  { name: "name", type_tag: "Nvarchar" },
+];
+
+function page(rows: unknown[][], totalRows = rows.length): ResultPage {
+  return { columns: COLS, rows, offset: 0, limit: PAGE_SIZE, total_rows: totalRows };
+}
+
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  queryPageMock.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("visibleRange", () => {
+  it("clamps negative scroll and zero totals to an empty/first window", () => {
+    // Negative scrollTop clamps to row 0; overscan below zero is floored.
+    expect(visibleRange(-100, 320, 50)).toEqual({ start: 0, end: 20 });
+    expect(visibleRange(0, 320, 0)).toEqual({ start: 0, end: 0 });
+  });
+
+  it("applies overscan around the first visible row", () => {
+    const r = visibleRange(100 * ROW_HEIGHT, 240, 100000);
+    expect(r.start).toBe(100 - OVERSCAN_ROWS);
+    expect(r.end).toBe(100 + Math.ceil(240 / ROW_HEIGHT) + OVERSCAN_ROWS);
+  });
+
+  it("never exceeds totalRows at the end of the data", () => {
+    const r = visibleRange(99995 * ROW_HEIGHT, 240, 100000);
+    expect(r.end).toBe(100000);
+    expect(r.start).toBeLessThan(100000);
+  });
+
+  it("always renders at least one row for a tiny viewport", () => {
+    const r = visibleRange(0, 5, 3);
+    expect(r.end - r.start).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("cellDisplay", () => {
+  it("marks null and undefined as NULL ghosts", () => {
+    expect(cellDisplay(null)).toEqual({ text: "", isNull: true, numeric: false });
+    expect(cellDisplay(undefined)).toEqual({ text: "", isNull: true, numeric: false });
+  });
+
+  it("right-aligns numbers and numeric strings at full precision", () => {
+    expect(cellDisplay(42)).toEqual({ text: "42", isNull: false, numeric: true });
+    expect(cellDisplay(-3.5).numeric).toBe(true);
+    expect(cellDisplay("1e5").numeric).toBe(true);
+    expect(cellDisplay("007").numeric).toBe(true);
+    // Full-precision strings from the backend stay verbatim.
+    expect(cellDisplay("12345678901234567890.12345")).toEqual({
+      text: "12345678901234567890.12345",
+      isNull: false,
+      numeric: true,
+    });
+  });
+
+  it("rejects near-miss strings", () => {
+    for (const s of ["abc", "1a", "", " 42", "42 ", "--3", "+3", "1.2.3"]) {
+      expect(cellDisplay(s).numeric, JSON.stringify(s)).toBe(false);
+    }
+  });
+
+  it("renders booleans and structures as text/compact JSON", () => {
+    expect(cellDisplay(true)).toEqual({ text: "true", isNull: false, numeric: false });
+    expect(cellDisplay(false).text).toBe("false");
+    expect(cellDisplay({ a: 1 }).text).toBe('{"a":1}');
+    expect(cellDisplay([1, "x"]).text).toBe('[1,"x"]');
+  });
+});
+
+describe("ResultGrid rendering", () => {
+  it("shows a loading note, then the header and windowed rows", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, null]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    expect(view.container.textContent).toContain(t.editor.loadingResults);
+
+    await waitFor(() => expect(queryPageMock).toHaveBeenCalledWith("r1", 0, PAGE_SIZE));
+    await flush();
+
+    const ths = view.container.querySelectorAll(".nv-grid-th");
+    expect(ths).toHaveLength(2);
+    expect(ths[0].textContent).toBe("id");
+    expect(ths[1].getAttribute("title")).toBe("name (Nvarchar)");
+
+    const rows = view.container.querySelectorAll(".nv-grid-row");
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    expect(rows[0].textContent).toContain("1");
+    expect(rows[0].textContent).toContain("a");
+  });
+
+  it("renders NULL ghosts and right-aligns numeric strings", async () => {
+    queryPageMock.mockResolvedValue(page([[42, null], ["7", "text"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2));
+
+    const nulls = view.container.querySelectorAll(".nv-null");
+    expect(nulls).toHaveLength(1);
+    expect(nulls[0].textContent).toBe(t.editor.nullValue);
+
+    const tds = [...view.container.querySelectorAll(".nv-grid-td")];
+    // Row 0: numeric id right-aligned, NULL cell not marked num.
+    expect(tds[0].className).toContain("num");
+    expect(tds[1].className).not.toContain("num");
+    // Row 1: "7" is a numeric string → right-aligned; "text" is not.
+    expect(tds[2].className).toContain("num");
+    expect(tds[3].className).not.toContain("num");
+    expect(tds[3].textContent).toBe("text");
+  });
+
+  it("surfaces the error text for evicted or unknown result ids", async () => {
+    queryPageMock.mockRejectedValue(new Error("result not found (evicted)"));
+    const view = render(<ResultGrid resultId="gone" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-error")).not.toBeNull());
+    expect(view.container.textContent).toContain("result not found (evicted)");
+  });
+
+  it("shows a no-rows note for empty result sets", async () => {
+    queryPageMock.mockResolvedValue(page([], 0));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    expect(view.container.textContent).toContain(t.editor.noRows);
+    expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(0);
+  });
+
+  it("does not page an empty result set on scroll", async () => {
+    queryPageMock.mockResolvedValue(page([], 0));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+
+    const scroller = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+    scroller.scrollTop = 500 * ROW_HEIGHT;
+    fireEvent.scroll(scroller);
+    await flush();
+    // totalRows === 0 short-circuits the fetch path: only the initial page.
+    expect(queryPageMock).toHaveBeenCalledTimes(1);
+    expect(queryPageMock).toHaveBeenCalledWith("r1", 0, PAGE_SIZE);
+  });
+
+  it("resets and refetches when the result id changes", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(queryPageMock).toHaveBeenCalledWith("r1", 0, PAGE_SIZE));
+    await flush();
+
+    queryPageMock.mockClear();
+    view.rerender(<ResultGrid resultId="r2" />);
+    await waitFor(() => expect(queryPageMock).toHaveBeenCalledWith("r2", 0, PAGE_SIZE));
+  });
+});
+
+describe("ResultGrid paging", () => {
+  it("fetches later pages on scroll and de-duplicates in-flight windows", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]], 100000));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+
+    const scroller = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+    // jsdom clientHeight is 0 → viewport falls back to one row. Row 500 lives
+    // in the page window at offset PAGE_SIZE.
+    scroller.scrollTop = 500 * ROW_HEIGHT;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller); // same tick → the pending window must not refetch
+
+    await waitFor(() =>
+      expect(queryPageMock).toHaveBeenCalledWith("r1", PAGE_SIZE, PAGE_SIZE),
+    );
+    const laterCalls = queryPageMock.mock.calls.filter((c) => c[1] === PAGE_SIZE);
+    expect(laterCalls).toHaveLength(1);
+  });
+
+  it("renders unfetched windows as empty cells, never fake NULLs", async () => {
+    // Definite assignment: TS control-flow does not widen closures' writes.
+    let resolveSecond!: (p: ResultPage) => void;
+    queryPageMock.mockImplementation((_id: string, off: number) => {
+      if (off === 0) return Promise.resolve(page([[1, "a"]], 1000));
+      return new Promise<ResultPage>((res) => {
+        resolveSecond = res;
+      });
+    });
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+
+    const scroller = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+    scroller.scrollTop = 600 * ROW_HEIGHT; // rows in the pending page-500 window
+    fireEvent.scroll(scroller);
+    await flush();
+
+    // Rows are windowed but their data has not arrived: empty cells only.
+    expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
+    const tds = [...view.container.querySelectorAll(".nv-grid-td")];
+    expect(tds.length).toBeGreaterThan(0);
+    for (const td of tds) expect(td.textContent).toBe("");
+
+    // Resolving the window fills real values in.
+    const full = Array.from({ length: PAGE_SIZE }, (_, i) => [PAGE_SIZE + i, `row${PAGE_SIZE + i}`]);
+    resolveSecond(page(full, 1000));
+    await flush();
+    expect(view.container.textContent).toContain("row600");
+    expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
+  });
+});

@@ -20,6 +20,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
+const listenMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...a: unknown[]) => listenMock(...a),
+}));
+
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 vi.mock("monaco-editor", () => ({
   editor: {
@@ -45,11 +50,12 @@ vi.mock("../theme/engine", () => ({
 }));
 
 import EditorWorkspace from "./EditorWorkspace";
+import { resetRuns } from "./runs";
 import { resetWorkspace } from "./workspace";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { ConnectionSummary, EditorTab } from "../api";
+import type { ConnectionSummary, EditorTab, ResultPage, RunOutcome } from "../api";
 
 const CONNECTION: ConnectionSummary = {
   id: "conn1",
@@ -136,6 +142,13 @@ let tabRows: EditorTab[] = [];
 let deletedIds: string[] = [];
 let genCounter = 0;
 let listError: Error | null = null;
+// Run-command stubs (M3 Stage D): editor_run can resolve immediately, hold a
+// gate promise, or reject; query_page serves ResultGrid's first-page fetch.
+let runGate: Promise<RunOutcome> | null = null;
+let runResponse: RunOutcome | null = null;
+let runError: Error | null = null;
+let pageResponse: ResultPage | null = null;
+let handlers: Array<(ev: { payload: Record<string, unknown> }) => void> = [];
 
 function row(overrides: Partial<EditorTab> = {}): EditorTab {
   return {
@@ -175,6 +188,20 @@ function installInvoke(): void {
       case "editor_tab_delete":
         deletedIds.push(args.id);
         return undefined;
+      case "editor_run":
+        if (runError !== null) throw runError;
+        if (runGate !== null) return runGate;
+        return runResponse ?? { outcomes: [], connection_discarded: false };
+      case "editor_cancel":
+        return undefined;
+      case "query_page":
+        return pageResponse ?? {
+          columns: [],
+          rows: [],
+          offset: args.offset,
+          limit: args.limit,
+          total_rows: 0,
+        };
       default:
         throw new Error(`unexpected command: ${cmd}`);
     }
@@ -221,10 +248,23 @@ beforeEach(() => {
   deletedIds = [];
   genCounter = 0;
   listError = null;
+  runGate = null;
+  runResponse = null;
+  runError = null;
+  pageResponse = null;
+  handlers = [];
+  listenMock.mockReset();
+  listenMock.mockImplementation(
+    async (_name: string, cb: (ev: { payload: Record<string, unknown> }) => void) => {
+      handlers.push(cb);
+      return vi.fn();
+    },
+  );
   mockCreate.mockReset();
   mockCreate.mockImplementation(() => makeFake());
   installInvoke();
   resetWorkspace();
+  resetRuns();
   resetStore();
 });
 
@@ -431,5 +471,187 @@ describe("view state persistence", () => {
     });
     expect(req.scroll_top).toBe(120);
     expect(view.container.querySelector(".nv-unsaved-dot")).toBeNull();
+  });
+});
+
+describe("run controls (M3 Stage D)", () => {
+  /** Mount, create a fresh tab and type `sql` into it. */
+  async function typedView(sql: string) {
+    const view = await mount();
+    fireEvent.click(view.container.querySelector(".nv-new-tab-btn")!);
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    fakeValue = sql;
+    act(() => {
+      contentListener?.();
+    });
+    await flush();
+    return view;
+  }
+
+  it("disables Run until the active tab has SQL, then runs it", async () => {
+    const view = await mount();
+    fireEvent.click(view.container.querySelector(".nv-new-tab-btn")!);
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+
+    const runBtn = view.container.querySelector(".nv-run-btn") as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(true);
+
+    fakeValue = "SELECT 1";
+    act(() => {
+      contentListener?.();
+    });
+    await flush();
+    expect(runBtn.disabled).toBe(false);
+
+    fireEvent.click(runBtn);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_run", {
+        connectionId: "conn1",
+        sql: "SELECT 1",
+        database: null,
+      }),
+    );
+    // An outcome-less run leaves the results pane hidden.
+    await flush();
+    expect(view.container.querySelector(".nv-results-pane")).toBeNull();
+  });
+
+  it("keeps Run disabled for whitespace-only SQL", async () => {
+    const view = await typedView("  \n\t ");
+    // trim() gates canRun: blank text is not runnable.
+    expect((view.container.querySelector(".nv-run-btn") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows live progress, ignores other connections, and cancels", async () => {
+    let release!: (o: RunOutcome) => void;
+    runGate = new Promise<RunOutcome>((res) => {
+      release = res;
+    });
+    const view = await typedView("WAITFOR DELAY '0:0:30'");
+
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "editor_run",
+        expect.objectContaining({ sql: "WAITFOR DELAY '0:0:30'" }),
+      ),
+    );
+
+    // Run is replaced by the progress readout + Cancel.
+    expect(view.container.querySelector(".nv-run-btn")).toBeNull();
+    const cancelBtn = view.container.querySelector(".nv-cancel-btn") as HTMLButtonElement;
+    expect(cancelBtn).not.toBeNull();
+    expect(view.container.querySelector(".nv-run-progress")?.textContent).toContain("Running…");
+
+    // A progress event for this connection updates the readout.
+    handlers[0]({
+      payload: {
+        connection_id: "conn1",
+        run_id: "run-9",
+        batch_index: 0,
+        batch_count: 2,
+        elapsed_ms: 123,
+      },
+    });
+    await flush();
+    expect(view.container.querySelector(".nv-run-progress")?.textContent).toContain(
+      "Running batch 1 of 2",
+    );
+    expect(view.container.querySelector(".nv-run-progress")?.textContent).toContain("123 ms");
+
+    fireEvent.click(cancelBtn);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_cancel", { runId: "run-9" }),
+    );
+
+    // Events for other connections must not touch this readout.
+    handlers[0]({
+      payload: { connection_id: "other", run_id: "x", batch_index: 1, batch_count: 1, elapsed_ms: 5 },
+    });
+    await flush();
+    expect(view.container.querySelector(".nv-run-progress")?.textContent).toContain(
+      "Running batch 1 of 2",
+    );
+
+    // Completion: a cancelled outcome + discarded session surface in Messages.
+    release({
+      outcomes: [
+        {
+          index: 0,
+          sql: "WAITFOR DELAY '0:0:30'",
+          status: "cancelled",
+          error: null,
+          duration_ms: 30000,
+          row_count: 0,
+          result_ids: [],
+          message: null,
+        },
+      ],
+      connection_discarded: true,
+    });
+    await flush();
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+    expect(view.container.textContent).toContain("Cancelled");
+    expect(view.container.textContent).toContain("Connection discarded");
+  });
+
+  it("shows per-statement result tabs and synthesized messages", async () => {
+    runResponse = {
+      outcomes: [
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 64, row_count: 1, result_ids: ["r1"], message: null },
+        { index: 1, sql: "SELECT 2", status: "ok", error: null, duration_ms: 30, row_count: 1, result_ids: ["r2"], message: null },
+      ],
+      connection_discarded: false,
+    };
+    pageResponse = {
+      columns: [{ name: "x", type_tag: "Intn" }],
+      rows: [[7]],
+      offset: 0,
+      limit: 500,
+      total_rows: 1,
+    };
+    const view = await typedView("SELECT 1\nGO\nSELECT 2");
+
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "editor_run",
+        expect.objectContaining({ sql: "SELECT 1\nGO\nSELECT 2" }),
+      ),
+    );
+    await flush();
+
+    // The results pane appears; Result 1 is auto-selected (Navicat behavior).
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+    const tabTexts = [...view.container.querySelectorAll(".nv-results-tab")].map((b) => b.textContent);
+    expect(tabTexts).toContain("Messages");
+    expect(tabTexts.filter((x) => x === "Result 1" || x === "Result 2")).toHaveLength(2);
+
+    await waitFor(() => expect(view.container.querySelector(".nv-result-grid")).not.toBeNull());
+    await flush();
+    // The grid fetched the first page of r1 and rendered its column header.
+    expect(invokeMock).toHaveBeenCalledWith("query_page", { resultId: "r1", offset: 0, limit: 500 });
+    expect(view.container.querySelector(".nv-grid-th")?.textContent).toBe("x");
+
+    // Messages holds the synthesized per-batch lines.
+    const messagesBtn = [...view.container.querySelectorAll(".nv-results-tab")].find(
+      (b) => b.textContent === "Messages",
+    ) as HTMLButtonElement;
+    fireEvent.click(messagesBtn);
+    await flush();
+    expect(view.container.textContent).toContain("OK — 1 row(s), 64 ms");
+    expect(view.container.textContent).toContain("OK — 1 row(s), 30 ms");
+  });
+
+  it("surfaces a run-level error in Messages", async () => {
+    runError = new Error("use statement failed");
+    const view = await typedView("USE missing\nGO\nSELECT 1");
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("editor_run", expect.anything()));
+    await flush();
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+    expect(view.container.textContent).toContain("use statement failed");
   });
 });

@@ -1,0 +1,249 @@
+/**
+ * Run state store (M3 Stage D, docs/ui-design.md "Results grid").
+ *
+ * Observable container in the workspace.ts style: one execution slot per
+ * connection. `runScript` drives api.editorRun while mirroring
+ * "editor-progress" events into `progress`; the completed `BatchOutcome[]`
+ * feeds two pure derivations — `resultTabsFor` (one tab per result set, in
+ * batch order) and `buildMessages` (the Messages tab: SQL echo + status line
+ * per batch, Navicat-style).
+ */
+
+import { useSyncExternalStore } from "react";
+import { listen } from "@tauri-apps/api/event";
+import type { BatchOutcome, RunProgress } from "../api";
+import { editorCancel, editorRun } from "../api";
+
+export interface RunProgressInfo {
+  batchIndex: number;
+  batchCount: number;
+  elapsedMs: number;
+}
+
+export interface RunState {
+  running: boolean;
+  /** Arrives with the FIRST progress event; enables cancelRun. */
+  runId: string | null;
+  progress: RunProgressInfo | null;
+  /** Outcomes of the most recent finished run (empty while first runs). */
+  outcomes: BatchOutcome[];
+  /** True when a cancel/timeout discarded the editor session mid-run. */
+  connectionDiscarded: boolean;
+  /** Run-level failure (e.g. USE preamble) — batches never started. */
+  error: string | null;
+  /** Monotonic per connection; stale completions/events are ignored. */
+  generation: number;
+}
+
+export interface RunsState {
+  byConnection: Record<string, RunState>;
+}
+
+const initialState: RunsState = { byConnection: {} };
+
+function blankRun(): RunState {
+  return {
+    running: false,
+    runId: null,
+    progress: null,
+    outcomes: [],
+    connectionDiscarded: false,
+    error: null,
+    generation: 0,
+  };
+}
+
+type Listener = () => void;
+
+class RunsStore {
+  private state: RunsState = initialState;
+  private listeners = new Set<Listener>();
+
+  getState = (): RunsState => this.state;
+
+  subscribe = (fn: Listener): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  set(patch: Partial<RunsState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Patch one connection's run state immutably. */
+  patch(connectionId: string, patch: Partial<RunState>): void {
+    const current = this.state.byConnection[connectionId] ?? blankRun();
+    this.set({
+      byConnection: { ...this.state.byConnection, [connectionId]: { ...current, ...patch } },
+    });
+  }
+
+  replaceAll(state: RunsState): void {
+    this.state = state;
+    for (const fn of this.listeners) fn();
+  }
+}
+
+export const runs = new RunsStore();
+
+/** React binding for the run store (same pattern as useEditorWorkspace). */
+export function useRuns(): RunsState {
+  return useSyncExternalStore(runs.subscribe, runs.getState);
+}
+
+/** Run state for a connection; a blank slot when it never ran. */
+export function runStateFor(connectionId: string): RunState {
+  return runs.getState().byConnection[connectionId] ?? blankRun();
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// --- actions -----------------------------------------------------------------
+
+/**
+ * Run `sql` as a GO-separated batch script on the connection's editor
+ * session. One run at a time per connection — a second call while one is
+ * in flight is ignored (the Run button disables too). Progress events are
+ * filtered by connection id so parallel connections never cross wires.
+ */
+export async function runScript(
+  connectionId: string,
+  sql: string,
+  database: string | null,
+): Promise<void> {
+  const current = runStateFor(connectionId);
+  if (current.running) return;
+  const generation = current.generation + 1;
+  runs.patch(connectionId, {
+    running: true,
+    runId: null,
+    progress: null,
+    outcomes: [],
+    connectionDiscarded: false,
+    error: null,
+    generation,
+  });
+
+  let unlisten: (() => void) | null = null;
+  try {
+    unlisten = await listen<RunProgress>("editor-progress", (ev) => {
+      const p = ev.payload;
+      if (p.connection_id !== connectionId) return;
+      const st = runStateFor(connectionId);
+      if (st.generation !== generation || !st.running) return;
+      runs.patch(connectionId, {
+        runId: p.run_id,
+        progress: {
+          batchIndex: p.batch_index,
+          batchCount: p.batch_count,
+          elapsedMs: p.elapsed_ms,
+        },
+      });
+    });
+  } catch {
+    // Event channel unavailable — the run still works; only the live
+    // progress readout degrades.
+  }
+
+  try {
+    const outcome = await editorRun(connectionId, sql, database);
+    if (runStateFor(connectionId).generation !== generation) return; // superseded
+    runs.patch(connectionId, {
+      running: false,
+      outcomes: outcome.outcomes,
+      connectionDiscarded: outcome.connection_discarded,
+      progress: null,
+    });
+  } catch (e) {
+    if (runStateFor(connectionId).generation !== generation) return;
+    runs.patch(connectionId, { running: false, error: errText(e), progress: null });
+  } finally {
+    if (unlisten !== null) unlisten();
+  }
+}
+
+/** Signal the in-flight run to cancel. A rejection means "already done". */
+export async function cancelRun(connectionId: string): Promise<void> {
+  const st = runStateFor(connectionId);
+  if (!st.running || st.runId === null) return;
+  try {
+    await editorCancel(st.runId);
+  } catch {
+    // Already finished between the check and the call — nothing to do.
+  }
+}
+
+/** Test seam: reset all state. */
+export function resetRuns(): void {
+  runs.replaceAll(structuredClone(initialState));
+}
+
+// --- pure derivations ----------------------------------------------------------
+
+/** One results tab per result set, numbered across the whole run in batch
+ *  order (Navicat: "Result 1", "Result 2", …). Error/cancelled batches carry
+ *  no result ids and contribute nothing. */
+export interface ResultTabRef {
+  /** Stable React key: "<batch index>:<result id>". */
+  key: string;
+  outcomeIndex: number;
+  resultId: string;
+  /** 1-based label number across the run. */
+  number: number;
+}
+
+export function resultTabsFor(outcomes: BatchOutcome[]): ResultTabRef[] {
+  const tabs: ResultTabRef[] = [];
+  for (const outcome of outcomes) {
+    for (const resultId of outcome.result_ids) {
+      tabs.push({
+        key: `${outcome.index}:${resultId}`,
+        outcomeIndex: outcome.index,
+        resultId,
+        number: tabs.length + 1,
+      });
+    }
+  }
+  return tabs;
+}
+
+export type MessageKind = "sql" | "ok" | "error" | "cancelled" | "info";
+
+export interface MessageLine {
+  kind: MessageKind;
+  text: string;
+}
+
+/** Human duration: sub-second in ms, otherwise seconds with 3 decimals. */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(3)}s`;
+}
+
+/** Messages tab content: per batch, echo the SQL then one status line —
+ *  OK with row count + duration, the error text, or "Cancelled". A backend
+ *  `message` (server notices) is inserted as an info line when present. */
+export function buildMessages(outcomes: BatchOutcome[]): MessageLine[] {
+  const lines: MessageLine[] = [];
+  for (const outcome of outcomes) {
+    lines.push({ kind: "sql", text: outcome.sql });
+    if (outcome.message !== null && outcome.message.length > 0) {
+      lines.push({ kind: "info", text: outcome.message });
+    }
+    if (outcome.status === "ok") {
+      lines.push({
+        kind: "ok",
+        text: `OK — ${outcome.row_count} row(s), ${formatDuration(outcome.duration_ms)}`,
+      });
+    } else if (outcome.status === "error") {
+      lines.push({ kind: "error", text: outcome.error ?? "Error" });
+    } else {
+      lines.push({ kind: "cancelled", text: "Cancelled" });
+    }
+  }
+  return lines;
+}

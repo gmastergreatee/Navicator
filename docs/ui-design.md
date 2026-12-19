@@ -279,6 +279,34 @@ DataGrip/TablePlus-grade intelligence, in a Tauri webview.
 - Result tabs: each statement in a batch gets its own results tab; a "messages"
   tab shows server messages, notices, and affected-row counts.
 
+**Implemented (M3 Stage D):** the read-only half of the grid ships — windowed
+rendering (`ResultGrid.tsx`: fixed 24px rows, sticky header, overscan, on-demand
+`query_page` windows de-duplicated through an in-flight set; unfetched windows
+render empty cells, never fake NULLs), NULL ghost text, numeric right-alignment
+(the backend sends numerics as full-precision strings), compact-JSON rendering
+for nested values, per-result CSV export via the native save dialog into
+`result_export_csv`, and a `ResultsPane` with a Messages tab (synthesized SQL
+echo + status lines per batch: `OK — N row(s), T`, error text, "Cancelled",
+plus backend notices as info lines) and one "Result N" tab per result set,
+numbered across the whole run in batch order. Run/Cancel live in a fixed
+controls row beside the scrolling tab bar so they never hide behind overflow;
+live progress ("Running batch X of Y · elapsed") replaces Run while a run is
+in flight, filtered per connection and generation-guarded against stale events.
+
+**Navicat Premium 18 reference (observed live):** its Query Editor shows an
+in-window tab with its own toolbar; Run sits under the Query menu; the Results
+pane has Message | Summary | Result N tabs, each result carrying Data | Info
+sub-tabs; grid headers are bold with the first row pre-selected and numerics
+right-aligned; each result tab shows a timestamp tooltip; Messages echo the SQL
+then `> OK` / `> Query Time`. Navicator keeps the same information architecture
+(one results tab per statement + Messages) while differing in execution model
+(GO batches, not per-statement editor tabs) and visual language — see
+"Legal separation from Navicat (trade dress)".
+
+Planned beyond Stage D (M4/M6): column resize/reorder/sort/hide/pin, staged
+cell editing with diff review, copy-as formats, aggregation bar, row-details
+sidebar, Summary tab.
+
 ### Editor quality-of-life
 
 - SQL snippets with `${cursor}` placeholders (M7); snippet library per

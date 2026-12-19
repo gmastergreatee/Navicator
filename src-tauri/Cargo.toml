@@ -54,6 +54,7 @@ tracing = "0.1"
 # a default feature; without it the app degrades to the file backend
 # (docs/internet-retry-log.md #5).
 keyring = { version = "3", optional = true }
+tauri-plugin-dialog = "2.9.0"
 
 [features]
 # OS keyring backend for passwords (retry log #5). Default so normal builds

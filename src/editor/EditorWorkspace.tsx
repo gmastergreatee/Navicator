@@ -18,6 +18,8 @@ import { en as t } from "../i18n/en";
 import { currentVariant } from "../theme/engine";
 import { useApp } from "../state/store";
 import SqlEditor from "./SqlEditor";
+import ResultsPane, { hasRunContent } from "./ResultsPane";
+import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
 import {
   closeTab,
   flushAll,
@@ -68,8 +70,20 @@ function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
   });
 }
 
+/** Live progress readout for the run button area (Navicat-style). */
+function progressText(rs: ReturnType<typeof runStateFor>): string {
+  if (rs.progress !== null) {
+    const batch = t.editor.runningBatch
+      .replace("{a}", String(rs.progress.batchIndex + 1))
+      .replace("{b}", String(rs.progress.batchCount));
+    return `${batch} · ${formatDuration(rs.progress.elapsedMs)}`;
+  }
+  return t.editor.running;
+}
+
 export default function EditorWorkspace({ connection }: { connection: ConnectionSummary }) {
   const ws = useEditorWorkspace();
+  useRuns(); // subscribe to run progress/outcomes
   const app = useApp();
   const dark = currentVariant(app.settings.theme.variant) === "dark";
 
@@ -96,9 +110,14 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const active = activeId !== null ? (ws.tabs[activeId] ?? null) : null;
   const loading = ws.loading[connection.id] === true;
   const loadError = ws.loadError[connection.id] ?? null;
+  const rs = runStateFor(connection.id);
+  const canRun = active !== null && active.sqlText.trim().length > 0 && !rs.running;
 
   return (
     <div className="nv-editor-workspace">
+      {/* Controls row: the tab bar scrolls horizontally on its own so Run/
+          Cancel never hide behind overflowing tabs. */}
+      <div className="nv-editor-controls">
       <div className="nv-tab-bar" role="tablist" aria-label={t.editor.newTab}>
         {tabs.map((tab) => (
           <div
@@ -145,6 +164,39 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           <Icon name="plus" />
         </button>
       </div>
+        <div className="nv-editor-actions">
+          {rs.running ? (
+            <>
+              <span className="nv-run-progress" role="status">
+                {progressText(rs)}
+              </span>
+              <button
+                type="button"
+                className="nv-icon-btn nv-cancel-btn"
+                title={t.editor.cancel}
+                aria-label={t.editor.cancel}
+                onClick={() => void cancelRun(connection.id)}
+              >
+                <Icon name="square" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="nv-icon-btn nv-run-btn"
+              title={t.editor.run}
+              aria-label={t.editor.run}
+              disabled={!canRun}
+              onClick={() => {
+                if (active === null) return;
+                void runScript(connection.id, active.sqlText, connection.config.database ?? null);
+              }}
+            >
+              <Icon name="play" />
+            </button>
+          )}
+        </div>
+      </div>
 
       {loading && <div className="nv-editor-note">{t.editor.loadingTabs}</div>}
       {loadError !== null && (
@@ -170,6 +222,8 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           </button>
         </div>
       ) : null}
+
+      {hasRunContent(connection.id) && <ResultsPane connection={connection} />}
     </div>
   );
 }

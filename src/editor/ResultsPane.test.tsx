@@ -1,0 +1,324 @@
+// @vitest-environment jsdom
+/**
+ * Results pane contract (src/editor/ResultsPane.tsx): Messages synthesizes
+ * SQL echoes + status lines from run outcomes; one tab per result set is
+ * numbered across the whole run and the first is auto-selected when a run
+ * completes (Navicat behavior); while running the pane stays on Messages with
+ * a running line; run-level errors and discarded sessions surface there; an
+ * empty finished run shows "No messages."; CSV export goes save dialog →
+ * resultExportCsv with success/cancel/rejection handling. hasRunContent gates
+ * visibility: running, outcomes or error.
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const resultExportCsvMock = vi.hoisted(() => vi.fn());
+vi.mock("../api", () => ({
+  resultExportCsv: (...a: unknown[]) => resultExportCsvMock(...a),
+}));
+
+const saveMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  save: (...a: unknown[]) => saveMock(...a),
+}));
+
+// Stub the grid: pane tests must not drive queryPage.
+vi.mock("./ResultGrid", () => ({
+  default: (props: { resultId: string }) => (
+    <div data-testid="grid-stub">{props.resultId}</div>
+  ),
+}));
+
+import ResultsPane, { hasRunContent } from "./ResultsPane";
+import { resetRuns, runs } from "./runs";
+import type { RunState } from "./runs";
+import type { BatchOutcome, ConnectionSummary } from "../api";
+import { en as t } from "../i18n/en";
+
+const CONNECTION: ConnectionSummary = {
+  id: "conn1",
+  name: "Local",
+  engine: "mssql",
+  host: "localhost",
+  port: null,
+  database: null,
+  user: null,
+  auth_mode: "windows",
+  tls: true,
+  color: null,
+  note: null,
+  has_password: false,
+  created_at: 0,
+  updated_at: 0,
+  config: {
+    engine: "mssql",
+    version: 1,
+    host: "localhost",
+    port: null,
+    instance: null,
+    database: null,
+    auth: { mode: "windows" },
+    tls: { encrypt: true, trust_cert: true, ca_file: null },
+    transport: { kind: "tcp" },
+    query_timeout_secs: null,
+    application_name: "Navicator",
+  },
+};
+
+const BASE: RunState = {
+  running: false,
+  runId: null,
+  progress: null,
+  outcomes: [],
+  connectionDiscarded: false,
+  error: null,
+  generation: 0,
+};
+
+function seed(patch: Partial<RunState>): void {
+  act(() => {
+    runs.replaceAll({ byConnection: { conn1: { ...BASE, ...patch } } });
+  });
+}
+
+function outcome(index: number, patch: Partial<BatchOutcome> = {}): BatchOutcome {
+  return {
+    index,
+    sql: `SELECT ${index}`,
+    status: "ok",
+    error: null,
+    duration_ms: 10,
+    row_count: 0,
+    result_ids: [],
+    message: null,
+    ...patch,
+  };
+}
+
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  resetRuns();
+  resultExportCsvMock.mockReset();
+  saveMock.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("messages synthesis", () => {
+  it("echoes SQL and renders ok/error/cancelled status lines", () => {
+    seed({
+      generation: 1,
+      outcomes: [
+        outcome(0, { row_count: 2, duration_ms: 1500, message: "DBCC executed." }),
+        outcome(1, { sql: "SELECT bad", status: "error", error: "Invalid column name 'bad'." }),
+        outcome(2, { sql: "WAITFOR DELAY '0:0:30'", status: "cancelled" }),
+      ],
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    const lines = [...view.container.querySelectorAll(".nv-msg-line")].map((l) => l.textContent);
+    expect(lines).toContain("SELECT 0");
+    expect(lines).toContain("DBCC executed."); // backend notice → info line
+    expect(lines).toContain("OK — 2 row(s), 1.500s");
+    expect(lines).toContain("Invalid column name 'bad'.");
+    expect(lines).toContain("Cancelled");
+
+    // Kind classes drive styling hooks.
+    expect(view.container.querySelector(".nv-msg-line.ok")?.textContent).toBe(
+      "OK — 2 row(s), 1.500s",
+    );
+    expect(view.container.querySelector(".nv-msg-line.error")).not.toBeNull();
+    expect(view.container.querySelector(".nv-msg-line.cancelled")).not.toBeNull();
+    expect(view.container.querySelector(".nv-msg-note")).toBeNull();
+  });
+
+  it("shows the run-level error and the discarded notice", () => {
+    seed({ generation: 1, error: "use statement failed", connectionDiscarded: true });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    expect(view.container.querySelector(".nv-msg-line.error")?.textContent).toBe(
+      "use statement failed",
+    );
+    expect(view.container.querySelector(".nv-msg-line.info")?.textContent).toContain(
+      "Connection discarded",
+    );
+    // An error suppresses the empty-run note.
+    expect(view.container.querySelector(".nv-msg-note")).toBeNull();
+  });
+
+  it("shows the empty note for a finished run with nothing to show", () => {
+    seed({ generation: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    expect(view.container.querySelector(".nv-msg-note")?.textContent).toBe(t.editor.noMessages);
+  });
+
+  it("stays on Messages while running, then auto-selects the first result", async () => {
+    seed({ generation: 1, running: true });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    // Running line at the top; no result tabs yet.
+    expect(view.container.querySelector(".nv-msg-line.info")?.textContent).toBe(t.editor.running);
+    expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(1);
+
+    act(() => {
+      runs.patch("conn1", {
+        running: false,
+        outcomes: [outcome(0, { row_count: 1, result_ids: ["r1"] })],
+      });
+    });
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r1"),
+    );
+    const labels = [...view.container.querySelectorAll(".nv-results-tab")].map((b) => b.textContent);
+    expect(labels).toEqual(["Messages", "Result 1"]);
+    expect(view.container.querySelectorAll(".nv-results-tab")[1].getAttribute("aria-selected")).toBe(
+      "true",
+    );
+  });
+});
+
+describe("result tabs", () => {
+  it("numbers result sets across the whole run in batch order", async () => {
+    seed({
+      generation: 2,
+      outcomes: [
+        outcome(0, { row_count: 1, result_ids: ["r1"] }),
+        // An errored batch carries no result ids and contributes nothing.
+        outcome(1, { sql: "SELECT bad", status: "error", error: "boom" }),
+        outcome(2, { row_count: 1, result_ids: ["r2", "r3"] }),
+      ],
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(4));
+    const labels = [...view.container.querySelectorAll(".nv-results-tab")].map((b) => b.textContent);
+    expect(labels).toEqual(["Messages", "Result 1", "Result 2", "Result 3"]);
+    // The first result is auto-selected on completion.
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r1"),
+    );
+  });
+
+  it("selects a later result tab on click and swaps the grid", async () => {
+    seed({
+      generation: 1,
+      outcomes: [outcome(0, { result_ids: ["r1"] }), outcome(1, { result_ids: ["r2"] })],
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r1"),
+    );
+    fireEvent.click(view.container.querySelectorAll(".nv-results-tab")[2]); // "Result 2"
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r2"),
+    );
+  });
+
+  it("moves auto-selection to the newest run's first result", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { result_ids: ["r1"] })] });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r1"),
+    );
+
+    // A second run starts (generation bumps, outcomes cleared): the stale tab
+    // disappears while running — nothing selectable remains.
+    act(() => {
+      runs.patch("conn1", { generation: 2, running: true, outcomes: [], progress: null });
+    });
+    await flush();
+    expect(view.container.querySelector('[data-testid="grid-stub"]')).toBeNull();
+
+    // Completion selects the new run's first result exactly once.
+    act(() => {
+      runs.patch("conn1", {
+        generation: 2,
+        running: false,
+        outcomes: [outcome(0, { result_ids: ["r9"] })],
+      });
+    });
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-testid="grid-stub"]')?.textContent).toBe("r9"),
+    );
+    const labels = [...view.container.querySelectorAll(".nv-results-tab")].map((b) => b.textContent);
+    expect(labels).toEqual(["Messages", "Result 1"]);
+  });
+});
+
+describe("CSV export", () => {
+  async function mountWithResult() {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 3, result_ids: ["r1"] })] });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    await waitFor(() => expect(view.container.querySelector(".nv-export-btn")).not.toBeNull());
+    return view;
+  }
+
+  it("exports through the save dialog and reports the row count", async () => {
+    saveMock.mockResolvedValue("C:\\out\\result-1.csv");
+    resultExportCsvMock.mockResolvedValue(3);
+    const view = await mountWithResult();
+
+    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await waitFor(() =>
+      expect(resultExportCsvMock).toHaveBeenCalledWith("r1", "C:\\out\\result-1.csv"),
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
+        t.editor.exportedRows.replace("{n}", "3"),
+      ),
+    );
+  });
+
+  it("does nothing when the save dialog is cancelled", async () => {
+    saveMock.mockResolvedValue(null);
+    const view = await mountWithResult();
+
+    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await flush();
+    expect(resultExportCsvMock).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".nv-export-status")).toBeNull();
+  });
+
+  it("surfaces a dialog failure", async () => {
+    saveMock.mockRejectedValue(new Error("dialog blew up"));
+    const view = await mountWithResult();
+
+    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")?.textContent).toBe("dialog blew up"),
+    );
+  });
+
+  it("surfaces an export command failure", async () => {
+    saveMock.mockResolvedValue("C:\\out\\result-1.csv");
+    resultExportCsvMock.mockRejectedValue(new Error("disk full"));
+    const view = await mountWithResult();
+
+    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")?.textContent).toBe("disk full"),
+    );
+  });
+});
+
+describe("hasRunContent", () => {
+  it("is false for a never-run connection and true for running/outcomes/error", () => {
+    expect(hasRunContent("conn1")).toBe(false);
+    seed({ running: true });
+    expect(hasRunContent("conn1")).toBe(true);
+    seed({ generation: 1, outcomes: [outcome(0)] });
+    expect(hasRunContent("conn1")).toBe(true);
+    seed({ generation: 2, error: "boom" });
+    expect(hasRunContent("conn1")).toBe(true);
+    // Clean slate again: the pane hides.
+    seed({ generation: 3 });
+    expect(hasRunContent("conn1")).toBe(false);
+    expect(hasRunContent("other")).toBe(false);
+  });
+});
