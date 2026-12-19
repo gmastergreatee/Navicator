@@ -231,7 +231,12 @@ fn map_editor_tab_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EditorTab> {
         row.get::<_, Option<i64>>(9)?,
     ) {
         (Some(start_line), Some(start_col), Some(end_line), Some(end_col)) => {
-            Some(EditorSelection { start_line, start_col, end_line, end_col })
+            Some(EditorSelection {
+                start_line,
+                start_col,
+                end_line,
+                end_col,
+            })
         }
         _ => None,
     };
@@ -240,7 +245,10 @@ fn map_editor_tab_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EditorTab> {
         connection_id: row.get(1)?,
         name: row.get(2)?,
         sql_text: row.get(3)?,
-        cursor: EditorCursor { line: row.get(4)?, col: row.get(5)? },
+        cursor: EditorCursor {
+            line: row.get(4)?,
+            col: row.get(5)?,
+        },
         selection,
         scroll_top: row.get(10)?,
         created_at: row.get(11)?,
@@ -286,21 +294,31 @@ impl Storage {
         conn.execute_batch(SCHEMA_SQL)?;
         // Record the schema version (future migrations read this).
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Self { conn: Mutex::new(conn), secrets })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            secrets,
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     // -- connections ---------------------------------------------------------
 
     /// Create or update a connection. The config is validated server-side
     /// (all errors reported at once) even though the UI validates too.
-    pub fn save_connection(&self, req: &SaveConnectionRequest) -> Result<ConnectionSummary, StorageError> {
+    pub fn save_connection(
+        &self,
+        req: &SaveConnectionRequest,
+    ) -> Result<ConnectionSummary, StorageError> {
         let name = req.name.trim();
         if name.is_empty() {
-            return Err(StorageError::Invalid("connection name must not be empty".into()));
+            return Err(StorageError::Invalid(
+                "connection name must not be empty".into(),
+            ));
         }
         req.config.validate().map_err(StorageError::Config)?;
 
@@ -318,7 +336,10 @@ impl Storage {
         // Secrets: SQL auth stores the supplied password (None keeps the
         // existing secret); Windows auth drops any stale secret.
         match &req.config {
-            ConnectionConfig::Mssql { auth: MssqlAuth::SqlServer { .. }, .. } => {
+            ConnectionConfig::Mssql {
+                auth: MssqlAuth::SqlServer { .. },
+                ..
+            } => {
                 if let Some(pw) = &req.password {
                     self.secrets.set(&secret_key_for(&id), pw)?;
                 }
@@ -374,9 +395,8 @@ impl Storage {
     /// All connections, ordered by name (case-insensitive), then id.
     pub fn list_connections(&self) -> Result<Vec<ConnectionSummary>, StorageError> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id FROM connections ORDER BY name COLLATE NOCASE, id",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM connections ORDER BY name COLLATE NOCASE, id")?;
         let ids: Vec<String> = stmt
             .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -410,7 +430,10 @@ impl Storage {
     /// secret and any persisted editor tabs for that connection.
     pub fn delete_connection(&self, id: &str) -> Result<(), StorageError> {
         let conn = self.lock();
-        conn.execute("DELETE FROM editor_tabs WHERE connection_id = ?1", params![id])?;
+        conn.execute(
+            "DELETE FROM editor_tabs WHERE connection_id = ?1",
+            params![id],
+        )?;
         conn.execute("DELETE FROM connections WHERE id = ?1", params![id])?;
         drop(conn);
         self.secrets.delete(&secret_key_for(id))
@@ -448,7 +471,10 @@ impl Storage {
         // Re-inject the password (SQL auth only).
         let key = secret_key_for(&id);
         let mut has_password = false;
-        if let ConnectionConfig::Mssql { auth: MssqlAuth::SqlServer { password, .. }, .. } = &mut config
+        if let ConnectionConfig::Mssql {
+            auth: MssqlAuth::SqlServer { password, .. },
+            ..
+        } = &mut config
         {
             match self.secrets.get(&key) {
                 Ok(Some(pw)) => {
@@ -484,7 +510,9 @@ impl Storage {
     pub fn setting_set(&self, key: &str, value: &serde_json::Value) -> Result<(), StorageError> {
         let key = key.trim();
         if key.is_empty() {
-            return Err(StorageError::Invalid("setting key must not be empty".into()));
+            return Err(StorageError::Invalid(
+                "setting key must not be empty".into(),
+            ));
         }
         let conn = self.lock();
         conn.execute(
@@ -511,7 +539,10 @@ impl Storage {
     /// Idempotent: unknown keys are not an error.
     pub fn setting_delete(&self, key: &str) -> Result<(), StorageError> {
         let conn = self.lock();
-        conn.execute("DELETE FROM ui_settings WHERE key = ?1", params![key.trim()])?;
+        conn.execute(
+            "DELETE FROM ui_settings WHERE key = ?1",
+            params![key.trim()],
+        )?;
         Ok(())
     }
 
@@ -526,7 +557,10 @@ impl Storage {
         let mut out = Vec::new();
         for row in rows {
             let (key, text) = row?;
-            out.push(SettingEntry { key, value: serde_json::from_str(&text)? });
+            out.push(SettingEntry {
+                key,
+                value: serde_json::from_str(&text)?,
+            });
         }
         Ok(out)
     }
@@ -663,7 +697,13 @@ impl Storage {
                 params![id],
                 |row| row.get(0),
             )?;
-            Ok(UiMode { id, name: name.to_owned(), mode: req.mode.clone(), version, created_at })
+            Ok(UiMode {
+                id,
+                name: name.to_owned(),
+                mode: req.mode.clone(),
+                version,
+                created_at,
+            })
         }
     }
 
@@ -708,11 +748,25 @@ impl Storage {
 
 /// Derived display columns for the connections table (architecture schema):
 /// `(host, port, database, user, auth_mode, tls)`.
-type DisplayColumns = (Option<String>, Option<i64>, Option<String>, Option<String>, &'static str, bool);
+type DisplayColumns = (
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    &'static str,
+    bool,
+);
 
 fn derive_columns(cfg: &ConnectionConfig) -> DisplayColumns {
     match cfg {
-        ConnectionConfig::Mssql { host, port, database, auth, tls, .. } => {
+        ConnectionConfig::Mssql {
+            host,
+            port,
+            database,
+            auth,
+            tls,
+            ..
+        } => {
             let (user, auth_mode) = match auth {
                 MssqlAuth::SqlServer { user, .. } => (Some(user.clone()), "sql"),
                 MssqlAuth::Windows => (None, "windows"),
@@ -733,7 +787,11 @@ fn derive_columns(cfg: &ConnectionConfig) -> DisplayColumns {
 /// the only place a password ever lives (architecture.md security model).
 fn config_json_for_storage(cfg: &ConnectionConfig) -> String {
     let mut stored = cfg.clone();
-    if let ConnectionConfig::Mssql { auth: MssqlAuth::SqlServer { password, .. }, .. } = &mut stored {
+    if let ConnectionConfig::Mssql {
+        auth: MssqlAuth::SqlServer { password, .. },
+        ..
+    } = &mut stored
+    {
         *password = String::new();
     }
     serde_json::to_string(&stored).expect("ConnectionConfig always serializes")
@@ -753,10 +811,8 @@ mod tests {
         fn new(tag: &str) -> Self {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "navicator-db-{tag}-{}-{n}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("navicator-db-{tag}-{}-{n}", std::process::id()));
             fs::create_dir_all(&path).expect("create temp dir");
             Self(path)
         }
@@ -781,7 +837,10 @@ mod tests {
             port: Some(1433),
             instance: None,
             database: Some("master".into()),
-            auth: MssqlAuth::SqlServer { user: "sa".into(), password: "stored-in-secret".into() },
+            auth: MssqlAuth::SqlServer {
+                user: "sa".into(),
+                password: "stored-in-secret".into(),
+            },
             tls: MssqlTls::default(),
             transport: Transport::Tcp,
             query_timeout_secs: None,
@@ -789,7 +848,12 @@ mod tests {
         }
     }
 
-    fn save_req(id: Option<&str>, name: &str, cfg: &ConnectionConfig, password: Option<&str>) -> SaveConnectionRequest {
+    fn save_req(
+        id: Option<&str>,
+        name: &str,
+        cfg: &ConnectionConfig,
+        password: Option<&str>,
+    ) -> SaveConnectionRequest {
         SaveConnectionRequest {
             id: id.map(str::to_owned),
             name: name.into(),
@@ -821,7 +885,10 @@ mod tests {
         assert!(summary.created_at > 0 && summary.updated_at > 0);
         // Password re-injected into the returned config.
         match &summary.config {
-            ConnectionConfig::Mssql { auth: MssqlAuth::SqlServer { password, .. }, .. } => {
+            ConnectionConfig::Mssql {
+                auth: MssqlAuth::SqlServer { password, .. },
+                ..
+            } => {
                 assert_eq!(password, "pw");
             }
             _ => panic!("expected mssql variant"),
@@ -846,11 +913,17 @@ mod tests {
         let json: String = conn
             .query_row("SELECT config_json FROM connections", [], |r| r.get(0))
             .expect("row");
-        assert!(json.contains(r#""password":""#), "password leaked into DB: {json}");
+        assert!(
+            json.contains(r#""password":""#),
+            "password leaked into DB: {json}"
+        );
         assert!(!json.contains("s3cret"), "password leaked into DB: {json}");
 
         // And it does live in the secret store.
-        let secret = storage.secrets.get(&secret_key_for(&summary.id)).expect("secret");
+        let secret = storage
+            .secrets
+            .get(&secret_key_for(&summary.id))
+            .expect("secret");
         assert_eq!(secret.as_deref(), Some("s3cret"));
     }
 
@@ -869,13 +942,19 @@ mod tests {
         // Direct destructuring: single-variant enum makes the pattern
         // irrefutable (same trick as in types.rs tests).
         let ConnectionConfig::Mssql { auth, .. } = &mut cfg;
-        *auth = MssqlAuth::SqlServer { user: "sa".into(), password: String::new() };
+        *auth = MssqlAuth::SqlServer {
+            user: "sa".into(),
+            password: String::new(),
+        };
         let second = storage
             .save_connection(&save_req(Some(&id), "c-renamed", &cfg, None))
             .expect("update");
         assert_eq!(second.id, id);
         assert_eq!(second.name, "c-renamed");
-        assert_eq!(second.created_at, first.created_at, "created_at preserved on update");
+        assert_eq!(
+            second.created_at, first.created_at,
+            "created_at preserved on update"
+        );
         assert!(second.updated_at >= first.updated_at);
         assert!(second.has_password);
 
@@ -914,7 +993,13 @@ mod tests {
         assert_eq!(second.auth_mode, "windows");
         assert!(!second.has_password);
         assert_eq!(second.user, None);
-        assert_eq!(storage.secrets.get(&secret_key_for(&first.id)).expect("get"), None);
+        assert_eq!(
+            storage
+                .secrets
+                .get(&secret_key_for(&first.id))
+                .expect("get"),
+            None
+        );
     }
 
     #[test]
@@ -925,9 +1010,17 @@ mod tests {
             .expect("save");
         storage.delete_connection(&summary.id).expect("delete");
         assert!(storage.list_connections().expect("list").is_empty());
-        assert_eq!(storage.secrets.get(&secret_key_for(&summary.id)).expect("get"), None);
+        assert_eq!(
+            storage
+                .secrets
+                .get(&secret_key_for(&summary.id))
+                .expect("get"),
+            None
+        );
         // Unknown id: no error.
-        storage.delete_connection("does-not-exist").expect("idempotent");
+        storage
+            .delete_connection("does-not-exist")
+            .expect("idempotent");
     }
 
     #[test]
@@ -939,7 +1032,10 @@ mod tests {
             port: Some(0),                      // out of range
             instance: None,
             database: None,
-            auth: MssqlAuth::SqlServer { user: " ".into(), password: String::new() },
+            auth: MssqlAuth::SqlServer {
+                user: " ".into(),
+                password: String::new(),
+            },
             tls: MssqlTls::default(),
             transport: Transport::Tcp,
             query_timeout_secs: Some(0),
@@ -988,7 +1084,10 @@ mod tests {
             .expect("save");
         let cfg = storage.connection_config(&summary.id).expect("config");
         match cfg {
-            ConnectionConfig::Mssql { auth: MssqlAuth::SqlServer { password, .. }, .. } => {
+            ConnectionConfig::Mssql {
+                auth: MssqlAuth::SqlServer { password, .. },
+                ..
+            } => {
                 assert_eq!(password, "pw");
             }
             _ => panic!("expected mssql"),
@@ -1002,16 +1101,34 @@ mod tests {
         let (storage, _dir) = store("settings");
         assert_eq!(storage.setting_get("ui.theme").expect("get"), None);
 
-        storage.setting_set("ui.theme", &serde_json::json!({"base": "aurora", "mode": "dark"})).expect("set");
-        storage.setting_set("ui.schemes", &serde_json::json!(["mine"])).expect("set");
+        storage
+            .setting_set(
+                "ui.theme",
+                &serde_json::json!({"base": "aurora", "mode": "dark"}),
+            )
+            .expect("set");
+        storage
+            .setting_set("ui.schemes", &serde_json::json!(["mine"]))
+            .expect("set");
 
-        let got = storage.setting_get("ui.theme").expect("get").expect("present");
+        let got = storage
+            .setting_get("ui.theme")
+            .expect("get")
+            .expect("present");
         assert_eq!(got["base"], "aurora");
         assert_eq!(got["mode"], "dark");
 
         // Overwrite replaces.
-        storage.setting_set("ui.theme", &serde_json::json!({"base": "ember"})).expect("overwrite");
-        assert_eq!(storage.setting_get("ui.theme").expect("get").expect("present")["base"], "ember");
+        storage
+            .setting_set("ui.theme", &serde_json::json!({"base": "ember"}))
+            .expect("overwrite");
+        assert_eq!(
+            storage
+                .setting_get("ui.theme")
+                .expect("get")
+                .expect("present")["base"],
+            "ember"
+        );
 
         let list = storage.settings_list().expect("list");
         assert_eq!(list.len(), 2);
@@ -1034,7 +1151,12 @@ mod tests {
         let mode = serde_json::json!({"density": "compact", "features": {"tree": true}});
 
         let saved = storage
-            .mode_save(&SaveModeRequest { id: None, name: " My Mode ".into(), mode: mode.clone(), version: None })
+            .mode_save(&SaveModeRequest {
+                id: None,
+                name: " My Mode ".into(),
+                mode: mode.clone(),
+                version: None,
+            })
             .expect("save");
         assert!(!saved.id.is_empty());
         assert_eq!(saved.name, "My Mode");
@@ -1065,7 +1187,12 @@ mod tests {
 
         // Empty name rejected.
         assert!(matches!(
-            storage.mode_save(&SaveModeRequest { id: None, name: " ".into(), mode: serde_json::json!(1), version: None }),
+            storage.mode_save(&SaveModeRequest {
+                id: None,
+                name: " ".into(),
+                mode: serde_json::json!(1),
+                version: None
+            }),
             Err(StorageError::Invalid(_))
         ));
     }
@@ -1077,7 +1204,12 @@ mod tests {
             name: " Query 1 ".into(),
             sql_text: "SELECT 1".into(),
             cursor: Some(EditorCursor { line: 3, col: 7 }),
-            selection: Some(EditorSelection { start_line: 1, start_col: 0, end_line: 2, end_col: 5 }),
+            selection: Some(EditorSelection {
+                start_line: 1,
+                start_col: 0,
+                end_line: 2,
+                end_col: 5,
+            }),
             scroll_top: Some(42.5),
         }
     }
@@ -1107,12 +1239,19 @@ mod tests {
         assert!(created.scroll_top.is_none());
 
         // Full round-trip including selection + scroll.
-        let full = storage.editor_tab_save(&tab_req(None, "c1")).expect("create2");
+        let full = storage
+            .editor_tab_save(&tab_req(None, "c1"))
+            .expect("create2");
         assert_eq!(full.sql_text, "SELECT 1");
         assert_eq!(full.cursor, EditorCursor { line: 3, col: 7 });
         assert_eq!(
             full.selection,
-            Some(EditorSelection { start_line: 1, start_col: 0, end_line: 2, end_col: 5 })
+            Some(EditorSelection {
+                start_line: 1,
+                start_col: 0,
+                end_line: 2,
+                end_col: 5
+            })
         );
         assert_eq!(full.scroll_top, Some(42.5));
 
@@ -1133,13 +1272,17 @@ mod tests {
         assert!(updated.selection.is_none());
 
         // List filters by connection.
-        storage.editor_tab_save(&tab_req(None, "c2")).expect("other conn");
+        storage
+            .editor_tab_save(&tab_req(None, "c2"))
+            .expect("other conn");
         let list = storage.editor_tabs_list("c1").expect("list");
         assert_eq!(list.len(), 2);
         assert!(list.iter().all(|t| t.connection_id == "c1"));
 
         // A whitespace-only id creates a NEW row, never collides.
-        storage.editor_tab_save(&tab_req(Some("   "), "c1")).expect("blank-id create");
+        storage
+            .editor_tab_save(&tab_req(Some("   "), "c1"))
+            .expect("blank-id create");
         assert_eq!(storage.editor_tabs_list("c1").expect("list").len(), 3);
 
         // Delete is idempotent; connection delete cascades the tabs.
@@ -1147,11 +1290,17 @@ mod tests {
         assert_eq!(storage.editor_tabs_list("c1").expect("list").len(), 2);
         storage.editor_tab_delete("nope").expect("idempotent");
 
-        storage.save_connection(&save_req(Some("c9"), "Cascade", &mssql_sql_cfg(), None))
+        storage
+            .save_connection(&save_req(Some("c9"), "Cascade", &mssql_sql_cfg(), None))
             .expect("save conn");
-        storage.editor_tab_save(&tab_req(None, "c9")).expect("tab on c9");
+        storage
+            .editor_tab_save(&tab_req(None, "c9"))
+            .expect("tab on c9");
         storage.delete_connection("c9").expect("delete conn");
-        assert!(storage.editor_tabs_list("c9").expect("list").is_empty(), "cascade delete");
+        assert!(
+            storage.editor_tabs_list("c9").expect("list").is_empty(),
+            "cascade delete"
+        );
     }
 
     #[test]
@@ -1159,14 +1308,16 @@ mod tests {
         let (storage, _dir) = store("editor-partial-sel");
         // A half-written selection (only reachable via direct SQL) must not
         // surface as a phantom selection.
-        storage.lock().execute(
-            "INSERT INTO editor_tabs (id, connection_id, name, sql_text, cursor_line, \
+        storage
+            .lock()
+            .execute(
+                "INSERT INTO editor_tabs (id, connection_id, name, sql_text, cursor_line, \
              cursor_col, sel_start_line, sel_start_col, sel_end_line, sel_end_col, \
              scroll_top, created_at, updated_at) \
              VALUES ('partial', 'c1', 'T', '', 0, 0, 5, NULL, NULL, NULL, NULL, 1, 1)",
-            [],
-        )
-        .expect("insert");
+                [],
+            )
+            .expect("insert");
         let list = storage.editor_tabs_list("c1").expect("list");
         assert_eq!(list.len(), 1);
         assert!(list[0].selection.is_none());
@@ -1198,14 +1349,23 @@ mod tests {
         assert_eq!(list[0].name, nasty);
 
         // The secret survives verbatim too.
-        let secret = storage.secrets.get(&secret_key_for(&summary.id)).expect("get");
+        let secret = storage
+            .secrets
+            .get(&secret_key_for(&summary.id))
+            .expect("get");
         assert_eq!(secret.as_deref(), Some(nasty));
 
         // Settings: nested unicode JSON round-trips.
         storage
-            .setting_set("ui.schemes", &serde_json::json!({"名称": ["\u{1f600}", "x\"y"]}))
+            .setting_set(
+                "ui.schemes",
+                &serde_json::json!({"名称": ["\u{1f600}", "x\"y"]}),
+            )
             .expect("set");
-        let got = storage.setting_get("ui.schemes").expect("get").expect("present");
+        let got = storage
+            .setting_get("ui.schemes")
+            .expect("get")
+            .expect("present");
         assert_eq!(got["名称"][0], "\u{1f600}");
         assert_eq!(got["名称"][1], "x\"y");
     }

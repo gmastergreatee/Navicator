@@ -22,9 +22,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use tiberius::{
-    AuthMethod, Client, ColumnData, Config, EncryptionLevel, Row, SqlBrowser, ToSql,
-};
+use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, Row, SqlBrowser, ToSql};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
@@ -49,8 +47,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Session ANSI settings, run once per connection at connect time (M2).
 /// Persisted computed columns fail with Msg 1934 unless all three are ON;
 /// DDL generation and catalog queries assume them too.
-const SESSION_ANSI_SQL: &str =
-    "SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON; SET ANSI_PADDING ON;";
+const SESSION_ANSI_SQL: &str = "SET ANSI_NULLS ON; SET QUOTED_IDENTIFIER ON; SET ANSI_PADDING ON;";
 
 // ---------------------------------------------------------------------------
 // Transport
@@ -89,9 +86,7 @@ impl AsyncWrite for AnyStream {
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
         match self.get_mut() {
-            AnyStream::Tcp(s) => {
-                tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(s), cx, buf)
-            }
+            AnyStream::Tcp(s) => tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(s), cx, buf),
             #[cfg(windows)]
             AnyStream::Pipe(p) => tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(p), cx, buf),
         }
@@ -154,7 +149,8 @@ impl Driver for MssqlDriver {
     }
 
     async fn connect(&self, cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
-        cfg.validate().map_err(|errs| DriverError::Config(errs.join("; ")))?;
+        cfg.validate()
+            .map_err(|errs| DriverError::Config(errs.join("; ")))?;
         let timeout_secs = cfg_query_timeout_secs(cfg);
         let config = build_config(cfg)?;
         let stream = open_stream(cfg, &config).await?;
@@ -224,7 +220,8 @@ async fn open_stream(cfg: &ConnectionConfig, config: &Config) -> DriverResult<Co
                     .await
                     .map_err(|e| DriverError::engine(ENGINE, e))?
             };
-            tcp.set_nodelay(true).map_err(|e| DriverError::engine(ENGINE, e))?;
+            tcp.set_nodelay(true)
+                .map_err(|e| DriverError::engine(ENGINE, e))?;
             Ok(AnyStream::Tcp(tcp).compat_write())
         }
         Transport::NamedPipe => {
@@ -234,9 +231,9 @@ async fn open_stream(cfg: &ConnectionConfig, config: &Config) -> DriverResult<Co
                 let name = cfg
                     .pipe_name()
                     .unwrap_or_else(|| crate::driver::types::pipe_name_for(None));
-                let pipe = ClientOptions::new()
-                    .open(name.as_str())
-                    .map_err(|e| DriverError::engine(ENGINE, format!("named pipe '{name}': {e}")))?;
+                let pipe = ClientOptions::new().open(name.as_str()).map_err(|e| {
+                    DriverError::engine(ENGINE, format!("named pipe '{name}': {e}"))
+                })?;
                 Ok(AnyStream::Pipe(pipe).compat_write())
             }
             #[cfg(not(windows))]
@@ -307,7 +304,12 @@ fn build_config(cfg: &ConnectionConfig) -> Result<Config, DriverError> {
     if tls.encrypt && tls.trust_cert {
         builder.trust_cert();
     }
-    if let Some(ca) = tls.ca_file.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ca) = tls
+        .ca_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         builder.trust_cert_ca(ca);
     }
 
@@ -323,7 +325,9 @@ fn build_config(cfg: &ConnectionConfig) -> Result<Config, DriverError> {
 /// Single-variant match mirrors [`build_config`]'s irrefutable destructure.
 fn cfg_query_timeout_secs(cfg: &ConnectionConfig) -> Option<u64> {
     match cfg {
-        ConnectionConfig::Mssql { query_timeout_secs, .. } => *query_timeout_secs,
+        ConnectionConfig::Mssql {
+            query_timeout_secs, ..
+        } => *query_timeout_secs,
     }
 }
 
@@ -338,9 +342,12 @@ fn cfg_query_timeout_secs(cfg: &ConnectionConfig) -> Option<u64> {
 /// unreachable in practice since only a configured bound can time out.
 fn map_tiberius_error(e: tiberius::error::Error, timeout_secs: Option<u64>) -> DriverError {
     match e {
-        tiberius::error::Error::Io { kind: std::io::ErrorKind::TimedOut, .. } => {
-            DriverError::Timeout { secs: timeout_secs.unwrap_or(0) }
-        }
+        tiberius::error::Error::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            ..
+        } => DriverError::Timeout {
+            secs: timeout_secs.unwrap_or(0),
+        },
         other => DriverError::engine(ENGINE, other),
     }
 }
@@ -546,10 +553,15 @@ impl Session for MssqlSession {
     /// M3 Stage B: autocomplete metadata. `None` -> online databases;
     /// `Some(db)` -> that database's schemas, objects, and table/view
     /// columns. System objects stay hidden (tree-consistent default).
-    async fn completion_context(&self, database: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+    async fn completion_context(
+        &self,
+        database: Option<&str>,
+    ) -> DriverResult<Vec<CompletionItem>> {
         match database {
             None => self.completion_databases().await,
-            Some("") => Err(DriverError::Config("empty database name for completion".into())),
+            Some("") => Err(DriverError::Config(
+                "empty database name for completion".into(),
+            )),
             Some(db) => self.completion_for_database(db).await,
         }
     }
@@ -557,7 +569,10 @@ impl Session for MssqlSession {
     async fn close(&self) -> DriverResult<()> {
         let mut guard = self.conn.lock().await;
         match guard.take() {
-            Some(conn) => conn.close().await.map_err(|e| DriverError::engine(ENGINE, e)),
+            Some(conn) => conn
+                .close()
+                .await
+                .map_err(|e| DriverError::engine(ENGINE, e)),
             None => Ok(()), // Idempotent (M1 spec).
         }
     }
@@ -577,10 +592,8 @@ impl MssqlSession {
                         name.clone(),
                         true,
                     );
-                    node.meta.insert(
-                        "qualified_name".into(),
-                        serde_json::Value::String(name),
-                    );
+                    node.meta
+                        .insert("qualified_name".into(), serde_json::Value::String(name));
                     out.push(node);
                 }
             }
@@ -617,7 +630,10 @@ impl MssqlSession {
         let mut out = Vec::new();
 
         // Schemas (browse SQL reused verbatim).
-        for set in self.query(&QueryRequest::sql(Self::schemas_sql(db, false))).await? {
+        for set in self
+            .query(&QueryRequest::sql(Self::schemas_sql(db, false)))
+            .await?
+        {
             for row in set.rows {
                 if let Some(name) = row.first().and_then(|v| v.as_str()) {
                     out.push(CompletionItem {
@@ -631,19 +647,30 @@ impl MssqlSession {
         }
 
         // Objects: tables, views, procedures, functions.
-        for set in self.query(&QueryRequest::sql(Self::completion_objects_sql(db))).await? {
+        for set in self
+            .query(&QueryRequest::sql(Self::completion_objects_sql(db)))
+            .await?
+        {
             for row in set.rows {
                 let name = row.first().and_then(|v| v.as_str()).map(str::to_owned);
                 let kind = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
                 if let (Some(name), Some(kind)) = (name, kind) {
-                    out.push(CompletionItem { label: name, kind, owner: None, detail: None });
+                    out.push(CompletionItem {
+                        label: name,
+                        kind,
+                        owner: None,
+                        detail: None,
+                    });
                 }
             }
         }
 
         // Columns of every user table/view, with the schema-qualified owner
         // and type name so the editor can map `table.` / `alias.` prefixes.
-        for set in self.query(&QueryRequest::sql(Self::completion_columns_sql(db))).await? {
+        for set in self
+            .query(&QueryRequest::sql(Self::completion_columns_sql(db)))
+            .await?
+        {
             for row in set.rows {
                 let schema = row.first().and_then(|v| v.as_str()).map(str::to_owned);
                 let table = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
@@ -770,9 +797,16 @@ impl MssqlSession {
     /// Schema level: tables, views, procedures, and functions. Grouped
     /// U/V/P/other by type, then by name. `is_ms_shipped = 0` filters
     /// Microsoft-shipped objects when `!include_system`.
-    async fn list_objects(&self, db: &str, schema: &str, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+    async fn list_objects(
+        &self,
+        db: &str,
+        schema: &str,
+        opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
         if db.is_empty() || schema.is_empty() {
-            return Err(DriverError::Config("empty database or schema name in node id".into()));
+            return Err(DriverError::Config(
+                "empty database or schema name in node id".into(),
+            ));
         }
         let mut sql = format!(
             "{} SELECT o.name, \
@@ -799,7 +833,9 @@ impl MssqlSession {
             for row in set.rows {
                 let name = row.first().and_then(|v| v.as_str()).map(str::to_owned);
                 let kind = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
-                let (Some(name), Some(kind)) = (name, kind) else { continue };
+                let (Some(name), Some(kind)) = (name, kind) else {
+                    continue;
+                };
                 let container = kind == "table" || kind == "view";
                 // The kind segment is what browse dispatches on: the CASE
                 // expression yields exactly the KIND_* strings.
@@ -859,7 +895,10 @@ impl MssqlSession {
              ORDER BY c.column_id",
             use_target(db)
         );
-        let col_req = QueryRequest { sql: col_sql, params: params.clone() };
+        let col_req = QueryRequest {
+            sql: col_sql,
+            params: params.clone(),
+        };
 
         // -- indexes + their parts (grouped client-side by index name) -------
         let ix_sql = format!(
@@ -880,10 +919,16 @@ impl MssqlSession {
              ORDER BY i.name, ic.key_ordinal, ic.is_included_column",
             use_target(db)
         );
-        let ix_req = QueryRequest { sql: ix_sql, params: params.clone() };
+        let ix_req = QueryRequest {
+            sql: ix_sql,
+            params: params.clone(),
+        };
 
         // -- foreign keys (column pairs grouped client-side by FK name) ------
-        let fk_req = QueryRequest { sql: Self::fk_sql(db), params };
+        let fk_req = QueryRequest {
+            sql: Self::fk_sql(db),
+            params,
+        };
 
         // Columns.
         let mut out = Vec::new();
@@ -958,7 +1003,10 @@ impl MssqlSession {
         );
         let mut cols: Vec<DdlColumn> = Vec::new();
         for set in self
-            .query(&QueryRequest { sql: col_sql, params: params.clone() })
+            .query(&QueryRequest {
+                sql: col_sql,
+                params: params.clone(),
+            })
             .await?
         {
             for row in set.rows {
@@ -991,7 +1039,10 @@ impl MssqlSession {
         );
         let mut ix_rows: Vec<Vec<serde_json::Value>> = Vec::new();
         for set in self
-            .query(&QueryRequest { sql: ix_sql, params: params.clone() })
+            .query(&QueryRequest {
+                sql: ix_sql,
+                params: params.clone(),
+            })
             .await?
         {
             for row in set.rows {
@@ -1003,7 +1054,10 @@ impl MssqlSession {
         let fk_sql = Self::fk_sql(db);
         let mut fk_rows: Vec<Vec<serde_json::Value>> = Vec::new();
         for set in self
-            .query(&QueryRequest { sql: fk_sql, params })
+            .query(&QueryRequest {
+                sql: fk_sql,
+                params,
+            })
             .await?
         {
             for row in set.rows {
@@ -1040,7 +1094,11 @@ impl MssqlSession {
             ],
         };
         for set in self.query(&req).await? {
-            if let Some(def) = set.rows.first().and_then(|r| r.first().and_then(|v| v.as_str())) {
+            if let Some(def) = set
+                .rows
+                .first()
+                .and_then(|r| r.first().and_then(|v| v.as_str()))
+            {
                 return Ok(def.to_owned());
             }
         }
@@ -1081,7 +1139,8 @@ fn column_info_from_row(row: &[serde_json::Value]) -> DdlColumn {
     // JSON number or a full-precision numeric string. Accept both.
     let get_i64 = |i: usize| {
         row.get(i).and_then(|v| {
-            v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
         })
     };
     let get_i16 = |i: usize| {
@@ -1161,7 +1220,11 @@ fn group_index_parts(rows: &[Vec<serde_json::Value>]) -> Vec<IndexInfo> {
         std::collections::HashMap::new();
 
     for row in rows {
-        let name = row.first().and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let name = row
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
         if !map.contains_key(&name) {
             map.insert(name.clone(), (index_info_from_first_row(row), Vec::new()));
             order.push(name.clone());
@@ -1227,7 +1290,10 @@ fn group_fks(rows: &[Vec<serde_json::Value>]) -> Vec<FkInfo> {
         }
     }
 
-    order.into_iter().filter_map(|name| map.remove(&name)).collect()
+    order
+        .into_iter()
+        .filter_map(|name| map.remove(&name))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,7 +1318,11 @@ fn opt_bool(v: Option<bool>) -> serde_json::Value {
 }
 
 fn str_array(v: &[String]) -> serde_json::Value {
-    serde_json::Value::Array(v.iter().map(|s| serde_json::Value::String(s.clone())).collect())
+    serde_json::Value::Array(
+        v.iter()
+            .map(|s| serde_json::Value::String(s.clone()))
+            .collect(),
+    )
 }
 
 /// Attach the parsed column metadata (type, nullability, identity, computed,
@@ -1260,36 +1330,51 @@ fn str_array(v: &[String]) -> serde_json::Value {
 /// (`identity_unknown`); `nullable` is the inverse of `not_null` so the
 /// frontend never has to double-negate.
 fn attach_column_meta(node: &mut TreeNode, col: &DdlColumn) {
-    node.meta.insert("type".into(), serde_json::Value::String(col.type_sql.clone()));
-    node.meta.insert("nullable".into(), serde_json::Value::Bool(!col.not_null));
+    node.meta.insert(
+        "type".into(),
+        serde_json::Value::String(col.type_sql.clone()),
+    );
+    node.meta
+        .insert("nullable".into(), serde_json::Value::Bool(!col.not_null));
     node.meta.insert(
         "identity".into(),
         serde_json::Value::Bool(col.identity.is_some() || col.identity_unknown),
     );
     match &col.identity {
         Some((seed, incr)) => {
-            node.meta.insert("identity_seed".into(), serde_json::json!(seed));
-            node.meta.insert("identity_incr".into(), serde_json::json!(incr));
+            node.meta
+                .insert("identity_seed".into(), serde_json::json!(seed));
+            node.meta
+                .insert("identity_incr".into(), serde_json::json!(incr));
         }
         None => {
-            node.meta.insert("identity_seed".into(), serde_json::Value::Null);
-            node.meta.insert("identity_incr".into(), serde_json::Value::Null);
+            node.meta
+                .insert("identity_seed".into(), serde_json::Value::Null);
+            node.meta
+                .insert("identity_incr".into(), serde_json::Value::Null);
         }
     }
-    node.meta.insert("computed".into(), serde_json::Value::Bool(col.is_computed));
+    node.meta
+        .insert("computed".into(), serde_json::Value::Bool(col.is_computed));
     node.meta.insert(
         "computed_definition".into(),
         opt_str(col.computed_def.as_deref()),
     );
-    node.meta.insert("persisted".into(), opt_bool(col.persisted));
-    node.meta.insert("default".into(), opt_str(col.default.as_deref()));
+    node.meta
+        .insert("persisted".into(), opt_bool(col.persisted));
+    node.meta
+        .insert("default".into(), opt_str(col.default.as_deref()));
 }
 
 /// Attach index metadata (type, uniqueness, enforcement, key/include
 /// columns, filter) to an index node.
 fn attach_index_meta(node: &mut TreeNode, ix: &IndexInfo) {
-    node.meta.insert("type_desc".into(), serde_json::Value::String(ix.type_desc.clone()));
-    node.meta.insert("is_unique".into(), serde_json::Value::Bool(ix.is_unique));
+    node.meta.insert(
+        "type_desc".into(),
+        serde_json::Value::String(ix.type_desc.clone()),
+    );
+    node.meta
+        .insert("is_unique".into(), serde_json::Value::Bool(ix.is_unique));
     node.meta.insert(
         "is_primary_key".into(),
         serde_json::Value::Bool(ix.is_primary_key),
@@ -1302,21 +1387,37 @@ fn attach_index_meta(node: &mut TreeNode, ix: &IndexInfo) {
         "filter_definition".into(),
         opt_str(ix.filter_definition.as_deref()),
     );
-    node.meta.insert("is_enforced".into(), opt_bool(ix.is_enforced));
-    node.meta.insert("key_columns".into(), str_array(&ix.key_columns));
-    node.meta.insert("included_columns".into(), str_array(&ix.included_columns));
+    node.meta
+        .insert("is_enforced".into(), opt_bool(ix.is_enforced));
+    node.meta
+        .insert("key_columns".into(), str_array(&ix.key_columns));
+    node.meta
+        .insert("included_columns".into(), str_array(&ix.included_columns));
 }
 
 /// Attach FK metadata (referencing schema/table, parallel column vectors,
 /// mapped delete/update actions) to an FK node. Actions are already mapped
 /// by [`map_action`]; empty string = NO_ACTION (no clause).
 fn attach_fk_meta(node: &mut TreeNode, fk: &FkInfo) {
-    node.meta.insert("ref_schema".into(), serde_json::Value::String(fk.ref_schema.clone()));
-    node.meta.insert("ref_table".into(), serde_json::Value::String(fk.ref_table.clone()));
-    node.meta.insert("parent_cols".into(), str_array(&fk.parent_cols));
+    node.meta.insert(
+        "ref_schema".into(),
+        serde_json::Value::String(fk.ref_schema.clone()),
+    );
+    node.meta.insert(
+        "ref_table".into(),
+        serde_json::Value::String(fk.ref_table.clone()),
+    );
+    node.meta
+        .insert("parent_cols".into(), str_array(&fk.parent_cols));
     node.meta.insert("ref_cols".into(), str_array(&fk.ref_cols));
-    node.meta.insert("delete_action".into(), serde_json::Value::String(fk.delete_action.clone()));
-    node.meta.insert("update_action".into(), serde_json::Value::String(fk.update_action.clone()));
+    node.meta.insert(
+        "delete_action".into(),
+        serde_json::Value::String(fk.delete_action.clone()),
+    );
+    node.meta.insert(
+        "update_action".into(),
+        serde_json::Value::String(fk.update_action.clone()),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1560,7 +1661,11 @@ fn render_create_index(ix: &IndexInfo, schema: &str, table: &str) -> String {
         out.push_str("INDEX ");
     }
     out.push_str(&quote_ident(&ix.name));
-    out.push_str(&format!(" ON {}.{}", quote_ident(schema), quote_ident(table)));
+    out.push_str(&format!(
+        " ON {}.{}",
+        quote_ident(schema),
+        quote_ident(table)
+    ));
     if !ix.type_desc.contains("COLUMNSTORE") && !ix.key_columns.is_empty() {
         out.push_str(&format!(" ({})", ident_list(&ix.key_columns)));
     }
@@ -1596,7 +1701,10 @@ fn compose_table_ddl(
             pk = Some(ix);
         } else if ix.is_unique_constraint {
             uqs.push(ix);
-        } else if fks.iter().any(|fk| fk.name == ix.name && fk.parent_cols == ix.key_columns) {
+        } else if fks
+            .iter()
+            .any(|fk| fk.name == ix.name && fk.parent_cols == ix.key_columns)
+        {
             // FK auto-support index: when a FOREIGN KEY is created without a
             // covering index, SQL Server creates one named after the
             // constraint. The FK clause below recreates it, so a standalone
@@ -1620,7 +1728,11 @@ fn compose_table_ddl(
         body.push(render_fk(fk));
     }
 
-    let mut out = format!("CREATE TABLE {}.{} (\n", quote_ident(schema), quote_ident(table));
+    let mut out = format!(
+        "CREATE TABLE {}.{} (\n",
+        quote_ident(schema),
+        quote_ident(table)
+    );
     for (i, clause) in body.iter().enumerate() {
         out.push_str("    ");
         out.push_str(clause);
@@ -1734,8 +1846,9 @@ fn column_data_to_json(data: ColumnData<'_>) -> serde_json::Value {
         ColumnData::Numeric(v) => v.map_or(Value::Null, |n| Value::String(n.to_string())),
         ColumnData::Xml(v) => v.map_or(Value::Null, |x| Value::String(x.to_string())),
         ColumnData::DateTime(v) => v.map_or(Value::Null, |d| Value::String(format_datetime(d))),
-        ColumnData::SmallDateTime(v) => v
-            .map_or(Value::Null, |d| Value::String(format_small_datetime(d))),
+        ColumnData::SmallDateTime(v) => {
+            v.map_or(Value::Null, |d| Value::String(format_small_datetime(d)))
+        }
         ColumnData::Time(v) => v.map_or(Value::Null, |t| Value::String(format_time(t))),
         ColumnData::Date(v) => v.map_or(Value::Null, |d| Value::String(format_date(d))),
         ColumnData::DateTime2(v) => v.map_or(Value::Null, |d| Value::String(format_datetime2(d))),
@@ -1827,7 +1940,12 @@ fn format_time(t: tiberius::time::Time) -> String {
 fn format_time_of_day(nanos: u64) -> String {
     let secs = nanos / 1_000_000_000;
     let frac = nanos % 1_000_000_000;
-    let hms = format!("{:02}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60);
+    let hms = format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60
+    );
     if frac == 0 {
         return hms;
     }
@@ -1973,7 +2091,16 @@ mod tests {
             r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query"
         );
         // Config-level derivation agrees.
-        let cfg = mssql("h", None, Some("SQLEXPRESS"), None, MssqlAuth::Windows, Default::default(), Transport::Tcp, None);
+        let cfg = mssql(
+            "h",
+            None,
+            Some("SQLEXPRESS"),
+            None,
+            MssqlAuth::Windows,
+            Default::default(),
+            Transport::Tcp,
+            None,
+        );
         assert_eq!(
             cfg.pipe_name().as_deref(),
             Some(r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query")
@@ -2002,7 +2129,16 @@ mod tests {
 
     #[test]
     fn build_config_timeout_none_means_off() {
-        let cfg = mssql("h", None, None, None, MssqlAuth::Windows, Default::default(), Transport::Tcp, None);
+        let cfg = mssql(
+            "h",
+            None,
+            None,
+            None,
+            MssqlAuth::Windows,
+            Default::default(),
+            Transport::Tcp,
+            None,
+        );
         let built = build_config(&cfg).expect("valid");
         // Config::default() has a 30 s command timeout; None must override it
         // to off (M0 policy), not leave the default in place.
@@ -2025,7 +2161,10 @@ mod tests {
         );
         // No bound configured -> 0 s reported (unreachable in practice: only
         // a configured bound can time a command out).
-        assert_eq!(map_tiberius_error(timed_out, None), DriverError::Timeout { secs: 0 });
+        assert_eq!(
+            map_tiberius_error(timed_out, None),
+            DriverError::Timeout { secs: 0 }
+        );
     }
 
     #[test]
@@ -2036,18 +2175,33 @@ mod tests {
         };
         assert!(matches!(
             map_tiberius_error(other_io, Some(30)),
-            DriverError::Engine { engine: "mssql", .. }
+            DriverError::Engine {
+                engine: "mssql",
+                ..
+            }
         ));
         // Non-Io variants take the same engine path.
         assert!(matches!(
             map_tiberius_error(tiberius::error::Error::Protocol("bad token".into()), None),
-            DriverError::Engine { engine: "mssql", .. }
+            DriverError::Engine {
+                engine: "mssql",
+                ..
+            }
         ));
     }
 
     #[test]
     fn build_config_instance_without_port_targets_browser() {
-        let cfg = mssql("srv", None, Some("SQLEXPRESS"), None, MssqlAuth::Windows, Default::default(), Transport::Tcp, None);
+        let cfg = mssql(
+            "srv",
+            None,
+            Some("SQLEXPRESS"),
+            None,
+            MssqlAuth::Windows,
+            Default::default(),
+            Transport::Tcp,
+            None,
+        );
         let built = build_config(&cfg).expect("valid");
         // (None, Some(instance)) -> SQL Browser's port 1434 (M0-verified
         // tiberius behaviour); open_stream then resolves via SqlBrowser.
@@ -2056,7 +2210,16 @@ mod tests {
 
     #[test]
     fn build_config_explicit_port_beats_instance() {
-        let cfg = mssql("srv", Some(14330), Some("SQLEXPRESS"), None, MssqlAuth::Windows, Default::default(), Transport::Tcp, None);
+        let cfg = mssql(
+            "srv",
+            Some(14330),
+            Some("SQLEXPRESS"),
+            None,
+            MssqlAuth::Windows,
+            Default::default(),
+            Transport::Tcp,
+            None,
+        );
         let built = build_config(&cfg).expect("valid");
         // A user-defined port wins over Browser resolution.
         assert_eq!(built.get_addr(), "srv:14330");
@@ -2078,7 +2241,10 @@ mod tests {
     #[test]
     fn format_datetime_epoch_and_time() {
         // 1900-01-01 00:00:00.000
-        assert_eq!(format_datetime(tiberius::time::DateTime::new(0, 0)), "1900-01-01 00:00:00.000");
+        assert_eq!(
+            format_datetime(tiberius::time::DateTime::new(0, 0)),
+            "1900-01-01 00:00:00.000"
+        );
         // 1970-01-01 (25567 days after 1900-01-01) 01:01:01.500
         assert_eq!(
             format_datetime(tiberius::time::DateTime::new(25567, 300 * 3661 + 150)),
@@ -2144,7 +2310,10 @@ mod tests {
         assert_eq!(format_datetime2(dt2), "1970-01-01 01:01:01.5");
 
         let offset = tiberius::time::DateTimeOffset::new(dt2, -5 * 60);
-        assert_eq!(format_datetime_offset(offset), "1970-01-01 01:01:01.5 -05:00");
+        assert_eq!(
+            format_datetime_offset(offset),
+            "1970-01-01 01:01:01.5 -05:00"
+        );
         let zero = tiberius::time::DateTimeOffset::new(dt2, 0);
         assert_eq!(format_datetime_offset(zero), "1970-01-01 01:01:01.5 +00:00");
     }
@@ -2156,7 +2325,10 @@ mod tests {
         assert_eq!(column_data_to_json(ColumnData::U8(Some(255))), json!(255));
         assert_eq!(column_data_to_json(ColumnData::I32(Some(-7))), json!(-7));
         assert_eq!(column_data_to_json(ColumnData::I64(None)), json!(null));
-        assert_eq!(column_data_to_json(ColumnData::Bit(Some(true))), json!(true));
+        assert_eq!(
+            column_data_to_json(ColumnData::Bit(Some(true))),
+            json!(true)
+        );
         assert_eq!(
             column_data_to_json(ColumnData::String(Some(Cow::Borrowed("hi")))),
             json!("hi")
@@ -2165,9 +2337,18 @@ mod tests {
 
     #[test]
     fn column_data_float_nan_inf_become_null() {
-        assert_eq!(column_data_to_json(ColumnData::F64(Some(f64::NAN))), json!(null));
-        assert_eq!(column_data_to_json(ColumnData::F64(Some(f64::INFINITY))), json!(null));
-        assert_eq!(column_data_to_json(ColumnData::F32(Some(f64::NEG_INFINITY as f32))), json!(null));
+        assert_eq!(
+            column_data_to_json(ColumnData::F64(Some(f64::NAN))),
+            json!(null)
+        );
+        assert_eq!(
+            column_data_to_json(ColumnData::F64(Some(f64::INFINITY))),
+            json!(null)
+        );
+        assert_eq!(
+            column_data_to_json(ColumnData::F32(Some(f64::NEG_INFINITY as f32))),
+            json!(null)
+        );
         assert_eq!(column_data_to_json(ColumnData::F64(Some(1.5))), json!(1.5));
     }
 
@@ -2178,7 +2359,9 @@ mod tests {
             json!("00000000-0000-0000-0000-000000000000")
         );
         assert_eq!(
-            column_data_to_json(ColumnData::Binary(Some(Cow::Borrowed(&[0x00, 0x0f, 0xff][..])))),
+            column_data_to_json(ColumnData::Binary(Some(Cow::Borrowed(
+                &[0x00, 0x0f, 0xff][..]
+            )))),
             json!("000fff")
         );
         // Numeric keeps full precision as a string.
@@ -2202,7 +2385,10 @@ mod tests {
 
     #[test]
     fn bound_param_from_json_scalars() {
-        assert!(matches!(BoundParam::from_json(&json!(null)), BoundParam::Null));
+        assert!(matches!(
+            BoundParam::from_json(&json!(null)),
+            BoundParam::Null
+        ));
         assert!(matches!(
             BoundParam::from_json(&json!(true)),
             BoundParam::Bool(true)
@@ -2236,10 +2422,7 @@ mod tests {
 
     #[test]
     fn bound_param_to_sql_variants() {
-        assert!(matches!(
-            BoundParam::Null.to_sql(),
-            ColumnData::I64(None)
-        ));
+        assert!(matches!(BoundParam::Null.to_sql(), ColumnData::I64(None)));
         assert!(matches!(
             BoundParam::Bool(true).to_sql(),
             ColumnData::Bit(Some(true))
@@ -2276,8 +2459,14 @@ mod tests {
         let odd = NodeId::new(encode_id(&[KIND_DB, "my:db"]));
         assert_eq!(odd.as_str(), "db:my%3Adb");
         // Full-shape ids used by the other levels.
-        assert_eq!(encode_id(&[KIND_SCHEMA, "master", "dbo"]), "schema:master:dbo");
-        assert_eq!(encode_id(&[KIND_TABLE, "master", "dbo", "t"]), "table:master:dbo:t");
+        assert_eq!(
+            encode_id(&[KIND_SCHEMA, "master", "dbo"]),
+            "schema:master:dbo"
+        );
+        assert_eq!(
+            encode_id(&[KIND_TABLE, "master", "dbo", "t"]),
+            "table:master:dbo:t"
+        );
         // Malformed shapes are rejected by validate_segments (browse dispatch).
         assert_eq!(split_id("").len(), 0);
         assert_eq!(split_id("db:x").len(), 2);
@@ -2290,7 +2479,10 @@ mod tests {
         assert_eq!(encode_segment("dbo"), "dbo");
         assert_eq!(decode_segment("dbo"), "dbo");
         assert_eq!(encode_id(&["master", "dbo"]), "master:dbo");
-        assert_eq!(encode_id(&["db", "master", "dbo", "tbl"]), "db:master:dbo:tbl");
+        assert_eq!(
+            encode_id(&["db", "master", "dbo", "tbl"]),
+            "db:master:dbo:tbl"
+        );
     }
 
     #[test]
@@ -2380,7 +2572,10 @@ mod tests {
         let obj = MssqlSession::completion_objects_sql("we]db");
         assert!(obj.starts_with("USE [we]]db]; SELECT"), "{obj}");
         assert_eq!(obj.matches("USE ").count(), 1, "{obj}");
-        assert!(obj.contains("o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')"), "{obj}");
+        assert!(
+            obj.contains("o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')"),
+            "{obj}"
+        );
         assert!(obj.contains("is_ms_shipped = 0"), "{obj}");
         assert!(obj.contains("ORDER BY CASE o.type"), "{obj}");
 
@@ -2405,10 +2600,7 @@ mod tests {
         // SQL, so EVERY table expansion failed on any server — pin the exact
         // names so a rename can never silently regress again.
         let sql = MssqlSession::fk_sql("TestDb");
-        assert!(
-            sql.contains("fk.delete_referential_action_desc"),
-            "{sql}"
-        );
+        assert!(sql.contains("fk.delete_referential_action_desc"), "{sql}");
         assert!(sql.contains("fk.update_referential_action_desc"), "{sql}");
         assert!(!sql.contains("fk.delete_desc"), "{sql}");
         assert!(!sql.contains("fk.update_desc"), "{sql}");
@@ -2416,10 +2608,7 @@ mod tests {
         assert_eq!(sql.matches("USE ").count(), 1, "{sql}");
         // `]` in the database name still doubles (use_target contract).
         let weird = MssqlSession::fk_sql("we]db");
-        assert!(
-            weird.starts_with("USE [we]]db]; SELECT fk.name"),
-            "{weird}"
-        );
+        assert!(weird.starts_with("USE [we]]db]; SELECT fk.name"), "{weird}");
     }
 
     // -- M2: render_type ------------------------------------------------------
@@ -2446,10 +2635,27 @@ mod tests {
         assert_eq!(render_type("datetime", 0, 0, 3), "DATETIME");
         // Bare types.
         for t in [
-            "int", "bigint", "tinyint", "smallint", "bit", "float", "real",
-            "date", "smalldatetime", "uniqueidentifier", "xml", "money",
-            "smallmoney", "timestamp", "rowversion", "geography", "geometry",
-            "sql_variant", "image", "text", "ntext",
+            "int",
+            "bigint",
+            "tinyint",
+            "smallint",
+            "bit",
+            "float",
+            "real",
+            "date",
+            "smalldatetime",
+            "uniqueidentifier",
+            "xml",
+            "money",
+            "smallmoney",
+            "timestamp",
+            "rowversion",
+            "geography",
+            "geometry",
+            "sql_variant",
+            "image",
+            "text",
+            "ntext",
         ] {
             assert_eq!(render_type(t, 4, 10, 2), t.to_uppercase(), "bare: {t}");
         }
@@ -2603,7 +2809,10 @@ mod tests {
         let mut pk = ix("PK_t", "CLUSTERED");
         pk.is_primary_key = true;
         pk.key_columns = vec!["id".into()];
-        assert_eq!(render_pk(&pk), "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])");
+        assert_eq!(
+            render_pk(&pk),
+            "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])"
+        );
         // NOT ENFORCED only when the catalog says Some(false).
         pk.is_enforced = Some(false);
         assert_eq!(
@@ -2617,12 +2826,18 @@ mod tests {
         );
         // UNKNOWN (None) -> no NOT ENFORCED.
         pk.is_enforced = None;
-        assert_eq!(render_pk(&pk), "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])");
+        assert_eq!(
+            render_pk(&pk),
+            "CONSTRAINT [PK_t] PRIMARY KEY CLUSTERED ([id])"
+        );
 
         let mut uq = ix("UQ_t", "NONCLUSTERED");
         uq.is_unique_constraint = true;
         uq.key_columns = vec!["email".into()];
-        assert_eq!(render_uq(&uq), "CONSTRAINT [UQ_t] UNIQUE NONCLUSTERED ([email])");
+        assert_eq!(
+            render_uq(&uq),
+            "CONSTRAINT [UQ_t] UNIQUE NONCLUSTERED ([email])"
+        );
     }
 
     #[test]
@@ -2673,7 +2888,10 @@ mod tests {
         // Keyword mapping.
         assert_eq!(clustered_keyword("CLUSTERED"), Some("CLUSTERED"));
         assert_eq!(clustered_keyword("NONCLUSTERED"), Some("NONCLUSTERED"));
-        assert_eq!(clustered_keyword("CLUSTERED COLUMNSTORE"), Some("CLUSTERED"));
+        assert_eq!(
+            clustered_keyword("CLUSTERED COLUMNSTORE"),
+            Some("CLUSTERED")
+        );
         assert_eq!(clustered_keyword("XML"), None);
     }
 
@@ -2809,13 +3027,7 @@ mod tests {
         };
         let mut rev = ix("FK_m", "NONCLUSTERED");
         rev.key_columns = vec!["b".into(), "a".into()];
-        let out3 = compose_table_ddl(
-            "dbo",
-            "t",
-            &[a.clone(), b.clone(), c],
-            &[rev],
-            &[fk2],
-        );
+        let out3 = compose_table_ddl("dbo", "t", &[a.clone(), b.clone(), c], &[rev], &[fk2]);
         assert!(
             out3.contains("CREATE NONCLUSTERED INDEX [FK_m] ON [dbo].[t] ([b], [a]);"),
             "{out3}"
@@ -2830,17 +3042,17 @@ mod tests {
         let row = vec![
             serde_json::json!("id"),
             serde_json::json!("int"),
-            serde_json::json!(4),          // max_length
-            serde_json::json!(10),         // precision
-            serde_json::json!(0),          // scale
-            serde_json::json!(false),      // is_nullable
-            serde_json::json!(true),       // is_identity
-            serde_json::json!(false),      // is_computed
-            serde_json::json!(null),       // computed_def
-            serde_json::json!(null),       // is_persisted
-            serde_json::json!(null),       // default_def
-            serde_json::json!(7),          // identity_seed (number)
-            serde_json::json!(3),          // identity_incr (number)
+            serde_json::json!(4),     // max_length
+            serde_json::json!(10),    // precision
+            serde_json::json!(0),     // scale
+            serde_json::json!(false), // is_nullable
+            serde_json::json!(true),  // is_identity
+            serde_json::json!(false), // is_computed
+            serde_json::json!(null),  // computed_def
+            serde_json::json!(null),  // is_persisted
+            serde_json::json!(null),  // default_def
+            serde_json::json!(7),     // identity_seed (number)
+            serde_json::json!(3),     // identity_incr (number)
         ];
         let c = column_info_from_row(&row);
         assert_eq!(c.name, "id");
@@ -2898,11 +3110,11 @@ mod tests {
             serde_json::json!(4),
             serde_json::json!(0),
             serde_json::json!(0),
-            serde_json::json!(false),      // is_nullable = 0
-            serde_json::json!(false),      // is_identity
-            serde_json::json!(true),       // is_computed
+            serde_json::json!(false), // is_nullable = 0
+            serde_json::json!(false), // is_identity
+            serde_json::json!(true),  // is_computed
             serde_json::json!("((2))"),
-            serde_json::json!(false),      // is_persisted = 0
+            serde_json::json!(false), // is_persisted = 0
             serde_json::json!(null),
             serde_json::json!(null),
             serde_json::json!(null),
@@ -2977,7 +3189,10 @@ mod tests {
         let mut node = TreeNode::new(NodeId::new("column:db:dbo:t:tot"), "column", "tot", false);
         attach_column_meta(&mut node, &c);
         assert_eq!(node.meta["computed"], serde_json::json!(true));
-        assert_eq!(node.meta["computed_definition"], serde_json::json!("([amt])"));
+        assert_eq!(
+            node.meta["computed_definition"],
+            serde_json::json!("([amt])")
+        );
         assert_eq!(node.meta["persisted"], serde_json::json!(true));
         assert_eq!(node.meta["nullable"], serde_json::json!(false));
 
@@ -3017,7 +3232,10 @@ mod tests {
         f.key_columns = vec!["amt".into()];
         let mut node2 = TreeNode::new(NodeId::new("index:db:dbo:t:IX_t"), "index", "IX_t", false);
         attach_index_meta(&mut node2, &f);
-        assert_eq!(node2.meta["filter_definition"], serde_json::json!("([amt]>(0))"));
+        assert_eq!(
+            node2.meta["filter_definition"],
+            serde_json::json!("([amt]>(0))")
+        );
         assert_eq!(node2.meta["is_enforced"], serde_json::json!(false));
         assert_eq!(node2.meta["included_columns"], serde_json::json!(["note"]));
 
@@ -3058,39 +3276,62 @@ mod tests {
         // probe 12i J4) and rows arrive out of key order.
         let rows = vec![
             vec![
-                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
-                serde_json::json!(false), serde_json::json!(false),
-                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!("IX_b"),
+                serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false),
+                serde_json::json!(false),
+                serde_json::json!(false),
                 serde_json::json!(null),
-                serde_json::json!("note"), serde_json::json!(0), serde_json::json!(true),
+                serde_json::json!(null),
+                serde_json::json!("note"),
+                serde_json::json!(0),
+                serde_json::json!(true),
             ],
             vec![
-                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
-                serde_json::json!(false), serde_json::json!(false),
-                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!("IX_b"),
+                serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false),
+                serde_json::json!(false),
+                serde_json::json!(false),
                 serde_json::json!(null),
-                serde_json::json!("amt"), serde_json::json!(2), serde_json::json!(false),
+                serde_json::json!(null),
+                serde_json::json!("amt"),
+                serde_json::json!(2),
+                serde_json::json!(false),
             ],
             vec![
-                serde_json::json!("IX_b"), serde_json::json!("NONCLUSTERED"),
-                serde_json::json!(false), serde_json::json!(false),
-                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!("IX_b"),
+                serde_json::json!("NONCLUSTERED"),
+                serde_json::json!(false),
+                serde_json::json!(false),
+                serde_json::json!(false),
                 serde_json::json!(null),
-                serde_json::json!("other"), serde_json::json!(1), serde_json::json!(false),
+                serde_json::json!(null),
+                serde_json::json!("other"),
+                serde_json::json!(1),
+                serde_json::json!(false),
             ],
             vec![
-                serde_json::json!("PK_a"), serde_json::json!("CLUSTERED"),
-                serde_json::json!(true), serde_json::json!(true),
-                serde_json::json!(false), serde_json::json!(null),
+                serde_json::json!("PK_a"),
+                serde_json::json!("CLUSTERED"),
+                serde_json::json!(true),
+                serde_json::json!(true),
+                serde_json::json!(false),
                 serde_json::json!(null),
-                serde_json::json!("id"), serde_json::json!(1), serde_json::json!(false),
+                serde_json::json!(null),
+                serde_json::json!("id"),
+                serde_json::json!(1),
+                serde_json::json!(false),
             ],
         ];
         let out = group_index_parts(&rows);
         assert_eq!(out.len(), 2);
         // First-appearance order is preserved.
         assert_eq!(out[0].name, "IX_b");
-        assert_eq!(out[0].key_columns, vec!["other".to_owned(), "amt".to_owned()]);
+        assert_eq!(
+            out[0].key_columns,
+            vec!["other".to_owned(), "amt".to_owned()]
+        );
         assert_eq!(out[0].included_columns, vec!["note".to_owned()]);
         assert_eq!(out[1].name, "PK_a");
         assert!(out[1].is_primary_key);
@@ -3103,15 +3344,21 @@ mod tests {
     fn group_fks_pairs_columns_and_maps_actions() {
         let rows = vec![
             vec![
-                serde_json::json!("FK_1"), serde_json::json!("dbo"),
-                serde_json::json!("parent_tbl"), serde_json::json!("a"),
-                serde_json::json!("x"), serde_json::json!("CASCADE"),
+                serde_json::json!("FK_1"),
+                serde_json::json!("dbo"),
+                serde_json::json!("parent_tbl"),
+                serde_json::json!("a"),
+                serde_json::json!("x"),
+                serde_json::json!("CASCADE"),
                 serde_json::json!("SET_NULL"),
             ],
             vec![
-                serde_json::json!("FK_1"), serde_json::json!("dbo"),
-                serde_json::json!("parent_tbl"), serde_json::json!("b"),
-                serde_json::json!("y"), serde_json::json!("CASCADE"),
+                serde_json::json!("FK_1"),
+                serde_json::json!("dbo"),
+                serde_json::json!("parent_tbl"),
+                serde_json::json!("b"),
+                serde_json::json!("y"),
+                serde_json::json!("CASCADE"),
                 serde_json::json!("SET_NULL"),
             ],
         ];
@@ -3166,7 +3413,10 @@ mod tests {
             .browse(NodeId::root(), &BrowseOptions::default())
             .await
             .expect("root browse");
-        assert!(roots.iter().any(|n| n.kind == "database"), "roots: {roots:?}");
+        assert!(
+            roots.iter().any(|n| n.kind == "database"),
+            "roots: {roots:?}"
+        );
 
         let schemas = session
             .browse(NodeId::new(format!("db:{db}")), &BrowseOptions::default())
@@ -3177,7 +3427,9 @@ mod tests {
         let objs = session
             .browse(
                 NodeId::new(format!("schema:{db}:dbo")),
-                &BrowseOptions { include_system: true },
+                &BrowseOptions {
+                    include_system: true,
+                },
             )
             .await
             .expect("object browse");
@@ -3224,13 +3476,29 @@ mod tests {
         let session = MssqlDriver.connect(&cfg).await.expect("live connect");
 
         // Database scope: online databases only, every item kind "database".
-        let dbs = session.completion_context(None).await.expect("db completions");
-        assert!(dbs.iter().all(|i| i.kind == "database" && i.owner.is_none()), "{dbs:?}");
-        assert!(dbs.iter().any(|i| i.label == db), "'{db}' missing from {dbs:?}");
+        let dbs = session
+            .completion_context(None)
+            .await
+            .expect("db completions");
+        assert!(
+            dbs.iter()
+                .all(|i| i.kind == "database" && i.owner.is_none()),
+            "{dbs:?}"
+        );
+        assert!(
+            dbs.iter().any(|i| i.label == db),
+            "'{db}' missing from {dbs:?}"
+        );
 
         // Database-scoped: schemas + objects (+ columns where the db has any).
-        let items = session.completion_context(Some(&db)).await.expect("scoped completions");
-        assert!(items.iter().any(|i| i.kind == "schema" && i.label == "dbo"), "{items:?}");
+        let items = session
+            .completion_context(Some(&db))
+            .await
+            .expect("scoped completions");
+        assert!(
+            items.iter().any(|i| i.kind == "schema" && i.label == "dbo"),
+            "{items:?}"
+        );
         for i in &items {
             assert!(
                 matches!(
@@ -3257,14 +3525,35 @@ mod tests {
     async fn closed_session_errors_cleanly() {
         // A session whose conn was taken (or never set) must answer every
         // operation with a clean error — never a panic.
-        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
+        let session = MssqlSession {
+            conn: Mutex::new(None),
+            query_timeout_secs: None,
+        };
         let opts = BrowseOptions::default();
-        let err = session.query(&QueryRequest::sql("SELECT 1")).await.expect_err("closed");
-        assert!(err.to_string().contains("closed"), "unexpected error: {err}");
-        session.browse(NodeId::root(), &opts).await.expect_err("closed");
-        session.browse(NodeId::new("db:master"), &opts).await.expect_err("closed");
-        session.browse(NodeId::new("table:master:dbo:t"), &opts).await.expect_err("closed");
-        session.ddl(NodeId::new("table:master:dbo:t")).await.expect_err("closed");
+        let err = session
+            .query(&QueryRequest::sql("SELECT 1"))
+            .await
+            .expect_err("closed");
+        assert!(
+            err.to_string().contains("closed"),
+            "unexpected error: {err}"
+        );
+        session
+            .browse(NodeId::root(), &opts)
+            .await
+            .expect_err("closed");
+        session
+            .browse(NodeId::new("db:master"), &opts)
+            .await
+            .expect_err("closed");
+        session
+            .browse(NodeId::new("table:master:dbo:t"), &opts)
+            .await
+            .expect_err("closed");
+        session
+            .ddl(NodeId::new("table:master:dbo:t"))
+            .await
+            .expect_err("closed");
         // close() is idempotent: repeat calls on a closed session succeed.
         session.close().await.expect("first close");
         session.close().await.expect("second close");
@@ -3277,53 +3566,89 @@ mod tests {
         // "db:" with no name must error, not send `USE [];`. The guard fires
         // before any query, so a never-opened session (conn: None) still
         // returns this Config error rather than "session is closed".
-        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
+        let session = MssqlSession {
+            conn: Mutex::new(None),
+            query_timeout_secs: None,
+        };
         let opts = BrowseOptions::default();
         let err = session
             .browse(NodeId::new("db:"), &opts)
             .await
             .expect_err("empty db");
-        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("empty database"),
+            "unexpected: {err}"
+        );
         // Same for schema level with an empty db segment.
         let err = session
             .browse(NodeId::new("schema::dbo"), &opts)
             .await
             .expect_err("empty db segment");
-        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("empty database"),
+            "unexpected: {err}"
+        );
     }
 
     // -- adversarial: malformed node ids in browse/ddl -------------------------
 
     #[tokio::test]
     async fn malformed_node_ids_error_cleanly() {
-        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
+        let session = MssqlSession {
+            conn: Mutex::new(None),
+            query_timeout_secs: None,
+        };
         let opts = BrowseOptions::default();
         // Unknown kind -> Config error (fires before any query).
         let err = session
             .browse(NodeId::new("bogus:master:dbo"), &opts)
             .await
             .expect_err("unknown kind");
-        assert!(err.to_string().contains("unknown node kind"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("unknown node kind"),
+            "unexpected: {err}"
+        );
         // Wrong segment count -> Config error.
         let err = session
             .browse(NodeId::new("db:only:one:extra"), &opts)
             .await
             .expect_err("too many segments");
-        assert!(err.to_string().contains("expected 1 segment"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("expected 1 segment"),
+            "unexpected: {err}"
+        );
         let err = session
             .browse(NodeId::new("schema:only-one"), &opts)
             .await
             .expect_err("too few segments");
-        assert!(err.to_string().contains("expected 2 segment"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("expected 2 segment"),
+            "unexpected: {err}"
+        );
         // DDL dispatch mirrors the same guards.
         let err = session.ddl(NodeId::root()).await.expect_err("root");
         assert!(err.to_string().contains("tree root"), "unexpected: {err}");
-        let err = session.ddl(NodeId::new("bogus:x")).await.expect_err("unknown");
-        assert!(err.to_string().contains("unknown node kind"), "unexpected: {err}");
-        let err = session.ddl(NodeId::new("db:master")).await.expect_err("db kind");
+        let err = session
+            .ddl(NodeId::new("bogus:x"))
+            .await
+            .expect_err("unknown");
+        assert!(
+            err.to_string().contains("unknown node kind"),
+            "unexpected: {err}"
+        );
+        let err = session
+            .ddl(NodeId::new("db:master"))
+            .await
+            .expect_err("db kind");
         assert!(err.to_string().contains("no DDL"), "unexpected: {err}");
-        let err = session.ddl(NodeId::new("table:short")).await.expect_err("short");
-        assert!(err.to_string().contains("expected 3 segment"), "unexpected: {err}");
+        let err = session
+            .ddl(NodeId::new("table:short"))
+            .await
+            .expect_err("short");
+        assert!(
+            err.to_string().contains("expected 3 segment"),
+            "unexpected: {err}"
+        );
     }
 
     #[tokio::test]
@@ -3331,9 +3656,18 @@ mod tests {
         // Same guard class as browse_empty_db_name_errors: `Some("")` must
         // error before any query, so a closed session still yields the
         // Config error rather than "session is closed".
-        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
-        let err = session.completion_context(Some("")).await.expect_err("empty db");
-        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+        let session = MssqlSession {
+            conn: Mutex::new(None),
+            query_timeout_secs: None,
+        };
+        let err = session
+            .completion_context(Some(""))
+            .await
+            .expect_err("empty db");
+        assert!(
+            err.to_string().contains("empty database"),
+            "unexpected: {err}"
+        );
         // The live path on a closed session errors cleanly too.
         let err = session.completion_context(None).await.expect_err("closed");
         assert!(err.to_string().contains("closed"), "unexpected: {err}");

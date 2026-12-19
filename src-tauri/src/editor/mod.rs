@@ -13,14 +13,14 @@
 //! - [`runner`]: the execution loop (cancel/timeout/continue-on-error).
 
 pub mod batches;
-pub mod csv;
 pub mod capture;
+pub mod csv;
 pub mod runner;
 pub mod store;
 
-pub use batches::{split_batches, Batch};
+pub use batches::{Batch, split_batches};
 pub use csv::write_csv;
-pub use runner::{run_script, RunContext, RunOutcome, RunProgress, RunRegistry};
+pub use runner::{RunContext, RunOutcome, RunProgress, RunRegistry, run_script};
 pub use store::{ResultPage, ResultSetRecord, ResultStore};
 
 use crate::driver::{DriverError, DriverResult, Session, SessionPool};

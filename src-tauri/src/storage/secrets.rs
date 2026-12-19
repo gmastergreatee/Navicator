@@ -53,7 +53,10 @@ pub struct FileSecretStore {
 
 impl FileSecretStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), io: Mutex::new(()) }
+        Self {
+            path: path.into(),
+            io: Mutex::new(()),
+        }
     }
 
     pub fn path(&self) -> &PathBuf {
@@ -61,15 +64,23 @@ impl FileSecretStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.io.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn load(&self) -> Result<BTreeMap<String, String>, StorageError> {
         match fs::read_to_string(&self.path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-            Err(e) => Err(StorageError::Secret(format!("{}: {e}", self.path.display()))),
+            Err(e) => Err(StorageError::Secret(format!(
+                "{}: {e}",
+                self.path.display()
+            ))),
             Ok(text) => serde_json::from_str(&text).map_err(|e| {
-                StorageError::Secret(format!("{}: malformed JSON ({e}); fix or delete the file", self.path.display()))
+                StorageError::Secret(format!(
+                    "{}: malformed JSON ({e}); fix or delete the file",
+                    self.path.display()
+                ))
             }),
         }
     }
@@ -352,8 +363,14 @@ mod tests {
         let store = FileSecretStore::new(dir.0.join("secrets.json"));
         store.set(&secret_key_for("a"), "pw-a").expect("set a");
         store.set(&secret_key_for("b"), "pw-b").expect("set b");
-        assert_eq!(store.get(&secret_key_for("a")).expect("a").as_deref(), Some("pw-a"));
-        assert_eq!(store.get(&secret_key_for("b")).expect("b").as_deref(), Some("pw-b"));
+        assert_eq!(
+            store.get(&secret_key_for("a")).expect("a").as_deref(),
+            Some("pw-a")
+        );
+        assert_eq!(
+            store.get(&secret_key_for("b")).expect("b").as_deref(),
+            Some("pw-b")
+        );
     }
 
     #[test]
@@ -363,7 +380,13 @@ mod tests {
         FileSecretStore::new(&path).set("k", "v").expect("set");
         drop(FileSecretStore::new(&path));
         // A fresh instance over the same file sees the value.
-        assert_eq!(FileSecretStore::new(&path).get("k").expect("get").as_deref(), Some("v"));
+        assert_eq!(
+            FileSecretStore::new(&path)
+                .get("k")
+                .expect("get")
+                .as_deref(),
+            Some("v")
+        );
     }
 
     #[test]
@@ -373,7 +396,10 @@ mod tests {
         fs::write(&path, "{ not json").expect("write corrupt");
         let store = FileSecretStore::new(&path);
         assert!(store.get("k").is_err(), "corrupt file must error");
-        assert!(store.set("k", "v").is_err(), "corrupt file must not silently overwrite");
+        assert!(
+            store.set("k", "v").is_err(),
+            "corrupt file must not silently overwrite"
+        );
         // The corrupt bytes are still on disk (nothing was wiped).
         assert_eq!(fs::read_to_string(&path).expect("read"), "{ not json");
     }
@@ -382,7 +408,9 @@ mod tests {
     fn file_content_is_json_map() {
         let dir = TempDir::new("content");
         let path = dir.0.join("secrets.json");
-        FileSecretStore::new(&path).set(&secret_key_for("c1"), "pw").expect("set");
+        FileSecretStore::new(&path)
+            .set(&secret_key_for("c1"), "pw")
+            .expect("set");
         let text = fs::read_to_string(&path).expect("read");
         let parsed: serde_json::Value = serde_json::from_str(&text).expect("valid json");
         assert_eq!(parsed["navicator:c1"], "pw");
@@ -408,7 +436,10 @@ mod tests {
         }
 
         fn seed(&self, key: &str, value: &str) {
-            self.map.lock().expect("map").insert(key.to_owned(), value.to_owned());
+            self.map
+                .lock()
+                .expect("map")
+                .insert(key.to_owned(), value.to_owned());
         }
 
         fn new_with_value(key: &str, value: &str) -> Self {
@@ -424,7 +455,9 @@ mod tests {
         fn fail(&self, op: &str) -> Result<(), StorageError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.broken.load(Ordering::SeqCst) {
-                return Err(StorageError::Secret(format!("in-memory store is broken ({op})")));
+                return Err(StorageError::Secret(format!(
+                    "in-memory store is broken ({op})"
+                )));
             }
             Ok(())
         }
@@ -555,7 +588,11 @@ mod tests {
             Box::new(std::sync::Arc::clone(&fallback)),
         );
         assert_eq!(store.get("k").expect("get").as_deref(), Some("keyring"));
-        assert_eq!(fallback.calls(), 0, "a primary hit must not touch the fallback");
+        assert_eq!(
+            fallback.calls(),
+            0,
+            "a primary hit must not touch the fallback"
+        );
     }
 
     #[test]
@@ -587,8 +624,15 @@ mod tests {
         // after the keyring was wiped and recovered.
         assert_eq!(primary.get("k").expect("get").as_deref(), Some("file-era"));
         let before = fallback.calls();
-        assert_eq!(store.get("k").expect("get again").as_deref(), Some("file-era"));
-        assert_eq!(fallback.calls(), before, "promoted secret is read from the primary");
+        assert_eq!(
+            store.get("k").expect("get again").as_deref(),
+            Some("file-era")
+        );
+        assert_eq!(
+            fallback.calls(),
+            before,
+            "promoted secret is read from the primary"
+        );
     }
 
     #[test]

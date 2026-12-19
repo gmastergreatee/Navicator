@@ -92,16 +92,16 @@ mod tests {
     use serde_json::json;
 
     fn col(name: &str) -> ColumnMeta {
-        ColumnMeta { name: name.to_owned(), type_tag: "NVarchar".into() }
+        ColumnMeta {
+            name: name.to_owned(),
+            type_tag: "NVarchar".into(),
+        }
     }
 
     #[test]
     fn header_and_plain_rows_use_crlf() {
         let cols = vec![col("a"), col("b")];
-        let rows = vec![
-            vec![json!("x"), json!(1)],
-            vec![json!("y"), json!(2)],
-        ];
+        let rows = vec![vec![json!("x"), json!(1)], vec![json!("y"), json!(2)]];
         assert_eq!(render_csv(&cols, &rows), "a,b\r\nx,1\r\ny,2\r\n");
     }
 
@@ -116,8 +116,8 @@ mod tests {
     fn quoting_when_field_has_comma_quote_or_newline() {
         let cols = vec![col("v")];
         let rows = vec![
-            vec![json!("a,b")],      // comma -> quoted
-            vec![json!("say \"hi\"")], // quotes -> doubled + quoted
+            vec![json!("a,b")],         // comma -> quoted
+            vec![json!("say \"hi\"")],  // quotes -> doubled + quoted
             vec![json!("line\nbreak")], // LF -> quoted
             vec![json!("cr\rhere")],    // CR -> quoted
         ];
@@ -155,7 +155,10 @@ mod tests {
         let rows = vec![vec![json!({"k": 1})], vec![json!([1, 2])]];
         // Compact JSON, then RFC-escaped: {"k":1} contains quotes -> "{""k"":1}";
         // [1,2] contains a comma -> "[1,2]".
-        assert_eq!(render_csv(&cols, &rows), "j\r\n\"{\"\"k\"\":1}\"\r\n\"[1,2]\"\r\n");
+        assert_eq!(
+            render_csv(&cols, &rows),
+            "j\r\n\"{\"\"k\"\":1}\"\r\n\"[1,2]\"\r\n"
+        );
     }
 
     #[test]
@@ -184,6 +187,9 @@ mod tests {
     fn unicode_fields_pass_through_and_quote_on_specials() {
         let cols = vec![col("v")];
         let rows = vec![vec![json!("héllo, wörld")], vec![json!("日本語")]];
-        assert_eq!(render_csv(&cols, &rows), "v\r\n\"héllo, wörld\"\r\n日本語\r\n");
+        assert_eq!(
+            render_csv(&cols, &rows),
+            "v\r\n\"héllo, wörld\"\r\n日本語\r\n"
+        );
     }
 }

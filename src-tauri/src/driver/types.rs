@@ -50,7 +50,10 @@ pub struct QueryRequest {
 impl QueryRequest {
     /// Convenience for plain, parameter-less batches (the editor path).
     pub fn sql(sql: impl Into<String>) -> Self {
-        Self { sql: sql.into(), params: Vec::new() }
+        Self {
+            sql: sql.into(),
+            params: Vec::new(),
+        }
     }
 }
 
@@ -140,7 +143,12 @@ pub struct TreeNode {
 
 impl TreeNode {
     /// Build a leaf-less node with empty meta.
-    pub fn new(id: NodeId, kind: impl Into<String>, label: impl Into<String>, has_children: bool) -> Self {
+    pub fn new(
+        id: NodeId,
+        kind: impl Into<String>,
+        label: impl Into<String>,
+        has_children: bool,
+    ) -> Self {
         Self {
             id,
             kind: kind.into(),
@@ -243,15 +251,23 @@ impl ConnectionConfig {
                 if let Some(inst) = instance {
                     let t = inst.trim();
                     if t.is_empty() {
-                        errs.push("instance must not be empty (clear it for the default instance)".into());
+                        errs.push(
+                            "instance must not be empty (clear it for the default instance)".into(),
+                        );
                     } else if t.contains('\\') || t.contains('/') {
                         errs.push("instance must not contain '\\' or '/'".into());
                     }
                 }
-                if let Some(db) = database && db.trim().is_empty() {
-                    errs.push("database must not be empty (clear it for the server default)".into());
+                if let Some(db) = database
+                    && db.trim().is_empty()
+                {
+                    errs.push(
+                        "database must not be empty (clear it for the server default)".into(),
+                    );
                 }
-                if let MssqlAuth::SqlServer { user, .. } = auth && user.trim().is_empty() {
+                if let MssqlAuth::SqlServer { user, .. } = auth
+                    && user.trim().is_empty()
+                {
                     errs.push("SQL auth requires a user name".into());
                 }
                 if let Some(ca) = &tls.ca_file {
@@ -265,11 +281,7 @@ impl ConnectionConfig {
                     errs.push("query timeout must be >= 1 second or unset (None = off)".into());
                 }
 
-                if errs.is_empty() {
-                    Ok(())
-                } else {
-                    Err(errs)
-                }
+                if errs.is_empty() { Ok(()) } else { Err(errs) }
             }
         }
     }
@@ -286,7 +298,10 @@ pub enum MssqlAuth {
     /// the `auth_mode` column both use `"sql"`; the frontend never sees the
     /// variant name. Pinned by `wire_shape_matches_frontend_contract` below.
     #[serde(rename = "sql")]
-    SqlServer { user: String, password: String },
+    SqlServer {
+        user: String,
+        password: String,
+    },
     Windows,
 }
 
@@ -303,7 +318,11 @@ pub struct MssqlTls {
 
 impl Default for MssqlTls {
     fn default() -> Self {
-        Self { encrypt: true, trust_cert: true, ca_file: None }
+        Self {
+            encrypt: true,
+            trust_cert: true,
+            ca_file: None,
+        }
     }
 }
 
@@ -395,10 +414,22 @@ mod tests {
 
         // Serialization must emit the same tag values (round trip).
         let out = serde_json::to_string(&cfg).expect("serialize");
-        assert!(out.contains("\"mode\":\"sql\""), "auth tag must be \"sql\": {out}");
-        assert!(out.contains("\"kind\":\"named_pipe\""), "transport tag: {out}");
-        assert!(!out.contains("\"sqlserver\""), "no leaked variant name: {out}");
-        assert!(!out.contains("\"namedpipe\""), "no leaked variant name: {out}");
+        assert!(
+            out.contains("\"mode\":\"sql\""),
+            "auth tag must be \"sql\": {out}"
+        );
+        assert!(
+            out.contains("\"kind\":\"named_pipe\""),
+            "transport tag: {out}"
+        );
+        assert!(
+            !out.contains("\"sqlserver\""),
+            "no leaked variant name: {out}"
+        );
+        assert!(
+            !out.contains("\"namedpipe\""),
+            "no leaked variant name: {out}"
+        );
 
         let win_tcp = serde_json::from_str::<ConnectionConfig>(
             r#"{

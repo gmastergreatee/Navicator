@@ -9,8 +9,8 @@ pub mod types;
 
 pub use mssql::MssqlDriver;
 pub use types::{
-    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, MssqlAuth,
-    MssqlTls, NodeId, QueryRequest, RowSet, TreeNode, Transport, CONFIG_SCHEMA_VERSION,
+    BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, CompletionItem,
+    ConnectionConfig, MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, Transport, TreeNode,
 };
 
 use std::collections::HashMap;
@@ -41,7 +41,10 @@ pub enum DriverError {
     Config(String),
     /// An engine-level failure. `engine` is the driver id (e.g. "mssql").
     #[error("{engine}: {message}")]
-    Engine { engine: &'static str, message: String },
+    Engine {
+        engine: &'static str,
+        message: String,
+    },
     /// An operation exceeded its time bound.
     #[error("timed out after {secs}s")]
     Timeout { secs: u64 },
@@ -53,7 +56,10 @@ pub enum DriverError {
 impl DriverError {
     /// Wrap any `Display` error as an engine error for the given driver id.
     pub fn engine(engine: &'static str, message: impl std::fmt::Display) -> Self {
-        DriverError::Engine { engine, message: message.to_string() }
+        DriverError::Engine {
+            engine,
+            message: message.to_string(),
+        }
     }
 }
 
@@ -88,7 +94,8 @@ pub trait Session: Send + Sync {
     /// and table/view columns. System objects stay hidden (tree-consistent
     /// default). Engines without catalog metadata answer
     /// [`DriverError::Config`].
-    async fn completion_context(&self, database: Option<&str>) -> DriverResult<Vec<CompletionItem>>;
+    async fn completion_context(&self, database: Option<&str>)
+    -> DriverResult<Vec<CompletionItem>>;
     /// Close the session. Idempotent.
     async fn close(&self) -> DriverResult<()>;
 }
@@ -121,7 +128,11 @@ impl DriverRegistry {
 
     /// Look up a driver by engine tag.
     pub fn get(&self, engine: &str) -> Option<&dyn Driver> {
-        self.drivers.iter().map(|d| d.as_ref()).rev().find(|d| d.id() == engine)
+        self.drivers
+            .iter()
+            .map(|d| d.as_ref())
+            .rev()
+            .find(|d| d.id() == engine)
     }
 
     /// All registered engine tags, in registration order.
@@ -257,13 +268,20 @@ mod tests {
         async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
             Ok(Vec::new())
         }
-        async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        async fn browse(
+            &self,
+            _parent: NodeId,
+            _opts: &BrowseOptions,
+        ) -> DriverResult<Vec<TreeNode>> {
             Ok(Vec::new())
         }
         async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
             Ok(String::new())
         }
-        async fn completion_context(&self, _database: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+        async fn completion_context(
+            &self,
+            _database: Option<&str>,
+        ) -> DriverResult<Vec<CompletionItem>> {
             Ok(Vec::new())
         }
         async fn close(&self) -> DriverResult<()> {
@@ -353,7 +371,10 @@ mod tests {
     fn error_display() {
         let e = DriverError::Config("bad host".into());
         assert_eq!(e.to_string(), "invalid connection config: bad host");
-        let e = DriverError::Engine { engine: "mssql", message: "boom".into() };
+        let e = DriverError::Engine {
+            engine: "mssql",
+            message: "boom".into(),
+        };
         assert_eq!(e.to_string(), "mssql: boom");
         let e = DriverError::Timeout { secs: 20 };
         assert_eq!(e.to_string(), "timed out after 20s");
@@ -371,17 +392,27 @@ mod tests {
         struct TrivialDriver;
         #[async_trait]
         impl Driver for TrivialDriver {
-            fn id(&self) -> &'static str { "trivial" }
-            fn display_name(&self) -> &'static str { "Trivial" }
+            fn id(&self) -> &'static str {
+                "trivial"
+            }
+            fn display_name(&self) -> &'static str {
+                "Trivial"
+            }
             fn capabilities(&self) -> Capabilities {
                 Capabilities {
-                    sql_editor: true, catalog_browser: true, crud_grid: true,
-                    er_diagrams: true, transactions: true, bulk_import: true,
+                    sql_editor: true,
+                    catalog_browser: true,
+                    crud_grid: true,
+                    er_diagrams: true,
+                    transactions: true,
+                    bulk_import: true,
                     batch_execution: true,
                 }
             }
             async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
-                Ok(Box::new(FakeSession { closed: Arc::new(AtomicBool::new(false)) }))
+                Ok(Box::new(FakeSession {
+                    closed: Arc::new(AtomicBool::new(false)),
+                }))
             }
         }
 
@@ -398,7 +429,9 @@ mod tests {
         pool.close("c1").await;
         assert!(!pool.contains("c1"));
         // The cloned Arc still answers (its own close is independent).
-        s3.query(&QueryRequest::sql("SELECT 1")).await.expect("clone alive");
+        s3.query(&QueryRequest::sql("SELECT 1"))
+            .await
+            .expect("clone alive");
         s3.close().await.expect("clone close");
     }
 
@@ -466,8 +499,14 @@ mod tests {
     async fn pool_open_error_propagates_and_pools_nothing() {
         let pool = SessionPool::new();
         // FakeDriver::connect always errors.
-        let err = pool.open(&FakeDriver, "bad", &dummy_cfg()).await.expect_err("connect fails");
-        assert!(err.to_string().contains("not implemented"), "unexpected: {err}");
+        let err = pool
+            .open(&FakeDriver, "bad", &dummy_cfg())
+            .await
+            .expect_err("connect fails");
+        assert!(
+            err.to_string().contains("not implemented"),
+            "unexpected: {err}"
+        );
         assert!(!pool.contains("bad"));
         assert!(pool.get("bad").is_none());
     }

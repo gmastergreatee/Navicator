@@ -15,9 +15,9 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::driver::types::{ColumnMeta, RowSet};
 use crate::driver::DriverError;
 use crate::driver::DriverResult;
+use crate::driver::types::{ColumnMeta, RowSet};
 
 /// Runs retained per connection before the oldest is evicted wholesale.
 pub const MAX_RUNS_PER_CONNECTION: usize = 5;
@@ -91,7 +91,9 @@ impl ResultStore {
         }
 
         inner.run_results.insert(run_id, ids.clone());
-        inner.run_connection.insert(run_id, connection_id.to_owned());
+        inner
+            .run_connection
+            .insert(run_id, connection_id.to_owned());
         // No `mut` binding needed: `queue: &mut VecDeque`, and dereferencing a
         // `&mut` reference is already a mutable place.
         let queue = inner.runs.entry(connection_id.to_owned()).or_default();
@@ -272,10 +274,22 @@ mod tests {
         assert_eq!(page.columns.len(), 1);
 
         // Offset beyond the end: empty.
-        assert!(store.query_page(id, 99, 10).expect("past end").rows.is_empty());
+        assert!(
+            store
+                .query_page(id, 99, 10)
+                .expect("past end")
+                .rows
+                .is_empty()
+        );
 
         // i64::MAX offset does not overflow.
-        assert!(store.query_page(id, i64::MAX, 10).expect("huge").rows.is_empty());
+        assert!(
+            store
+                .query_page(id, i64::MAX, 10)
+                .expect("huge")
+                .rows
+                .is_empty()
+        );
 
         // Limit 0: empty page.
         assert!(store.query_page(id, 0, 0).expect("limit 0").rows.is_empty());
@@ -332,7 +346,10 @@ mod tests {
             store.query_page(first[0], 0, 10),
             Err(DriverError::Config(_))
         ));
-        assert_eq!(store.query_page(second[0], 0, 10).expect("new").total_rows, 4);
+        assert_eq!(
+            store.query_page(second[0], 0, 10).expect("new").total_rows,
+            4
+        );
     }
 
     #[test]

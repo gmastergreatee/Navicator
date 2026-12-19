@@ -47,7 +47,9 @@ use tokio::net::windows::named_pipe::ClientOptions;
 enum Transport {
     Tcp,
     /// `None` means "derive the pipe name from the connection string".
-    Pipe { name: Option<String> },
+    Pipe {
+        name: Option<String>,
+    },
 }
 
 /// Either transport, unified behind one concrete stream type so every test
@@ -82,9 +84,7 @@ impl tokio::io::AsyncWrite for AnyStream {
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
         match self.get_mut() {
-            AnyStream::Tcp(s) => {
-                tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(s), cx, buf)
-            }
+            AnyStream::Tcp(s) => tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(s), cx, buf),
             #[cfg(windows)]
             AnyStream::Pipe(p) => tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(p), cx, buf),
         }
@@ -236,8 +236,12 @@ fn parse_args_from(
             "--integrated" => force_integrated = true,
             "--skip-bulk" => skip_bulk = true,
             "--sql-auth" => {
-                let user = args.next().ok_or_else(|| "--sql-auth requires USER".to_string())?;
-                let pass = args.next().ok_or_else(|| "--sql-auth requires PASS".to_string())?;
+                let user = args
+                    .next()
+                    .ok_or_else(|| "--sql-auth requires USER".to_string())?;
+                let pass = args
+                    .next()
+                    .ok_or_else(|| "--sql-auth requires PASS".to_string())?;
                 sql_auth = Some((user, pass));
             }
             "--trust-cert" => trust_cert = true,
@@ -299,7 +303,9 @@ fn parse_args_from(
 
     let connstring = match connstring {
         Some(c) => c,
-        None => env_conn.ok_or("no connection string given (set TIBERIUS_TEST_CONNECTION_STRING or pass one)")?,
+        None => env_conn.ok_or(
+            "no connection string given (set TIBERIUS_TEST_CONNECTION_STRING or pass one)",
+        )?,
     };
 
     if connstring.trim().is_empty() {
@@ -351,9 +357,7 @@ async fn connect_any(config: Config, transport: &Transport) -> tiberius::Result<
         }
         #[cfg(windows)]
         Transport::Pipe { name } => {
-            let name = name
-                .as_deref()
-                .unwrap_or(DEFAULT_PIPE);
+            let name = name.as_deref().unwrap_or(DEFAULT_PIPE);
             let pipe = ClientOptions::new().open(name)?;
             Client::connect(config, AnyStream::Pipe(pipe).compat_write()).await
         }
@@ -477,28 +481,35 @@ async fn run(options: Options) -> tiberius::Result<bool> {
         }
 
         println!("\n## auth: {name}");
-        let mut client = match tokio::time::timeout(CONNECT_TIMEOUT, connect_any(config, &options.transport)).await {
-            Err(_) => {
-                checks.push(Check {
-                    name: format!("auth[{name}] connect"),
-                    status: Status::Fail,
-                    detail: format!("timed out after {}s", CONNECT_TIMEOUT.as_secs()),
-                });
-                continue;
-            }
-            Ok(Err(e)) => {
-                checks.push(Check {
-                    name: format!("auth[{name}] connect"),
-                    status: Status::Fail,
-                    detail: e.to_string(),
-                });
-                continue;
-            }
-            Ok(Ok(c)) => c,
-        };
+        let mut client =
+            match tokio::time::timeout(CONNECT_TIMEOUT, connect_any(config, &options.transport))
+                .await
+            {
+                Err(_) => {
+                    checks.push(Check {
+                        name: format!("auth[{name}] connect"),
+                        status: Status::Fail,
+                        detail: format!("timed out after {}s", CONNECT_TIMEOUT.as_secs()),
+                    });
+                    continue;
+                }
+                Ok(Err(e)) => {
+                    checks.push(Check {
+                        name: format!("auth[{name}] connect"),
+                        status: Status::Fail,
+                        detail: e.to_string(),
+                    });
+                    continue;
+                }
+                Ok(Ok(c)) => c,
+            };
 
         // Server version + latency on this connection.
-        let version_rows = client.query("SELECT @@VERSION", &[]).await?.into_first_result().await?;
+        let version_rows = client
+            .query("SELECT @@VERSION", &[])
+            .await?
+            .into_first_result()
+            .await?;
         let version_str: Option<&str> = version_rows.first().and_then(|r| r.get(0));
         let version = version_str.unwrap_or("?").to_string();
         if server_version.is_empty() {
@@ -509,7 +520,11 @@ async fn run(options: Options) -> tiberius::Result<bool> {
         if options.latency_samples > 0 {
             for _ in 0..options.latency_samples {
                 let t0 = Instant::now();
-                let _ = client.query("SELECT 1", &[]).await?.into_first_result().await?;
+                let _ = client
+                    .query("SELECT 1", &[])
+                    .await?
+                    .into_first_result()
+                    .await?;
                 latencies.push(t0.elapsed());
             }
         }
@@ -710,7 +725,11 @@ async fn go_split_script(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius
     let mut total_sets = 0usize;
     let mut ok = batches.len() == 3;
     for (i, batch) in batches.iter().enumerate() {
-        let sets = client.query(batch.as_str(), &[]).await?.into_results().await?;
+        let sets = client
+            .query(batch.as_str(), &[])
+            .await?
+            .into_results()
+            .await?;
         total_sets += sets.len();
         if sets.len() != 1 || sets[0].is_empty() {
             ok = false;
@@ -732,7 +751,11 @@ async fn go_split_script(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius
     println!("{detail}");
     checks.push(Check {
         name: "GO-split sequential batches".into(),
-        status: if ok && total_sets == 3 { Status::Pass } else { Status::Fail },
+        status: if ok && total_sets == 3 {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
         detail,
     });
     Ok(())
@@ -857,7 +880,11 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
         .into_results()
         .await?;
 
-    let rows = client.query("SELECT * FROM #types", &[]).await?.into_first_result().await?;
+    let rows = client
+        .query("SELECT * FROM #types", &[])
+        .await?
+        .into_first_result()
+        .await?;
     let Some(row) = rows.first() else {
         checks.push(Check {
             name: "type round-trips".into(),
@@ -877,7 +904,11 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
     for (i, (col, data)) in row.cells().enumerate() {
         let rendered = format!("{:?}", data);
         let truncated: String = rendered.chars().take(90).collect();
-        let ellipsis = if rendered.chars().count() > 90 { "…" } else { "" };
+        let ellipsis = if rendered.chars().count() > 90 {
+            "…"
+        } else {
+            ""
+        };
         println!("  [{i}] {}: {}{}", col.name(), truncated, ellipsis);
     }
 
@@ -981,7 +1012,11 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
     println!("{detail}");
     checks.push(Check {
         name: "type round-trips".into(),
-        status: if client_ok && server_ok { Status::Pass } else { Status::Fail },
+        status: if client_ok && server_ok {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
         detail,
     });
     Ok(())
@@ -991,7 +1026,11 @@ async fn type_roundtrip(client: &mut Conn, checks: &mut Vec<Check>) -> tiberius:
 // Large fetch + pagination timing
 // ---------------------------------------------------------------------------
 
-async fn large_fetch(client: &mut Conn, checks: &mut Vec<Check>, rows: usize) -> tiberius::Result<()> {
+async fn large_fetch(
+    client: &mut Conn,
+    checks: &mut Vec<Check>,
+    rows: usize,
+) -> tiberius::Result<()> {
     println!("\n## large fetch ({rows} rows)");
 
     let t_create = Instant::now();
@@ -1078,7 +1117,11 @@ async fn large_fetch(client: &mut Conn, checks: &mut Vec<Check>, rows: usize) ->
     println!("{full_detail}");
     checks.push(Check {
         name: "large fetch (streaming)".into(),
-        status: if count == rows as u64 { Status::Pass } else { Status::Fail },
+        status: if count == rows as u64 {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
         detail: full_detail,
     });
 
@@ -1231,7 +1274,11 @@ async fn bulk_insert_benchmark(client: &mut Conn, checks: &mut Vec<Check>) -> ti
     let native_count_ok = native_count == Some(N as i32);
     checks.push(Check {
         name: "native bulk_insert".into(),
-        status: if native_count_ok { Status::Pass } else { Status::Fail },
+        status: if native_count_ok {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
         detail: format!("{native_detail} | count_ok={native_count_ok}"),
     });
 
@@ -1265,7 +1312,13 @@ async fn bulk_insert_benchmark(client: &mut Conn, checks: &mut Vec<Check>) -> ti
                 sql.push(',');
             }
             let base = r * 4;
-            sql.push_str(&format!("(@P{}, @P{}, @P{}, @P{})", base + 1, base + 2, base + 3, base + 4));
+            sql.push_str(&format!(
+                "(@P{}, @P{}, @P{}, @P{})",
+                base + 1,
+                base + 2,
+                base + 3,
+                base + 4
+            ));
         }
         let res = client.execute(sql.as_str(), &params).await?;
         inserted += res.total() as i64;
@@ -1351,13 +1404,22 @@ mod tests {
 
     #[test]
     fn ado_value_basic() {
-        assert_eq!(ado_value("database=master", "database"), Some("master".into()));
+        assert_eq!(
+            ado_value("database=master", "database"),
+            Some("master".into())
+        );
     }
 
     #[test]
     fn ado_value_case_insensitive_and_trimmed() {
-        assert_eq!(ado_value(" DATABASE = master ", "database"), Some("master".into()));
-        assert_eq!(ado_value("Server=LOC;Database=Db", "database"), Some("Db".into()));
+        assert_eq!(
+            ado_value(" DATABASE = master ", "database"),
+            Some("master".into())
+        );
+        assert_eq!(
+            ado_value("Server=LOC;Database=Db", "database"),
+            Some("Db".into())
+        );
     }
 
     #[test]
@@ -1378,14 +1440,20 @@ mod tests {
         // "instance name" must not be matched by the "instance" key.
         assert_eq!(ado_value("instance name=SQLEXPRESS", "instance"), None);
         assert_eq!(ado_value("instance=SQLEXPRESS", "instance name"), None);
-        assert_eq!(ado_value("instance name=SQLEXPRESS", "instance name"), Some("SQLEXPRESS".into()));
+        assert_eq!(
+            ado_value("instance name=SQLEXPRESS", "instance name"),
+            Some("SQLEXPRESS".into())
+        );
     }
 
     #[test]
     fn ado_value_known_limitation_quoted_value() {
         // Documented limitation: naive `;` split does not honour ADO quoting.
         // Only used for display + pipe derivation; tiberius parses authoritatively.
-        assert_eq!(ado_value(r#"password="a;b""#, "password"), Some("\"a".into()));
+        assert_eq!(
+            ado_value(r#"password="a;b""#, "password"),
+            Some("\"a".into())
+        );
     }
 
     // -- derive_pipe_name ------------------------------------------------------
@@ -1518,10 +1586,7 @@ mod tests {
     fn split_go_trailing_blank_line_is_preserved() {
         // A genuinely blank line at the end of the script belongs to the
         // batch (faithful replay), so the batch keeps its trailing newline.
-        assert_eq!(
-            split_go("SELECT 1\n\n"),
-            vec!["SELECT 1\n\n".to_string()]
-        );
+        assert_eq!(split_go("SELECT 1\n\n"), vec!["SELECT 1\n\n".to_string()]);
     }
 
     #[test]
@@ -1703,7 +1768,10 @@ mod tests {
     fn parse_pipe_forms() {
         // Bare --pipe derives the name from the instance in the connstring.
         let o = parse_args_from(
-            vec!["--pipe".into(), "server=localhost;instance name=SQLEXPRESS".into()],
+            vec![
+                "--pipe".into(),
+                "server=localhost;instance name=SQLEXPRESS".into(),
+            ],
             None,
         )
         .unwrap();
@@ -1724,11 +1792,8 @@ mod tests {
         );
 
         // --pipe=NAME is taken verbatim, even when it looks flag-like.
-        let o = parse_args_from(
-            vec!["--pipe=\\\\.\\pipe\\custom".into(), "cs".into()],
-            None,
-        )
-        .unwrap();
+        let o =
+            parse_args_from(vec!["--pipe=\\\\.\\pipe\\custom".into(), "cs".into()], None).unwrap();
         assert_eq!(
             o.transport,
             Transport::Pipe {

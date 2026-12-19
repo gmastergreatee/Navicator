@@ -77,7 +77,10 @@ pub fn classify(target: &str, level: Level, message: &str) -> Option<String> {
     if !(Level::ERROR < level && level < Level::TRACE) {
         return None;
     }
-    if NOISE_PREFIXES.iter().any(|prefix| message.starts_with(prefix)) {
+    if NOISE_PREFIXES
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
         return None;
     }
     if is_login_ack(message) {
@@ -113,7 +116,10 @@ impl Subscriber for GateSubscriber {
         Some(LevelFilter::TRACE)
     }
 
-    fn register_callsite(&self, _metadata: &'static Metadata<'static>) -> tracing::subscriber::Interest {
+    fn register_callsite(
+        &self,
+        _metadata: &'static Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
         // Every callsite is of interest; the per-batch subscriber does the
         // fine-grained filtering inside `event()`.
         tracing::subscriber::Interest::always()
@@ -213,7 +219,9 @@ impl Subscriber for CaptureSubscriber {
 
 /// Take everything captured so far, in emission order (poison-tolerant).
 pub fn drain(shared: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-    let mut guard = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     std::mem::take(&mut *guard)
 }
 
@@ -249,7 +257,7 @@ mod tests {
     use tracing::field;
     use tracing::instrument::WithSubscriber;
     use tracing::metadata::Kind;
-    use tracing::subscriber::{with_default, Interest};
+    use tracing::subscriber::{Interest, with_default};
 
     /// Stand-in callsite so a `Metadata<'static>` can be built at const time.
     /// Its `metadata()` is never consulted by the code under test.
@@ -320,14 +328,35 @@ mod tests {
     #[test]
     fn classify_login_ack_heuristic() {
         // Real login ACK shapes: "<prog> version <u32>" — filtered.
-        assert!(classify("tiberius::x", Level::DEBUG, "Microsoft SQL Server version 17000").is_none());
+        assert!(
+            classify(
+                "tiberius::x",
+                Level::DEBUG,
+                "Microsoft SQL Server version 17000"
+            )
+            .is_none()
+        );
         assert!(classify("tiberius::x", Level::DEBUG, "prog version 0").is_none());
         assert!(classify("tiberius::x", Level::DEBUG, "prog version 4294967295").is_none());
         // The LAST " version " wins.
         assert!(classify("tiberius::x", Level::DEBUG, "a version 1 b version 2").is_none());
         // Dotted server versions never parse as u32 — captured.
-        assert!(classify("tiberius::x", Level::DEBUG, "Microsoft SQL Server 17.0.1000.7").is_some());
-        assert!(classify("tiberius::x", Level::DEBUG, "Microsoft SQL Server version 17.0.1000.7").is_some());
+        assert!(
+            classify(
+                "tiberius::x",
+                Level::DEBUG,
+                "Microsoft SQL Server 17.0.1000.7"
+            )
+            .is_some()
+        );
+        assert!(
+            classify(
+                "tiberius::x",
+                Level::DEBUG,
+                "Microsoft SQL Server version 17.0.1000.7"
+            )
+            .is_some()
+        );
         // Out-of-u32 and non-numeric suffixes are captured.
         assert!(classify("tiberius::x", Level::DEBUG, "prog version 4294967296").is_some());
         assert!(classify("tiberius::x", Level::DEBUG, "prog version abc").is_some());
@@ -339,7 +368,12 @@ mod tests {
     #[test]
     fn classify_combined_gate() {
         assert_eq!(
-            classify("tiberius::tds::stream::token", Level::WARN, "Server requested routing to a new address: 1.2.3.4").as_deref(),
+            classify(
+                "tiberius::tds::stream::token",
+                Level::WARN,
+                "Server requested routing to a new address: 1.2.3.4"
+            )
+            .as_deref(),
             None
         );
         assert_eq!(
@@ -381,7 +415,10 @@ mod tests {
         let capture = CaptureSubscriber::default();
         let a = capture.shared();
         let b = capture.shared();
-        assert!(Arc::ptr_eq(&a, &b), "shared() must hand out clones of one Arc");
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "shared() must hand out clones of one Arc"
+        );
         assert!(Subscriber::enabled(&capture, &TEST_META));
         assert_eq!(
             Subscriber::new_span(&capture, &Attributes::new(&TEST_META, &empty_valueset())),
