@@ -224,3 +224,164 @@ export async function browseCatalog(
 export async function objectDdl(id: string, node: string): Promise<string> {
   return invoke<string>("object_ddl", { id, node });
 }
+
+// --- M3: SQL editor wire types (mirrors editor/*.rs + driver/types.rs) -----
+
+export interface ColumnMeta {
+  name: string;
+  /** Engine-native type name (e.g. `NVarchar`, `Intn`). Display-only. */
+  type_tag: string;
+}
+
+/** Autocomplete suggestion. `kind` is an engine-defined category string
+ *  (`database` | `schema` | `table` | `view` | `procedure` | `function` |
+ *  `column`); `owner` (schema-qualified) exists ONLY for columns. */
+export interface CompletionItem {
+  label: string;
+  kind: string;
+  owner: string | null;
+  detail: string | null;
+}
+
+export type BatchStatus = "ok" | "error" | "cancelled";
+
+/** One execution slot's outcome (`GO n` repeats each get their own slot). */
+export interface BatchOutcome {
+  index: number;
+  sql: string;
+  status: BatchStatus;
+  error: string | null;
+  duration_ms: number;
+  row_count: number;
+  result_ids: string[];
+  message: string | null;
+}
+
+export interface RunOutcome {
+  outcomes: BatchOutcome[];
+  /** True when a cancel/timeout discarded the editor session mid-run. */
+  connection_discarded: boolean;
+}
+
+/** Progress event ("editor-progress") — emitted before each batch starts.
+ *  The run id arrives with the FIRST event and enables `editorCancel`. */
+export interface RunProgress {
+  connection_id: string;
+  run_id: string;
+  batch_index: number;
+  batch_count: number;
+  elapsed_ms: number;
+}
+
+/** One virtualization window of a stored result set. */
+export interface ResultPage {
+  columns: ColumnMeta[];
+  rows: unknown[][];
+  offset: number;
+  limit: number;
+  total_rows: number;
+}
+
+// --- M3 Stage C: editor tab persistence (mirrors storage/db.rs) ------------
+
+/** Monaco cursor position. Lines/columns are 1-based; stored verbatim. */
+export interface EditorCursor {
+  line: number;
+  col: number;
+}
+
+/** Persisted selection, both ends inclusive (as Monaco reports them). */
+export interface EditorSelection {
+  start_line: number;
+  start_col: number;
+  end_line: number;
+  end_col: number;
+}
+
+export interface EditorTab {
+  id: string;
+  connection_id: string;
+  name: string;
+  sql_text: string;
+  cursor: EditorCursor;
+  /** null = no selection was persisted. */
+  selection: EditorSelection | null;
+  /** scrollTop in pixels; null = never persisted. */
+  scroll_top: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SaveEditorTabRequest {
+  /** null = create (backend generates a uuid v4); otherwise update that id. */
+  id: string | null;
+  connection_id: string;
+  name: string;
+  sql_text: string;
+  /** Omitted cursor defaults to (0,0). */
+  cursor: EditorCursor | null;
+  selection: EditorSelection | null;
+  scroll_top: number | null;
+}
+
+// --- M3 commands -------------------------------------------------------------
+
+/** Run a T-SQL script as GO-separated batches on the connection's DEDICATED
+ *  editor session. Awaits the full run; progress arrives via the
+ *  "editor-progress" event (listen with `onProgress` from @tauri-apps/api). */
+export async function editorRun(
+  connectionId: string,
+  sql: string,
+  database: string | null,
+): Promise<RunOutcome> {
+  return invoke<RunOutcome>("editor_run", { connectionId, sql, database });
+}
+
+/** Signal one in-flight run to cancel. Unknown/finished ids reject — treat a
+ *  rejection as "already done". */
+export async function editorCancel(runId: string): Promise<void> {
+  await invoke<void>("editor_cancel", { runId });
+}
+
+/** One page of a stored result set (the grid's virtualized window). */
+export async function queryPage(
+  resultId: string,
+  offset: number,
+  limit: number,
+): Promise<ResultPage> {
+  return invoke<ResultPage>("query_page", { resultId, offset, limit });
+}
+
+/** Export one stored result set as RFC 4180 CSV to `path`; returns rows
+ *  written. The path comes from the frontend save dialog (Stage D). */
+export async function resultExportCsv(resultId: string, path: string): Promise<number> {
+  return invoke<number>("result_export_csv", { resultId, path });
+}
+
+/** Autocomplete metadata: databases when `database` is null, otherwise that
+ *  database's schemas + objects + table/view columns. Runs on the pooled
+ *  BROWSE session so completions never stall behind a long editor run. */
+export async function completionContext(
+  id: string,
+  database: string | null,
+): Promise<CompletionItem[]> {
+  return invoke<CompletionItem[]>("completion_context", { id, database });
+}
+
+// --- M3 Stage C: editor tab commands -----------------------------------------
+
+/** All persisted tabs for a connection, oldest first. */
+export async function editorTabsList(connectionId: string): Promise<EditorTab[]> {
+  return invoke<EditorTab[]>("editor_tabs_list", { connectionId });
+}
+
+/** Create-or-update one tab; returns the stored row (authoritative ids and
+ *  timestamps). */
+export async function editorTabSave(request: SaveEditorTabRequest): Promise<EditorTab> {
+  return invoke<EditorTab>("editor_tab_save", { request });
+}
+
+/** Delete one tab. Idempotent — unknown ids are a no-op. */
+export async function editorTabDelete(id: string): Promise<void> {
+  await invoke<void>("editor_tab_delete", { id });
+}
