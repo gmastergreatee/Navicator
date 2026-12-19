@@ -9,21 +9,22 @@ scope, implementation notes, and acceptance criteria.
 | M1 | [App shell & connection manager](roadmap/m1-app-shell.md) | ✅ done | 2026-12-18 | Jan 2027 |
 | M2 | [Schema browser](roadmap/m2-schema-browser.md) | ✅ done | 2026-12-18 | Jan 2027 |
 | M3 | [SQL editor & results grid](roadmap/m3-sql-editor.md) | ✅ done | 2026-12-20 | Feb 2027 |
-| M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | 🚧 in progress | — | Dec 2026 |
-| M5 | [ER diagrams](roadmap/m5-er-diagrams.md) | ⬜ planned | — | Dec 2026 |
-| M6 | [Import & export](roadmap/m6-import-export.md) | ⬜ planned | — | Dec 2026 – Jan 2027 |
-| M7 | [History & snippets](roadmap/m7-history-snippets.md) | ⬜ planned | — | Jan 2027 |
-| M8 | [Packaging & v1.0 release](roadmap/m8-release.md) | ⬜ planned | — | Jan 2027 |
+| M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | 🚧 in progress | — | by Dec 22, 2026 |
+| M5 | [ER diagrams](roadmap/m5-er-diagrams.md) | ⬜ planned | — | by Dec 24, 2026 |
+| M6 | [Import & export](roadmap/m6-import-export.md) | ⬜ planned | — | by Dec 27, 2026 |
+| M7 | [History & snippets](roadmap/m7-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
+| M8 | [Packaging & v1.0 release](roadmap/m8-release.md) | ⬜ planned | — | by Jan 4, 2027 |
 
 Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · ❌ not planned
 
 > **Rebaseline (2026-12-20):** the original targets assumed roughly one milestone
-> per month. Actual pace has been about one per day — M0–M3 all shipped Dec 17–20
-> with every gate green — so finished milestones carried still-future targets,
-> which is why the table read oddly. Future targets above are rebaselined on the
-> observed velocity: best-effort, not commitments. M8 keeps the most slack because
-> packaging and release depend on clean-machine verification that does not compress
-> as well as feature work.
+> per month; actual pace has been about one per day — M0–M3 all shipped Dec 17–20
+> with every gate green, and even the largest milestone (M3, six stages) took two
+> days. Targets above are day-level, set at observed velocity: two days for large
+> milestones, one for smaller ones, plus slack for live-verification passes. M8
+> keeps the most slack because release work depends on clean-machine performance
+> re-verification and Linux artifacts built through CI (no unix host locally),
+> which do not compress as well as feature work. Best-effort, not commitments.
 
 ## Sequencing rationale
 
