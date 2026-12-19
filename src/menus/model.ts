@@ -19,7 +19,8 @@
 import type { AppState } from "../state/store";
 import { selectActiveMode, selectModes, selectSidebarCollapsed } from "../state/store";
 import type { en } from "../i18n/en";
-import { modKey, modShortcut } from "../util/platform";
+import { hasActiveEditor } from "../editor/activeEditor";
+import { modCombo, modKey, modShortcut } from "../util/platform";
 
 export interface MenuCommand {
   /** Stable unique id (tests and focus management key off it). */
@@ -61,6 +62,19 @@ export interface MenuActions {
   minimize: () => void;
   toggleMaximize: () => void;
   closeWindow: () => void;
+  // M3 Stage F — editor commands (registry-gated no-ops in actions.ts).
+  undo: () => void;
+  redo: () => void;
+  cut: () => void;
+  copy: () => void;
+  paste: () => void;
+  selectAll: () => void;
+  find: () => void;
+  toggleComment: () => void;
+  formatSelection: () => void;
+  formatDocument: () => void;
+  runQuery: () => void;
+  runAll: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -71,6 +85,9 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
   const activeMode = selectActiveMode(state);
   const collapsed = selectSidebarCollapsed(state);
   const modes = selectModes(state);
+  // Editor commands light up only while a query tab is mounted (Stage F).
+  // The MenuBar subscribes to the registry so this read stays live.
+  const editorAvailable = hasActiveEditor();
 
   return [
     {
@@ -92,18 +109,33 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
       id: "edit",
       label: t.menu.edit,
       commands: [
-        // Editor commands arrive with the query editor (M3); disabled until
-        // then so the full surface is visible.
-        { id: "edit.undo", label: t.menu.undo, shortcut: modKey("Z"), enabled: false },
-        { id: "edit.redo", label: t.menu.redo, shortcut: modKey("Y"), enabled: false },
+        // Editor commands (M3 Stage F): enabled only while a query tab is
+        // mounted; handlers are registry-gated no-ops otherwise.
+        { id: "edit.undo", label: t.menu.undo, shortcut: modKey("Z"), enabled: editorAvailable, run: actions.undo },
+        { id: "edit.redo", label: t.menu.redo, shortcut: modKey("Y"), enabled: editorAvailable, run: actions.redo },
         { id: "edit.sep1", role: "separator" },
-        { id: "edit.cut", label: t.menu.cut, shortcut: modKey("X"), enabled: false },
-        { id: "edit.copy", label: t.menu.copy, shortcut: modKey("C"), enabled: false },
-        { id: "edit.paste", label: t.menu.paste, shortcut: modKey("V"), enabled: false },
-        { id: "edit.selectAll", label: t.menu.selectAll, shortcut: modKey("A"), enabled: false },
+        { id: "edit.cut", label: t.menu.cut, shortcut: modKey("X"), enabled: editorAvailable, run: actions.cut },
+        { id: "edit.copy", label: t.menu.copy, shortcut: modKey("C"), enabled: editorAvailable, run: actions.copy },
+        { id: "edit.paste", label: t.menu.paste, shortcut: modKey("V"), enabled: editorAvailable, run: actions.paste },
+        { id: "edit.selectAll", label: t.menu.selectAll, shortcut: modKey("A"), enabled: editorAvailable, run: actions.selectAll },
         { id: "edit.sep2", role: "separator" },
-        { id: "edit.find", label: t.menu.find, shortcut: modKey("F"), enabled: false },
+        { id: "edit.find", label: t.menu.find, shortcut: modKey("F"), enabled: editorAvailable, run: actions.find },
+        { id: "edit.toggleComment", label: t.menu.toggleComment, shortcut: modKey("/"), enabled: editorAvailable, run: actions.toggleComment },
         { id: "edit.sep3", role: "separator" },
+        {
+          id: "edit.formatSelection",
+          label: t.menu.formatSelection,
+          enabled: editorAvailable,
+          run: actions.formatSelection,
+        },
+        {
+          id: "edit.formatDocument",
+          label: t.menu.formatDocument,
+          shortcut: modCombo(["ctrl", "shift", "F"]),
+          enabled: editorAvailable,
+          run: actions.formatDocument,
+        },
+        { id: "edit.sep4", role: "separator" },
         { id: "edit.preferences", label: t.menu.preferences, shortcut: modKey(","), run: actions.openSettings },
       ],
     },
@@ -138,6 +170,22 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           shortcut: modShortcut,
           run: actions.openPalette,
         },
+        { id: "tools.sep1", role: "separator" },
+        {
+          id: "tools.runQuery",
+          label: t.menu.runQuery,
+          shortcut: modCombo(["ctrl", "enter"]),
+          enabled: editorAvailable,
+          run: actions.runQuery,
+        },
+        {
+          id: "tools.runAll",
+          label: t.menu.runAll,
+          shortcut: modCombo(["ctrl", "alt", "enter"]),
+          enabled: editorAvailable,
+          run: actions.runAll,
+        },
+        { id: "tools.sep2", role: "separator" },
         { id: "tools.test", label: t.menu.testConnection, enabled: hasSelection, run: actions.testSelected },
         { id: "tools.delete", label: t.menu.deleteConnection, enabled: hasSelection, run: actions.deleteSelected },
       ],

@@ -5,16 +5,23 @@
  * MenuBar component only renders what this model says.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+import type { editor } from "monaco-editor";
 import type { AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { BUILTIN_MODES, DEFAULT_MODE_ID } from "../theme/modes";
 import { en } from "../i18n/en";
-import { modKey, modShortcut } from "../util/platform";
+import { modCombo, modKey, modShortcut } from "../util/platform";
+import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { buildMenu, type MenuActions, type MenuCommand, type MenuSection } from "./model";
+
+/** Stand-in instance for registry tests (the model never touches it). */
+function fakeInstance(): editor.IStandaloneCodeEditor {
+  return {} as editor.IStandaloneCodeEditor;
+}
 
 function baseState(overrides: Partial<AppState> = {}): AppState {
   return {
@@ -61,6 +68,19 @@ function spyActions(): MenuActions {
     minimize: vi.fn(),
     toggleMaximize: vi.fn(),
     closeWindow: vi.fn(),
+    // M3 Stage F editor commands.
+    undo: vi.fn(),
+    redo: vi.fn(),
+    cut: vi.fn(),
+    copy: vi.fn(),
+    paste: vi.fn(),
+    selectAll: vi.fn(),
+    find: vi.fn(),
+    toggleComment: vi.fn(),
+    formatSelection: vi.fn(),
+    formatDocument: vi.fn(),
+    runQuery: vi.fn(),
+    runAll: vi.fn(),
   };
 }
 
@@ -175,11 +195,16 @@ describe("Edit menu", () => {
   let sections: MenuSection[];
 
   beforeEach(() => {
+    resetActiveEditor(); // Stage F enablement reads the registry — start empty.
     actions = spyActions();
     sections = buildMenu(baseState(), actions, en);
   });
 
-  it("ships the full editor surface, all disabled until M3", () => {
+  afterEach(() => {
+    resetActiveEditor();
+  });
+
+  it("ships the full editor surface, disabled while no query tab is mounted", () => {
     const edit = sections.find((s) => s.id === "edit")!;
     expect(edit.commands.map((c) => c.id)).toEqual([
       "edit.undo",
@@ -191,13 +216,19 @@ describe("Edit menu", () => {
       "edit.selectAll",
       "edit.sep2",
       "edit.find",
+      "edit.toggleComment",
       "edit.sep3",
+      "edit.formatSelection",
+      "edit.formatDocument",
+      "edit.sep4",
       "edit.preferences",
     ]);
     for (const c of edit.commands) {
       if (c.role === "separator" || c.id === "edit.preferences") continue;
+      // Stage F: callbacks are wired from day one; enablement is gated on the
+      // active-editor registry (empty here -> everything editor-scoped off).
       expect(c.enabled).toBe(false);
-      expect(c.run).toBeUndefined(); // placeholders ship without callbacks
+      expect(c.run).toBeDefined();
     }
   });
 
@@ -344,6 +375,80 @@ describe("Tools menu", () => {
     find(sections, "tools.delete").run!();
     expect(actions.testSelected).toHaveBeenCalledTimes(1);
     expect(actions.deleteSelected).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Stage F editor enablement", () => {
+  let actions: MenuActions;
+
+  beforeEach(() => {
+    resetActiveEditor();
+    actions = spyActions();
+  });
+
+  afterEach(() => {
+    resetActiveEditor();
+  });
+
+  const EDITOR_IDS = [
+    "edit.undo",
+    "edit.redo",
+    "edit.cut",
+    "edit.copy",
+    "edit.paste",
+    "edit.selectAll",
+    "edit.find",
+    "edit.toggleComment",
+    "edit.formatSelection",
+    "edit.formatDocument",
+    "tools.runQuery",
+    "tools.runAll",
+  ];
+
+  it("every editor-scoped item is disabled while the registry is empty", () => {
+    const sections = buildMenu(baseState(), actions, en);
+    for (const id of EDITOR_IDS) {
+      expect(find(sections, id).enabled).toBe(false);
+    }
+    // Preferences stays enabled regardless (not editor-scoped).
+    expect(find(sections, "edit.preferences").enabled).not.toBe(false);
+  });
+
+  it("registering an editor enables every editor item and wires its callback", () => {
+    setActiveEditor(fakeInstance(), "c1", "t1");
+    const sections = buildMenu(baseState(), actions, en);
+    for (const id of EDITOR_IDS) {
+      const cmd = find(sections, id);
+      expect(cmd.enabled).toBe(true);
+      expect(cmd.label?.length ?? 0).toBeGreaterThan(0);
+      cmd.run!();
+    }
+    // Each callback fired exactly once through its spy.
+    for (const spy of Object.values(actions)) {
+      const calls = (spy as ReturnType<typeof vi.fn>).mock.calls.length;
+      expect(calls).toBeLessThanOrEqual(1);
+    }
+    expect(actions.undo).toHaveBeenCalledTimes(1);
+    expect(actions.runQuery).toHaveBeenCalledTimes(1);
+    expect(actions.runAll).toHaveBeenCalledTimes(1);
+    expect(actions.formatDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("Stage F shortcuts carry the multi-modifier platform labels", () => {
+    setActiveEditor(fakeInstance(), "c1", "t1");
+    const sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "tools.runQuery").shortcut).toBe(modCombo(["ctrl", "enter"]));
+    expect(find(sections, "tools.runAll").shortcut).toBe(modCombo(["ctrl", "alt", "enter"]));
+    expect(find(sections, "edit.formatDocument").shortcut).toBe(modCombo(["ctrl", "shift", "F"]));
+  });
+
+  it("clearing the registry disables them again (tab closed)", () => {
+    setActiveEditor(fakeInstance(), "c1", "t1");
+    resetActiveEditor();
+    const sections = buildMenu(baseState(), actions, en);
+    for (const id of EDITOR_IDS) {
+      expect(find(sections, id).enabled).toBe(false);
+    }
   });
 });
 

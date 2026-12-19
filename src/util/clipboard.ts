@@ -4,6 +4,17 @@
  * without `navigator.clipboard` (older webviews, jsdom tests). Never throws.
  */
 
+export async function readText(): Promise<string | null> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+      return await navigator.clipboard.readText();
+    }
+  } catch {
+    // Denied or unsupported — nothing readable; the caller no-ops.
+  }
+  return null;
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {

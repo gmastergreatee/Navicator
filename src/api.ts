@@ -328,13 +328,18 @@ export interface SaveEditorTabRequest {
 
 /** Run a T-SQL script as GO-separated batches on the connection's DEDICATED
  *  editor session. Awaits the full run; progress arrives via the
- *  "editor-progress" event (listen with `onProgress` from @tauri-apps/api). */
+ *  "editor-progress" event (listen with `onProgress` from @tauri-apps/api).
+ *
+ *  `statementLine` (M3 Stage F, optional): a 1-based editor line for
+ *  statement-at-caret runs — only the batch whose recorded span contains it
+ *  executes; null/omitted runs every batch. */
 export async function editorRun(
   connectionId: string,
   sql: string,
   database: string | null,
+  statementLine: number | null = null,
 ): Promise<RunOutcome> {
-  return invoke<RunOutcome>("editor_run", { connectionId, sql, database });
+  return invoke<RunOutcome>("editor_run", { connectionId, sql, database, statementLine });
 }
 
 /** Signal one in-flight run to cancel. Unknown/finished ids reject — treat a

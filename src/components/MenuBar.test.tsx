@@ -12,13 +12,15 @@
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
+import type { editor } from "monaco-editor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MenuBar from "./MenuBar";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en } from "../i18n/en";
 import { isWindowMaximized } from "../util/window";
-import { modKey } from "../util/platform";
+import { modCombo, modKey } from "../util/platform";
+import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -59,6 +61,9 @@ function resetStore(): void {
     nodeDdlLoading: {},
     nodeDdlError: {},
   });
+  // Stage F: editor-menu enablement reads the active-editor registry — every
+  // test starts from "no tab mounted" unless it registers one itself.
+  resetActiveEditor();
 }
 
 function renderBar() {
@@ -339,8 +344,8 @@ describe("MenuBar keyboard interaction", () => {
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.tools));
-    // Mouse-open parks the cursor; Tools: palette(0) enabled, test(1) +
-    // delete(2) disabled without selection.
+    // Mouse-open parks the cursor; Tools: palette(0) enabled, runQuery(2) +
+    // runAll(3) disabled without a tab, test(5) + delete(6) without selection.
     expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
@@ -547,6 +552,67 @@ describe("MenuBar window state (live Maximize/Restore label)", () => {
     const labels = [...container.querySelectorAll(".nv-menu-label")].map((l) => l.textContent);
     expect(labels).toContain(en.menu.restore);
     expect(labels).not.toContain(en.menu.maximize);
+  });
+});
+
+describe("MenuBar editor enablement (M3 Stage F)", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  function itemByLabel(container: HTMLElement, label: string): HTMLButtonElement {
+    const found = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === label,
+    );
+    if (!found) throw new Error(`menu item not found: ${label}`);
+    return found as HTMLButtonElement;
+  }
+
+  it("editor items render disabled while no query tab is mounted", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.edit));
+    for (const item of menuItems(container)) {
+      const label = item.querySelector(".nv-menu-label")?.textContent;
+      if (label === en.menu.preferences) continue; // not editor-scoped
+      expect((item as HTMLButtonElement).disabled).toBe(true);
+    }
+
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    expect(itemByLabel(container, en.menu.runQuery).disabled).toBe(true);
+    expect(itemByLabel(container, en.menu.runAll).disabled).toBe(true);
+  });
+
+  it("editor items enable once a tab is registered", () => {
+    setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", "t1");
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.edit));
+    expect(itemByLabel(container, en.menu.undo).disabled).toBe(false);
+    expect(itemByLabel(container, en.menu.formatDocument).disabled).toBe(false);
+
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    expect(itemByLabel(container, en.menu.runQuery).disabled).toBe(false);
+    expect(itemByLabel(container, en.menu.runAll).disabled).toBe(false);
+  });
+
+  it("keyboard cursor skips disabled editor items (Tools, no tab)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools)); // mouse-open: parked
+    expect(activeItemIndex(container)).toBe(-1);
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    // Palette is the only runnable item — runQuery/runAll/test/delete are off.
+    expect(activeItemIndex(container)).toBe(0);
+    expect(menuItems(container)[0].querySelector(".nv-menu-label")?.textContent).toBe(
+      en.menu.commandPalette,
+    );
+  });
+
+  it("Stage F shortcut labels render on the enabled items", () => {
+    setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", "t1");
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const shortcuts = [...container.querySelectorAll(".nv-menu-shortcut")].map((s) => s.textContent);
+    // Platform-aware labels (win/linux "Ctrl+Enter", mac "⌘Enter").
+    expect(shortcuts).toContain(modCombo(["ctrl", "enter"]));
+    expect(shortcuts).toContain(modCombo(["ctrl", "alt", "enter"]));
   });
 });
 

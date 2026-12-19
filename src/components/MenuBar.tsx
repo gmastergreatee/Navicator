@@ -35,6 +35,21 @@ import {
 } from "../state/store";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
 import {
+  copyActive,
+  cutActive,
+  findActive,
+  formatDocument,
+  formatSelection,
+  pasteActive,
+  redoActive,
+  runAll,
+  runQuery,
+  selectAllActive,
+  toggleCommentActive,
+  undoActive,
+} from "../editor/actions";
+import { useActiveEditor } from "../editor/activeEditor";
+import {
   closeWindow,
   isWindowMaximized,
   minimizeWindow,
@@ -72,6 +87,9 @@ function stepCursor(commands: MenuCommand[], from: number, delta: number): numbe
 export default function MenuBar() {
   const state = useApp();
   const selectedId = state.selectedConnectionId;
+  // Editor-menu enablement: buildMenu reads the registry synchronously, this
+  // subscription forces a rebuild whenever it changes (see menus/model.ts).
+  const editorActive = useActiveEditor();
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -100,6 +118,19 @@ export default function MenuBar() {
       minimize: () => void minimizeWindow(),
       toggleMaximize: () => void toggleMaximizeWindow(),
       closeWindow: () => void closeWindow(),
+      // M3 Stage F editor commands — registry-gated no-ops when no tab is open.
+      undo: undoActive,
+      redo: redoActive,
+      cut: cutActive,
+      copy: copyActive,
+      paste: pasteActive,
+      selectAll: selectAllActive,
+      find: findActive,
+      toggleComment: toggleCommentActive,
+      formatSelection: formatSelection,
+      formatDocument: formatDocument,
+      runQuery: runQuery,
+      runAll: runAll,
     }),
     [selectedId],
   );
@@ -128,7 +159,9 @@ export default function MenuBar() {
             : c,
         ),
     }));
-  }, [state, actions, maximized]);
+    // editorActive: rebuild when the registry gains/loses an editor (Stage F).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, actions, maximized, editorActive]);
 
   /** Open a section. `parked` leaves the keyboard cursor off — mouse-opened
    *  menus open clean (no row highlighted), the way native desktop menus do.

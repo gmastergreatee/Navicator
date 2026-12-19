@@ -321,11 +321,14 @@ sidebar, Summary tab.
 
 ## Keyboard & accessibility
 
-- **Command palette** (Ctrl/⌘+K) — search everything, run every command.
-- Editor: Ctrl+Enter (run), Ctrl+Alt+Enter (run all), Ctrl+S (save tab),
-  Ctrl+P (goto object), Ctrl+/ (toggle comment), Ctrl+D (multi-cursor),
-  Alt+Up/Down (move line), Ctrl+Shift+F (format) — plus vim mode for those
-  who want it.
+- **Command palette** (Ctrl/⌘+K or Ctrl/⌘+P) — search everything, run every
+  command. Both bindings are global: no editor-scoped command claims either
+  key, so the palette opens regardless of focus.
+- Editor (shipped): Ctrl+Enter (smart run — selection wins, else
+  statement-at-caret), Ctrl+Alt+Enter (run all), Ctrl+S (save tab), Ctrl+W
+  (close tab), Ctrl+/ (toggle comment, Monaco default), Ctrl+Shift+F (format
+  document) — plus Monaco defaults Ctrl+D (multi-cursor) and Alt+Up/Down
+  (move line). Vim mode is a planned option, not yet shipped.
 - Grid: arrows navigate, Ctrl+arrows extend selection, Ctrl+C/V, F2 edit,
   Esc cancel, Enter commit cell.
 - Modes/themes switchable from the palette without opening settings.

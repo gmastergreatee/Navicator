@@ -108,11 +108,16 @@ function errText(e: unknown): string {
  * session. One run at a time per connection — a second call while one is
  * in flight is ignored (the Run button disables too). Progress events are
  * filtered by connection id so parallel connections never cross wires.
+ *
+ * `statementLine` (M3 Stage F): a 1-based editor line for statement-at-caret
+ * runs — the backend executes only the batch whose recorded span contains it;
+ * null runs every batch.
  */
 export async function runScript(
   connectionId: string,
   sql: string,
   database: string | null,
+  statementLine: number | null = null,
 ): Promise<void> {
   const current = runStateFor(connectionId);
   if (current.running) return;
@@ -149,7 +154,7 @@ export async function runScript(
   }
 
   try {
-    const outcome = await editorRun(connectionId, sql, database);
+    const outcome = await editorRun(connectionId, sql, database, statementLine);
     if (runStateFor(connectionId).generation !== generation) return; // superseded
     runs.patch(connectionId, {
       running: false,
@@ -182,6 +187,27 @@ export function resetRuns(): void {
 }
 
 // --- pure derivations ----------------------------------------------------------
+
+/** Aggregate readout for the status bar (M3 Stage F): totals across every
+ *  outcome of a FINISHED run. Null while running or when nothing ran yet —
+ *  error/cancelled batches still count as batches and contribute their rows. */
+export interface RunSummary {
+  totalMs: number;
+  rowCount: number;
+  batches: number;
+}
+
+export function summarizeRun(rs: RunState): RunSummary | null {
+  if (rs.running) return null;
+  if (rs.outcomes.length === 0) return null;
+  let totalMs = 0;
+  let rowCount = 0;
+  for (const outcome of rs.outcomes) {
+    totalMs += outcome.duration_ms;
+    rowCount += outcome.row_count;
+  }
+  return { totalMs, rowCount, batches: rs.outcomes.length };
+}
 
 /** One results tab per result set, numbered across the whole run in batch
  *  order (Navicat: "Result 1", "Result 2", …). Error/cancelled batches carry

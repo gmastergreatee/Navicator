@@ -11,7 +11,7 @@
  * lifecycle, and the persisted contract (text + view state) is what survives.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { editor } from "monaco-editor";
 import type { ConnectionSummary } from "../api";
 import { en as t } from "../i18n/en";
@@ -21,6 +21,9 @@ import SqlEditor from "./SqlEditor";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
+import { clearActiveEditor, setActiveEditor } from "./activeEditor";
+import { wireShortcuts } from "./shortcuts";
+import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab } from "./actions";
 import {
   closeTab,
   flushAll,
@@ -115,6 +118,19 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const tabs = tabsFor(connection.id);
   const activeId = ws.activeByConnection[connection.id] ?? null;
   const active = activeId !== null ? (ws.tabs[activeId] ?? null) : null;
+
+  // M3 Stage F registry hub: the menu bar, command palette and editor-scoped
+  // shortcuts live OUTSIDE this component; they reach the active instance via
+  // activeEditor.ts. Cleanup is identity-guarded — a stale cleanup can never
+  // wipe a newer registration (React effect ordering + StrictMode safe).
+  const registeredRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  useEffect(() => {
+    return () => {
+      clearActiveEditor(registeredRef.current ?? undefined);
+      registeredRef.current = null;
+    };
+  }, [active?.id, connection.id]);
+
   const loading = ws.loading[connection.id] === true;
   const loadError = ws.loadError[connection.id] ?? null;
   const rs = runStateFor(connection.id);
@@ -218,7 +234,20 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           value={active.sqlText}
           dark={dark}
           onChange={(v) => setText(active.id, v)}
-          onReady={(instance) => wireView(instance, active.id)}
+          onReady={(instance) => {
+            wireView(instance, active.id);
+            // Registry hub: expose the instance to menu/palette/shortcuts and
+            // bind the five editor-scoped commands (once per instance).
+            registeredRef.current = instance;
+            setActiveEditor(instance, connection.id, active.id);
+            wireShortcuts(instance, {
+              smartRun: runQuery,
+              runAll: runAll,
+              save: saveActiveTab,
+              closeTab: closeActiveTab,
+              formatDocument: formatDocument,
+            });
+          }}
         />
       ) : !loading && tabs.length === 0 ? (
         <div className="nv-editor-empty">

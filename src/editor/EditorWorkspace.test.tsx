@@ -11,6 +11,11 @@
  *
  * Tauri invoke is mocked (every api function funnels through it); monaco-editor
  * is fully mocked with a fake that captures every listener wireView registers.
+ *
+ * M3 Stage F adds the registry-hub contract: onReady registers the live
+ * instance (connection + tab ids), binds exactly the five editor-scoped
+ * shortcuts, smart-run routes selection/caret through actions to editor_run,
+ * tab switching re-registers under the identity guard, and unmount clears.
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -55,8 +60,10 @@ vi.mock("../theme/engine", () => ({
 }));
 
 import EditorWorkspace from "./EditorWorkspace";
+import { getActiveEditor, resetActiveEditor } from "./activeEditor";
+import { KB_CLOSE_TAB, KB_FORMAT_DOCUMENT, KB_RUN_ALL, KB_SAVE, KB_SMART_RUN } from "./shortcuts";
 import { resetRuns } from "./runs";
-import { resetWorkspace } from "./workspace";
+import { resetWorkspace, workspace } from "./workspace";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
@@ -92,7 +99,22 @@ const CONNECTION: ConnectionSummary = {
   },
 };
 
-/** Fake monaco instance: everything SqlEditor + wireView touch. */
+/** Fake monaco instance: everything SqlEditor + wireView touch, plus the
+ *  Stage F surface (addCommand/getModel/getSelections/getPosition/...) that
+ *  shortcuts.ts and actions.ts exercise. */
+interface FakeSel {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+
+interface FakeTextModel {
+  getValue(): string;
+  getEOL(): string;
+  getValueInRange(s: FakeSel): string;
+}
+
 interface FakeEditor {
   getValue(): string;
   setValue(v: string): void;
@@ -103,6 +125,12 @@ interface FakeEditor {
   onDidChangeCursorPosition(fn: (e: unknown) => void): { dispose(): void };
   onDidChangeCursorSelection(fn: (e: unknown) => void): { dispose(): void };
   onDidScrollChange(fn: (e: unknown) => void): { dispose(): void };
+  addCommand(kb: number, handler: () => void): string | null;
+  getModel(): FakeTextModel | null;
+  getSelections(): FakeSel[] | null;
+  getPosition(): { lineNumber: number; column: number } | null;
+  executeEdits(edits: unknown[]): boolean;
+  getAction(id: string): { run(): void } | null;
   dispose(): void;
 }
 
@@ -111,6 +139,11 @@ let contentListener: (() => void) | null = null;
 let cursorListener: ((e: any) => void) | null = null;
 let selectionListener: ((e: any) => void) | null = null;
 let scrollListener: ((e: any) => void) | null = null;
+// Stage F fake surface (reset per test in beforeEach).
+let addCommandCalls: Array<{ kb: number; handler: () => void }> = [];
+let fakeModel: FakeTextModel | null = null;
+let fakeSelections: FakeSel[] | null = [];
+let fakePosition: { lineNumber: number; column: number } | null = null;
 
 function makeFake(): FakeEditor {
   return {
@@ -137,6 +170,15 @@ function makeFake(): FakeEditor {
       scrollListener = fn;
       return { dispose: () => undefined };
     }),
+    addCommand: vi.fn((kb: number, handler: () => void) => {
+      addCommandCalls.push({ kb, handler });
+      return `cmd-${addCommandCalls.length}`;
+    }),
+    getModel: vi.fn(() => fakeModel),
+    getSelections: vi.fn(() => fakeSelections),
+    getPosition: vi.fn(() => fakePosition),
+    executeEdits: vi.fn(() => true),
+    getAction: vi.fn(() => null),
     dispose: vi.fn(),
   };
 }
@@ -249,6 +291,10 @@ beforeEach(() => {
   cursorListener = null;
   selectionListener = null;
   scrollListener = null;
+  addCommandCalls = [];
+  fakeModel = null;
+  fakeSelections = [];
+  fakePosition = null;
   tabRows = [];
   deletedIds = [];
   genCounter = 0;
@@ -270,6 +316,7 @@ beforeEach(() => {
   installInvoke();
   resetWorkspace();
   resetRuns();
+  resetActiveEditor();
   resetStore();
 });
 
@@ -516,6 +563,7 @@ describe("run controls (M3 Stage D)", () => {
         connectionId: "conn1",
         sql: "SELECT 1",
         database: null,
+        statementLine: null, // Stage F: run-all path never narrows by line
       }),
     );
     // An outcome-less run leaves the results pane hidden.
@@ -658,5 +706,130 @@ describe("run controls (M3 Stage D)", () => {
     await flush();
     expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
     expect(view.container.textContent).toContain("use statement failed");
+  });
+});
+
+describe("active-editor registry hub (M3 Stage F)", () => {
+  /** Mount with one persisted tab and wait until its editor is ready. */
+  async function mountedWith(sql = "SELECT 1") {
+    tabRows = [row({ sql_text: sql })];
+    fakeValue = sql;
+    const view = await mount();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    await flush();
+    return view;
+  }
+
+  it("registers the live instance with its connection and tab ids", async () => {
+    await mountedWith();
+    const reg = getActiveEditor();
+    expect(reg).not.toBeNull();
+    expect(reg!.instance).toBe(mockCreate.mock.results[0].value);
+    expect(reg!.connectionId).toBe("conn1");
+    expect(reg!.tabId).toBe(workspace.getState().activeByConnection["conn1"]);
+  });
+
+  it("binds exactly the five editor-scoped shortcuts with verified numerics", async () => {
+    await mountedWith();
+    const fake = mockCreate.mock.results[0].value as FakeEditor;
+    expect(fake.addCommand).toHaveBeenCalledTimes(5);
+    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 2563, 2097, 2101, 3108]);
+    // The KB constants themselves are pinned against monaco 0.58 key codes.
+    expect([KB_SMART_RUN, KB_RUN_ALL, KB_SAVE, KB_CLOSE_TAB, KB_FORMAT_DOCUMENT]).toEqual([
+      2051, 2563, 2097, 2101, 3108,
+    ]);
+  });
+
+  it("Ctrl+Enter with a caret runs statement-at-caret (statementLine sent)", async () => {
+    fakeModel = { getValue: () => fakeValue, getEOL: () => "\n", getValueInRange: () => "" };
+    fakeSelections = []; // no selection → caret path
+    fakePosition = { lineNumber: 4, column: 3 };
+    await mountedWith("SELECT 1\nGO\nSELECT 2");
+
+    act(() => {
+      addCommandCalls[0].handler(); // KB_SMART_RUN
+    });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_run", {
+        connectionId: "conn1",
+        sql: "SELECT 1\nGO\nSELECT 2",
+        database: null,
+        statementLine: 4,
+      }),
+    );
+  });
+
+  it("Ctrl+Enter with a selection runs exactly the selected text", async () => {
+    fakeModel = {
+      getValue: () => fakeValue,
+      getEOL: () => "\n",
+      getValueInRange: (s) =>
+        (fakeValue.split("\n")[s.startLineNumber - 1] ?? "").slice(s.startColumn - 1, s.endColumn - 1),
+    };
+    fakeSelections = [{ startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 5 }];
+    fakePosition = { lineNumber: 9, column: 1 }; // ignored when a selection exists
+    await mountedWith("alpha\nbeta");
+
+    act(() => {
+      addCommandCalls[0].handler();
+    });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_run", {
+        connectionId: "conn1",
+        sql: "beta",
+        database: null,
+        statementLine: null, // the selection path never narrows by line
+      }),
+    );
+  });
+
+  it("Ctrl+Alt+Enter runs everything regardless of selection or caret", async () => {
+    fakeModel = { getValue: () => fakeValue, getEOL: () => "\n", getValueInRange: () => "" };
+    fakeSelections = [{ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }];
+    await mountedWith("SELECT 1\nGO\nSELECT 2");
+
+    act(() => {
+      addCommandCalls[1].handler(); // KB_RUN_ALL
+    });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_run", {
+        connectionId: "conn1",
+        sql: "SELECT 1\nGO\nSELECT 2",
+        database: null,
+        statementLine: null,
+      }),
+    );
+  });
+
+  it("switching tabs re-registers the new instance (stale cleanup cannot wipe it)", async () => {
+    tabRows = [
+      row({ id: "a", name: "Query A", sql_text: "SELECT A" }),
+      row({ id: "b", name: "Query B", sql_text: "SELECT B" }),
+    ];
+    fakeValue = "SELECT B";
+    const view = await mount();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(getActiveEditor()!.instance).toBe(mockCreate.mock.results[0].value);
+
+    fireEvent.click(view.container.querySelectorAll(".nv-editor-tab")[0]); // switch to a
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
+    await flush();
+
+    const reg = getActiveEditor();
+    expect(reg).not.toBeNull();
+    expect(reg!.instance).toBe(mockCreate.mock.results[1].value);
+    expect(reg!.tabId).toBe("a");
+  });
+
+  it("unmount clears the registry", async () => {
+    await mountedWith();
+    expect(getActiveEditor()).not.toBeNull();
+    cleanup();
+    expect(getActiveEditor()).toBeNull();
   });
 });

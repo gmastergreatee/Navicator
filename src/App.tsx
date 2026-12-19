@@ -1,8 +1,8 @@
 /**
  * Navicator app root: boots the store (settings + connections + modes),
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
- * (Ctrl+K palette, Ctrl+N new connection; Escape closes overlays). Layout
- * itself lives in AppShell and is driven by the active UI mode.
+ * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection; Escape closes overlays).
+ * Layout itself lives in AppShell and is driven by the active UI mode.
  */
 
 import { useEffect } from "react";
@@ -33,6 +33,13 @@ export default function App() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openPalette();
+        return;
+      }
+      // M3 Stage F: Ctrl+P is the global palette shortcut too (editor-scoped
+      // commands never claim it, so this fires regardless of focus).
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
         e.preventDefault();
         openPalette();
         return;

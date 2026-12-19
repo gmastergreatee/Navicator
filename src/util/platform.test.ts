@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { isMac, modKey, modShortcut, withShortcut } from "./platform";
+import { isMac, modCombo, modKey, modShortcut, withShortcut } from "./platform";
 import { en } from "../i18n/en";
 
 describe("isMac", () => {
@@ -30,6 +30,25 @@ describe("modKey", () => {
   it("does not transform the key itself", () => {
     const key = "Q";
     expect(modKey(key).endsWith(key)).toBe(true);
+  });
+});
+
+describe("modCombo", () => {
+  it("renders the Stage F combos with platform-correct labels", () => {
+    expect(modCombo(["ctrl", "enter"])).toBe(isMac ? "⌘Enter" : "Ctrl+Enter");
+    expect(modCombo(["ctrl", "alt", "enter"])).toBe(isMac ? "⌘⌥Enter" : "Ctrl+Alt+Enter");
+    expect(modCombo(["ctrl", "shift", "F"])).toBe(isMac ? "⇧⌘F" : "Ctrl+Shift+F");
+  });
+
+  it("normalizes input case (labels never depend on caller casing)", () => {
+    expect(modCombo(["CTRL", "Enter"])).toBe(modCombo(["ctrl", "enter"]));
+    expect(modCombo(["Ctrl", "ALT", "ENTER"])).toBe(modCombo(["ctrl", "alt", "enter"]));
+  });
+
+  it("handles an empty list and unknown modifier names without throwing", () => {
+    expect(modCombo([])).toBe("");
+    // Unknown names are not glyphs; they pass through as literal key parts.
+    expect(() => modCombo(["ctrl", "weird"])).not.toThrow();
   });
 });
 

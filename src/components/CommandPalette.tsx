@@ -1,7 +1,10 @@
 /**
- * Command palette (Ctrl+K / Cmd+K): the primary navigation surface, and the
- * ONLY navigation in Minimal mode (docs/ui-design.md). Fuzzy search across
- * connections, modes, themes, and commands; full keyboard operation.
+ * Command palette (Ctrl+K / Cmd+K / Ctrl+P): the primary navigation surface,
+ * and the ONLY navigation in Minimal mode (docs/ui-design.md). Fuzzy search
+ * across connections, modes, themes, and commands; full keyboard operation.
+ * While a query tab is mounted (M3 Stage F), editor commands join the list —
+ * they are registry-gated no-ops anyway, but hiding them keeps the surface
+ * honest about what can actually run.
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -20,6 +23,16 @@ import { BUILTIN_THEMES } from "../theme/builtin";
 import { fuzzyMatch } from "../util/fuzzy";
 import { Icon, type IconName } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
+import { useActiveEditor } from "../editor/activeEditor";
+import {
+  closeActiveTab,
+  formatDocument,
+  formatSelection,
+  runAll,
+  runQuery,
+  saveActiveTab,
+  toggleCommentActive,
+} from "../editor/actions";
 
 interface PaletteItem {
   key: string;
@@ -33,6 +46,8 @@ interface PaletteItem {
 
 export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const state = useApp();
+  // Editor commands appear only while a query tab is mounted (Stage F).
+  const editorActive = useActiveEditor();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +82,32 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       },
     );
 
+    if (editorActive !== null) {
+      // M3 Stage F editor commands — the registry guarantees an instance, but
+      // every action re-checks it at run time anyway (no-ops are safe).
+      list.push(
+        { key: "cmd-run-query", section: "commands", label: t.palette.runQuery, icon: "play", run: runQuery },
+        { key: "cmd-run-all", section: "commands", label: t.palette.runAll, icon: "refresh", run: runAll },
+        { key: "cmd-save-tab", section: "commands", label: t.palette.saveTab, icon: "check", run: saveActiveTab },
+        { key: "cmd-close-tab", section: "commands", label: t.palette.closeTab, icon: "x", run: closeActiveTab },
+        {
+          key: "cmd-toggle-comment",
+          section: "commands",
+          label: t.palette.toggleComment,
+          icon: "minus",
+          run: toggleCommentActive,
+        },
+        {
+          key: "cmd-format-selection",
+          section: "commands",
+          label: t.palette.formatSelection,
+          icon: "pencil",
+          run: formatSelection,
+        },
+        { key: "cmd-format-document", section: "commands", label: t.palette.formatDocument, icon: "code", run: formatDocument },
+      );
+    }
+
     for (const c of state.connections) {
       list.push({
         key: `conn-${c.id}`,
@@ -99,7 +140,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     }
 
     return list;
-  }, [state]);
+    // editorActive: editor entries join/leave with the registry (Stage F).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, editorActive]);
 
   const filtered = useMemo(() => {
     if (query.trim() === "") return items;

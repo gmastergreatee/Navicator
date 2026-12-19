@@ -45,6 +45,7 @@ import {
   runScript,
   runStateFor,
   runs,
+  summarizeRun,
 } from "./runs";
 
 let handlers: ProgressHandler[] = [];
@@ -298,6 +299,90 @@ describe("buildMessages", () => {
     const lines = buildMessages([outcome({ status: "error", error: null })]);
     // sql echo, then the fallback status line.
     expect(lines[1]).toEqual({ kind: "error", text: "Error" });
+  });
+});
+
+describe("runScript statementLine (M3 Stage F)", () => {
+  it("passes a statement line through to the backend unchanged", async () => {
+    let resolve!: (o: RunOutcome) => void;
+    editorRunMock.mockImplementation(
+      () => new Promise<RunOutcome>((res) => { resolve = res; }),
+    );
+    const done = runScript("c1", "SELECT 1\nGO\nSELECT 2", null, 4);
+    await flush();
+    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1\nGO\nSELECT 2", null, 4);
+    resolve(runOutcome([]));
+    await done;
+  });
+
+  it("defaults to null so the omitted-argument path runs every batch", async () => {
+    let resolve!: (o: RunOutcome) => void;
+    editorRunMock.mockImplementation(
+      () => new Promise<RunOutcome>((res) => { resolve = res; }),
+    );
+    const done = runScript("c1", "SELECT 1", null);
+    await flush();
+    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1", null, null);
+    resolve(runOutcome([]));
+    await done;
+  });
+
+  it("does not leak a statement line into the next run-all on the same slot", async () => {
+    let resolve!: (o: RunOutcome) => void;
+    editorRunMock.mockImplementation(
+      () => new Promise<RunOutcome>((res) => { resolve = res; }),
+    );
+    const first = runScript("c1", "SELECT 1", null, 2);
+    await flush();
+    resolve(runOutcome([]));
+    await first;
+    let resolve2!: (o: RunOutcome) => void;
+    editorRunMock.mockImplementation(
+      () => new Promise<RunOutcome>((res) => { resolve2 = res; }),
+    );
+    const second = runScript("c1", "SELECT 1", null); // no statementLine
+    await flush();
+    expect(editorRunMock).toHaveBeenLastCalledWith("c1", "SELECT 1", null, null);
+    resolve2(runOutcome([]));
+    await second;
+  });
+});
+
+describe("summarizeRun", () => {
+  it("is null for a connection that never ran and while one is running", () => {
+    const blank = runStateFor("never");
+    expect(summarizeRun(blank)).toBeNull();
+    expect(summarizeRun({ ...blank, running: true })).toBeNull();
+    // Running with stale outcomes still hides the summary.
+    expect(
+      summarizeRun({ ...blank, running: true, outcomes: [outcome()] }),
+    ).toBeNull();
+  });
+
+  it("is null for a finished run with no outcomes (error before any batch)", () => {
+    const st = runStateFor("never");
+    expect(summarizeRun({ ...st, error: "use statement failed" })).toBeNull();
+  });
+
+  it("aggregates totals across every batch of a finished run", () => {
+    const st = runStateFor("c1");
+    expect(
+      summarizeRun({ ...st, outcomes: [outcome({ duration_ms: 64, row_count: 5 })] }),
+    ).toEqual({ totalMs: 64, rowCount: 5, batches: 1 });
+  });
+
+  it("counts error and cancelled batches as batches and adds their rows", () => {
+    const st = runStateFor("c1");
+    expect(
+      summarizeRun({
+        ...st,
+        outcomes: [
+          outcome({ duration_ms: 64, row_count: 5 }),
+          outcome({ index: 1, status: "error", error: "boom", duration_ms: 30, row_count: 2 }),
+          outcome({ index: 2, status: "cancelled", duration_ms: 10, row_count: 3 }),
+        ],
+      }),
+    ).toEqual({ totalMs: 104, rowCount: 10, batches: 3 });
   });
 });
 

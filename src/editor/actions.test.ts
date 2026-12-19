@@ -1,0 +1,381 @@
+/**
+ * Registry-gated action contract (src/editor/actions.ts): every exported action
+ * is a silent no-op while the registry is empty, so menu/palette/shortcut
+ * callers never need to guard. With an instance registered: smart run prefers
+ * a non-empty selection (collapsed cursors dropped, fragments joined with the
+ * model EOL, order preserved) and otherwise sends the caret line as
+ * statementLine — null when the position is unavailable; run all always sends
+ * the full text with no statement line; save/close target the registered tab;
+ * format wrappers pick their scope; edit wrappers hand the instance to
+ * editCommands. Database context comes from the store's connection config and
+ * is null for unknown connections (server default).
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { editor } from "monaco-editor";
+
+const runScriptMock = vi.hoisted(() => vi.fn());
+vi.mock("./runs", () => ({ runScript: (...a: unknown[]) => runScriptMock(...a) }));
+
+const saveNowMock = vi.hoisted(() => vi.fn());
+const closeTabMock = vi.hoisted(() => vi.fn());
+vi.mock("./workspace", () => ({
+  saveNow: (...a: unknown[]) => saveNowMock(...a),
+  closeTab: (...a: unknown[]) => closeTabMock(...a),
+}));
+
+const editMocks = vi.hoisted(() => ({
+  undoEdit: vi.fn(),
+  redoEdit: vi.fn(),
+  cutSelection: vi.fn(),
+  copySelection: vi.fn(),
+  pasteFromClipboard: vi.fn(),
+  selectAllInEditor: vi.fn(),
+  openFind: vi.fn(),
+  toggleComment: vi.fn(),
+}));
+vi.mock("./editCommands", () => ({
+  undoEdit: (...a: unknown[]) => editMocks.undoEdit(...a),
+  redoEdit: (...a: unknown[]) => editMocks.redoEdit(...a),
+  cutSelection: (...a: unknown[]) => editMocks.cutSelection(...a),
+  copySelection: (...a: unknown[]) => editMocks.copySelection(...a),
+  pasteFromClipboard: (...a: unknown[]) => editMocks.pasteFromClipboard(...a),
+  selectAllInEditor: (...a: unknown[]) => editMocks.selectAllInEditor(...a),
+  openFind: (...a: unknown[]) => editMocks.openFind(...a),
+  toggleComment: (...a: unknown[]) => editMocks.toggleComment(...a),
+}));
+
+const formatInstanceMock = vi.hoisted(() => vi.fn());
+vi.mock("./formatScope", () => ({ formatInstance: (...a: unknown[]) => formatInstanceMock(...a) }));
+
+import { store } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import type { ConnectionSummary } from "../api";
+import { resetActiveEditor, setActiveEditor } from "./activeEditor";
+import {
+  closeActiveTab,
+  copyActive,
+  cutActive,
+  findActive,
+  formatDocument,
+  formatSelection,
+  pasteActive,
+  redoActive,
+  runAll,
+  runQuery,
+  saveActiveTab,
+  selectAllActive,
+  toggleCommentActive,
+  undoActive,
+} from "./actions";
+
+interface Sel {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+
+const sel = (sl: number, sc: number, el: number, ec: number): Sel => ({
+  startLineNumber: sl,
+  startColumn: sc,
+  endLineNumber: el,
+  endColumn: ec,
+});
+
+const CONNECTION: ConnectionSummary = {
+  id: "c1",
+  name: "Dev",
+  engine: "mssql",
+  host: "localhost",
+  port: null,
+  database: "mydb",
+  user: null,
+  auth_mode: "windows",
+  tls: true,
+  color: null,
+  note: null,
+  has_password: false,
+  created_at: 0,
+  updated_at: 0,
+  config: {
+    engine: "mssql",
+    version: 1,
+    host: "localhost",
+    port: null,
+    instance: null,
+    database: "mydb",
+    auth: { mode: "windows" },
+    tls: { encrypt: true, trust_cert: true, ca_file: null },
+    transport: { kind: "tcp" },
+    query_timeout_secs: null,
+    application_name: "Navicator",
+  },
+};
+
+/** Fake instance surface that actions.ts actually touches. */
+function fakeInstance(opts: {
+  model?: {
+    getValue(): string;
+    getEOL(): string;
+    getValueInRange(s: Sel): string;
+  } | null;
+  selections?: Sel[] | null;
+  position?: { lineNumber: number; column: number } | null;
+}): editor.IStandaloneCodeEditor {
+  return {
+    getModel: () => opts.model ?? null,
+    getSelections: () => opts.selections ?? [],
+    getPosition: () => opts.position ?? null,
+    executeEdits: vi.fn(() => true),
+    setSelection: vi.fn(),
+    getAction: () => null,
+  } as unknown as editor.IStandaloneCodeEditor;
+}
+
+function modelOf(text: string, eol = "\n") {
+  return {
+    getValue: () => text,
+    getEOL: () => eol,
+    getValueInRange: (s: Sel) => text.split(/\r\n|\r|\n/)[s.startLineNumber - 1] ?? "",
+  };
+}
+
+/** Seed every AppState field so tests never inherit each other's state. */
+function resetStore(): void {
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [CONNECTION],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: "c1",
+    paletteOpen: false,
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: { c1: true },
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetActiveEditor();
+  resetStore();
+});
+
+describe("empty registry — every action is a silent no-op", () => {
+  it("run/save/close/format/edit actions neither throw nor call anything", () => {
+    expect(() => runQuery()).not.toThrow();
+    expect(() => runAll()).not.toThrow();
+    expect(() => saveActiveTab()).not.toThrow();
+    expect(() => closeActiveTab()).not.toThrow();
+    expect(() => formatSelection()).not.toThrow();
+    expect(() => formatDocument()).not.toThrow();
+    expect(() => undoActive()).not.toThrow();
+    expect(() => redoActive()).not.toThrow();
+    expect(() => cutActive()).not.toThrow();
+    expect(() => copyActive()).not.toThrow();
+    expect(() => pasteActive()).not.toThrow();
+    expect(() => selectAllActive()).not.toThrow();
+    expect(() => findActive()).not.toThrow();
+    expect(() => toggleCommentActive()).not.toThrow();
+
+    expect(runScriptMock).not.toHaveBeenCalled();
+    expect(saveNowMock).not.toHaveBeenCalled();
+    expect(closeTabMock).not.toHaveBeenCalled();
+    expect(formatInstanceMock).not.toHaveBeenCalled();
+    for (const fn of Object.values(editMocks)) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("runQuery — selection path", () => {
+  it("runs exactly the selected text with the connection database, no statement line", () => {
+    const instance = fakeInstance({
+      model: modelOf("alpha\nbeta"),
+      selections: [sel(2, 1, 2, 5)],
+      position: { lineNumber: 9, column: 1 }, // ignored when a selection exists
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock).toHaveBeenCalledTimes(1);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta", "mydb"]);
+    // Exactly 3 positional args: the selection path never sends statementLine.
+    expect(runScriptMock.mock.calls[0]).toHaveLength(3);
+  });
+
+  it("drops collapsed cursors and joins fragments with the model EOL in order", () => {
+    const instance = fakeInstance({
+      model: modelOf("alpha\nbeta\ngamma", "\r\n"),
+      selections: [sel(2, 1, 2, 5), sel(1, 3, 1, 3), sel(3, 1, 3, 6)],
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    // Order preserved (no sorting here): line 2 fragment, then line 3 fragment.
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta\r\ngamma", "mydb"]);
+  });
+
+  it("a null selections list falls through to the caret path", () => {
+    const instance = fakeInstance({
+      model: modelOf("SELECT 1"),
+      selections: null,
+      position: { lineNumber: 4, column: 2 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 4]);
+  });
+
+  it("passes null database for a connection missing from the store", () => {
+    const instance = fakeInstance({ model: modelOf("SELECT 2"), position: { lineNumber: 1, column: 1 } });
+    setActiveEditor(instance, "ghost", "t9");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["ghost", "SELECT 2", null, 1]);
+  });
+});
+
+describe("runQuery — caret path (statement-at-caret)", () => {
+  it("sends the full text plus the caret line as statementLine", () => {
+    const instance = fakeInstance({
+      model: modelOf("SELECT 1\nGO\nSELECT 2"),
+      selections: [],
+      position: { lineNumber: 3, column: 5 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb", 3]);
+  });
+
+  it("collapsed-only selections still count as no selection (caret path)", () => {
+    const instance = fakeInstance({
+      model: modelOf("SELECT 1"),
+      selections: [sel(2, 3, 2, 3)],
+      position: { lineNumber: 2, column: 3 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 2]);
+  });
+
+  it("sends statementLine null when the position is unavailable", () => {
+    const instance = fakeInstance({ model: modelOf("SELECT 1"), selections: [], position: null });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", null]);
+  });
+
+  it("does nothing without a model even with selections or a position", () => {
+    const instance = fakeInstance({
+      model: null,
+      selections: [sel(1, 1, 1, 4)],
+      position: { lineNumber: 1, column: 1 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("runAll", () => {
+  it("runs the full text with no statement line", () => {
+    const instance = fakeInstance({
+      model: modelOf("SELECT 1\nGO\nSELECT 2"),
+      selections: [sel(1, 1, 1, 8)], // an active selection does not narrow run-all
+      position: { lineNumber: 3, column: 1 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runAll();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb"]);
+    expect(runScriptMock.mock.calls[0]).toHaveLength(3);
+  });
+
+  it("does nothing without a model", () => {
+    setActiveEditor(fakeInstance({ model: null }), "c1", "t1");
+    runAll();
+    expect(runScriptMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveActiveTab / closeActiveTab", () => {
+  it("target the registered tab id", () => {
+    setActiveEditor(fakeInstance({ model: null }), "c1", "t7");
+
+    saveActiveTab();
+    closeActiveTab();
+
+    expect(saveNowMock).toHaveBeenCalledTimes(1);
+    expect(saveNowMock.mock.calls[0]).toEqual(["t7"]);
+    expect(closeTabMock).toHaveBeenCalledTimes(1);
+    expect(closeTabMock.mock.calls[0]).toEqual(["t7"]);
+  });
+});
+
+describe("format wrappers", () => {
+  it("selection and document pick their scope on the registered instance", () => {
+    const instance = fakeInstance({ model: modelOf("select a") });
+    setActiveEditor(instance, "c1", "t1");
+
+    formatSelection();
+    formatDocument();
+
+    expect(formatInstanceMock).toHaveBeenCalledTimes(2);
+    expect(formatInstanceMock.mock.calls[0]).toEqual([instance, "selection"]);
+    expect(formatInstanceMock.mock.calls[1]).toEqual([instance, "document"]);
+  });
+});
+
+describe("edit wrappers hand the registered instance to editCommands", () => {
+  it("each wrapper routes to its function with the same instance", () => {
+    const instance = fakeInstance({ model: modelOf("x") });
+    setActiveEditor(instance, "c1", "t1");
+
+    undoActive();
+    redoActive();
+    cutActive();
+    copyActive();
+    pasteActive();
+    selectAllActive();
+    findActive();
+    toggleCommentActive();
+
+    expect(editMocks.undoEdit).toHaveBeenCalledWith(instance);
+    expect(editMocks.redoEdit).toHaveBeenCalledWith(instance);
+    expect(editMocks.cutSelection).toHaveBeenCalledWith(instance);
+    expect(editMocks.copySelection).toHaveBeenCalledWith(instance);
+    expect(editMocks.pasteFromClipboard).toHaveBeenCalledWith(instance);
+    expect(editMocks.selectAllInEditor).toHaveBeenCalledWith(instance);
+    expect(editMocks.openFind).toHaveBeenCalledWith(instance);
+    expect(editMocks.toggleComment).toHaveBeenCalledWith(instance);
+  });
+});

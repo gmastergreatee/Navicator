@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+/**
+ * Command palette contract (src/components/CommandPalette.tsx), M3 Stage F:
+ * manager/settings entries are ALWAYS present; the 7 editor commands join the
+ * list only while a query tab is mounted (registry-gated via useActiveEditor,
+ * so registering after mount re-renders the list). Clicking any entry runs its
+ * action and requests close (paletteClosing stays open for the exit animation).
+ * Fuzzy filtering narrows entries; an unmatched query shows the empty state.
+ */
+
+import { fireEvent, render } from "@testing-library/react";
+import { act } from "react";
+import type { editor } from "monaco-editor";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const actionMocks = vi.hoisted(() => ({
+  runQuery: vi.fn(),
+  runAll: vi.fn(),
+  saveActiveTab: vi.fn(),
+  closeActiveTab: vi.fn(),
+  toggleCommentActive: vi.fn(),
+  formatSelection: vi.fn(),
+  formatDocument: vi.fn(),
+}));
+vi.mock("../editor/actions", () => ({
+  runQuery: (...a: unknown[]) => actionMocks.runQuery(...a),
+  runAll: (...a: unknown[]) => actionMocks.runAll(...a),
+  saveActiveTab: (...a: unknown[]) => actionMocks.saveActiveTab(...a),
+  closeActiveTab: (...a: unknown[]) => actionMocks.closeActiveTab(...a),
+  toggleCommentActive: (...a: unknown[]) => actionMocks.toggleCommentActive(...a),
+  formatSelection: (...a: unknown[]) => actionMocks.formatSelection(...a),
+  formatDocument: (...a: unknown[]) => actionMocks.formatDocument(...a),
+}));
+
+import CommandPalette from "./CommandPalette";
+import { store } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
+import { en as t } from "../i18n/en";
+import type { ConnectionSummary } from "../api";
+
+const EDITOR_LABELS = [
+  t.palette.runQuery,
+  t.palette.runAll,
+  t.palette.saveTab,
+  t.palette.closeTab,
+  t.palette.toggleComment,
+  t.palette.formatSelection,
+  t.palette.formatDocument,
+];
+
+const CONNECTION: ConnectionSummary = {
+  id: "conn1",
+  name: "Local",
+  engine: "mssql",
+  host: "localhost",
+  port: null,
+  database: null,
+  user: null,
+  auth_mode: "windows",
+  tls: true,
+  color: null,
+  note: null,
+  has_password: false,
+  created_at: 0,
+  updated_at: 0,
+  config: {
+    engine: "mssql",
+    version: 1,
+    host: "localhost",
+    port: null,
+    instance: null,
+    database: null,
+    auth: { mode: "windows" },
+    tls: { encrypt: true, trust_cert: true, ca_file: null },
+    transport: { kind: "tcp" },
+    query_timeout_secs: null,
+    application_name: "Navicator",
+  },
+};
+
+/** Seed every AppState field so tests never inherit each other's state. */
+function resetStore(): void {
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [CONNECTION],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: "conn1",
+    paletteOpen: true, // requestClose* no-ops unless the palette is open
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: { conn1: true },
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+  });
+}
+
+function mount(onClose = vi.fn()) {
+  return render(<CommandPalette onClose={onClose} />);
+}
+
+/** The palette's action buttons (the search input is not one). */
+function itemButtons(view: ReturnType<typeof render>): HTMLElement[] {
+  return Array.from(view.container.querySelectorAll("button.nv-palette-item"));
+}
+
+function findByLabel(view: ReturnType<typeof render>, label: string): HTMLElement {
+  const btn = itemButtons(view).find((b) => b.textContent === label);
+  if (!btn) throw new Error(`no palette entry with label ${JSON.stringify(label)}`);
+  return btn;
+}
+
+const fakeInstance = {} as editor.IStandaloneCodeEditor;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetActiveEditor();
+  resetStore();
+});
+
+describe("registry gating of editor commands (M3 Stage F)", () => {
+  it("manager and settings are always present, editor commands absent with an empty registry", () => {
+    const view = mount();
+    expect(findByLabel(view, t.palette.openManager)).toBeDefined();
+    expect(findByLabel(view, t.palette.openSettings)).toBeDefined();
+    for (const label of EDITOR_LABELS) {
+      const texts = itemButtons(view).map((b) => b.textContent);
+      expect(texts).not.toContain(label);
+    }
+  });
+
+  it("registering an editor adds all 7 commands with their exact labels", () => {
+    setActiveEditor(fakeInstance, "conn1", "tab1");
+    const view = mount();
+    for (const label of EDITOR_LABELS) {
+      expect(findByLabel(view, label)).toBeDefined();
+    }
+  });
+
+  it("registering AFTER mount re-renders the list in (useActiveEditor subscription)", () => {
+    const view = mount();
+    expect(itemButtons(view).map((b) => b.textContent)).not.toContain(t.palette.runQuery);
+
+    act(() => {
+      setActiveEditor(fakeInstance, "conn1", "tab1");
+    });
+    for (const label of EDITOR_LABELS) {
+      expect(findByLabel(view, label)).toBeDefined();
+    }
+  });
+});
+
+describe("click behaviour", () => {
+  it("running an editor entry invokes its action and requests close", () => {
+    setActiveEditor(fakeInstance, "conn1", "tab1");
+    const view = mount();
+
+    fireEvent.click(findByLabel(view, t.palette.runQuery));
+
+    expect(actionMocks.runQuery).toHaveBeenCalledTimes(1);
+    // requestClosePalette: exit phase starts, palette stays mounted.
+    expect(store.getState().paletteClosing).toBe(true);
+    expect(store.getState().paletteOpen).toBe(true);
+  });
+
+  it("save routes to saveActiveTab and still requests close", () => {
+    setActiveEditor(fakeInstance, "conn1", "tab1");
+    const view = mount();
+
+    fireEvent.click(findByLabel(view, t.palette.saveTab));
+
+    expect(actionMocks.saveActiveTab).toHaveBeenCalledTimes(1);
+    expect(store.getState().paletteClosing).toBe(true);
+  });
+
+  it("a non-editor entry (Open settings) opens the dialog and requests close", () => {
+    const view = mount();
+
+    fireEvent.click(findByLabel(view, t.palette.openSettings));
+
+    expect(store.getState().settingsOpen).toBe(true);
+    expect(store.getState().paletteClosing).toBe(true);
+  });
+});
+
+describe("keyboard operation", () => {
+  it("Enter runs the highlighted item (default highlight = first command)", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    // First entry is Open connection manager → openManager(null).
+    expect(store.getState().managerOpen).toBe(true);
+    expect(store.getState().paletteClosing).toBe(true);
+  });
+});
+
+describe("fuzzy filtering", () => {
+  it("narrows to fuzzy matches only ('paper' selects the Paper theme alone)", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+
+    fireEvent.change(input, { target: { value: "paper" } });
+
+    const buttons = itemButtons(view);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent).toContain("Paper");
+    expect(view.container.querySelector(".nv-palette-empty")).toBeNull();
+  });
+
+  it("an unmatched query shows the empty state and no rows", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+
+    fireEvent.change(input, { target: { value: "zzzqx" } });
+
+    expect(itemButtons(view)).toHaveLength(0);
+    expect(view.container.querySelector(".nv-palette-empty")?.textContent).toBe(t.palette.noResults);
+  });
+});
