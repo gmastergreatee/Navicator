@@ -21,11 +21,16 @@
 //!   block comment swallows following `GO` lines.
 //! - Batch text is VERBATIM (original newlines preserved; CRLF-safe). Empty or
 //!   whitespace-only batches are discarded at split time.
+//! - Each [`Batch`] records the 1-based inclusive line span (`start_line`..=`end_line`)
+//!   its verbatim text occupies in the input, so statement-at-caret can pick a
+//!   batch by containment WITHOUT re-splitting extracted text (a batch may start
+//!   inside an unclosed block comment — re-splitting would be unfaithful).
 //!
 //! Repeat expansion is NOT done here: each [`Batch`] carries `repeats` and
 //! the runner executes it that many times, one outcome entry per repeat.
 
-/// One structural batch: verbatim SQL text plus how many times to run it.
+/// One structural batch: verbatim SQL text plus how many times to run it and
+/// where it lives in the original input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
     /// The batch SQL exactly as written (newlines included). Empty only if the
@@ -34,6 +39,12 @@ pub struct Batch {
     pub sql: String,
     /// Execution count (1 by default, 0 = discard). Saturates at `u32::MAX`.
     pub repeats: u32,
+    /// 1-based first line of `sql` in the input (inclusive).
+    pub start_line: u32,
+    /// 1-based last line of `sql` in the input (inclusive). A trailing newline
+    /// does NOT extend the span past the last content line; blank lines that
+    /// precede a separator DO belong to the batch text and are included.
+    pub end_line: u32,
 }
 
 /// Internal scanner state carried across line boundaries. Line comments do
@@ -52,9 +63,13 @@ enum ScanState {
 pub fn split_batches(input: &str) -> Vec<Batch> {
     let mut batches: Vec<Batch> = Vec::new();
     let mut state = ScanState::Normal;
-    // Byte offset where the current (unterminated) batch text begins; None
-    // when no batch is accumulating (start of file or just after a separator).
-    let mut batch_start: Option<usize> = None;
+    // Byte offset + 1-based line number where the current (unterminated) batch
+    // text begins; None when no batch is accumulating (start of file or just
+    // after a separator).
+    let mut batch_start: Option<(usize, u32)> = None;
+    // Lines are counted 1-based over the SAME line model monaco uses (any of
+    // \n, \r\n, \r terminates a line), so editor cursor positions map directly.
+    let mut line_no = 1u32;
     let mut pos = 0usize;
 
     while pos < input.len() {
@@ -63,18 +78,28 @@ pub fn split_batches(input: &str) -> Vec<Batch> {
 
         // A GO separator is only recognised when the line STARTS in normal
         // code (not inside a string/comment/bracket carried from earlier lines).
-        if state == ScanState::Normal && let Some(repeats) = parse_go_line(line.trim()) {
-            // Terminate the batch accumulated so far (verbatim text).
-            if let Some(start) = batch_start.take() {
+        if state == ScanState::Normal
+            && let Some(repeats) = parse_go_line(line.trim())
+        {
+            // Terminate the batch accumulated so far (verbatim text). Its span
+            // ends on the line BEFORE this separator (the separator line itself
+            // belongs to neither batch).
+            if let Some((start, start_line)) = batch_start.take() {
                 let text = &input[start..line_start];
                 if !text.trim().is_empty() {
-                    batches.push(Batch { sql: text.to_owned(), repeats });
+                    batches.push(Batch {
+                        sql: text.to_owned(),
+                        repeats,
+                        start_line,
+                        end_line: line_no - 1,
+                    });
                 }
             }
             // The separator line itself still updates scanner state (e.g.
             // `GO /* unclosed` opens a block comment that carries on).
             state = scan_line(line, ScanState::Normal);
             pos = line_end + term_len;
+            line_no += 1;
             continue;
         }
 
@@ -82,16 +107,24 @@ pub fn split_batches(input: &str) -> Vec<Batch> {
         // the batch start lazily so verbatim text begins at the first line.
         state = scan_line(line, state);
         if batch_start.is_none() {
-            batch_start = Some(line_start);
+            batch_start = Some((line_start, line_no));
         }
         pos = line_end + term_len;
+        line_no += 1;
     }
 
-    // Trailing batch (EOF), if any non-whitespace content remains.
-    if let Some(start) = batch_start {
+    // Trailing batch (EOF), if any non-whitespace content remains. After the
+    // loop `line_no` is one past the last processed line, so the span ends at
+    // `line_no - 1` (a trailing terminator does not extend it).
+    if let Some((start, start_line)) = batch_start {
         let text = &input[start..];
         if !text.trim().is_empty() {
-            batches.push(Batch { sql: text.to_owned(), repeats: 1 });
+            batches.push(Batch {
+                sql: text.to_owned(),
+                repeats: 1,
+                start_line,
+                end_line: line_no - 1,
+            });
         }
     }
 
@@ -112,7 +145,11 @@ fn scan_line(line: &str, start: ScanState) -> ScanState {
             continue;
         }
         let c = chars[i];
-        let next = if i + 1 < chars.len() { Some(chars[i + 1]) } else { None };
+        let next = if i + 1 < chars.len() {
+            Some(chars[i + 1])
+        } else {
+            None
+        };
 
         match state {
             ScanState::Normal => match c {
@@ -262,8 +299,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2".into(),
+                    repeats: 1,
+                    start_line: 3,
+                    end_line: 3
+                },
             ]
         );
     }
@@ -279,16 +326,40 @@ mod tests {
     fn whitespace_only_batches_are_discarded() {
         // Leading whitespace-only batch before GO is dropped.
         let out = split_batches("   \nGO\nSELECT 1");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1".into(), repeats: 1 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1".into(),
+                repeats: 1,
+                start_line: 3,
+                end_line: 3
+            }]
+        );
         // Trailing whitespace after the last GO is dropped too.
         let out = split_batches("SELECT 1\nGO\n   \n");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: 1 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: 1,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
     }
 
     #[test]
     fn single_batch_without_go() {
         let out = split_batches("SELECT 1");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1".into(), repeats: 1 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1".into(),
+                repeats: 1,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
     }
 
     // -- GO repeat counts ---------------------------------------------------
@@ -296,7 +367,15 @@ mod tests {
     #[test]
     fn go_count_sets_repeats_on_preceding_batch() {
         let out = split_batches("SELECT 1\nGO 5");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: 5 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: 5,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
     }
 
     #[test]
@@ -306,8 +385,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\n".into(), repeats: 0 },
-                Batch { sql: "SELECT 2".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\n".into(),
+                    repeats: 0,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2".into(),
+                    repeats: 1,
+                    start_line: 3,
+                    end_line: 3
+                },
             ]
         );
     }
@@ -316,25 +405,73 @@ mod tests {
     fn go_count_on_empty_preceding_batch_is_dropped() {
         // No preceding batch: the count has nothing to repeat.
         let out = split_batches("GO 3\nSELECT 1");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1".into(), repeats: 1 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1".into(),
+                repeats: 1,
+                start_line: 2,
+                end_line: 2
+            }]
+        );
     }
 
     #[test]
     fn huge_go_count_saturates_at_u32_max() {
         let out = split_batches("SELECT 1\nGO 99999999999");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: u32::MAX }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: u32::MAX,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
         let out = split_batches("SELECT 1\nGO 4294967296");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: u32::MAX }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: u32::MAX,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
         let out = split_batches("SELECT 1\nGO 4294967295");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: 4294967295 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: 4294967295,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
     }
 
     #[test]
     fn go_count_with_tab_and_leading_zeroes() {
         let out = split_batches("SELECT 1\nGO\t3");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: 3 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: 3,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
         let out = split_batches("SELECT 1\nGO 007");
-        assert_eq!(out, vec![Batch { sql: "SELECT 1\n".into(), repeats: 7 }]);
+        assert_eq!(
+            out,
+            vec![Batch {
+                sql: "SELECT 1\n".into(),
+                repeats: 7,
+                start_line: 1,
+                end_line: 1
+            }]
+        );
     }
 
     #[test]
@@ -344,8 +481,18 @@ mod tests {
             assert_eq!(
                 out,
                 vec![
-                    Batch { sql: "SELECT 1\n".into(), repeats: 1 },
-                    Batch { sql: "SELECT 2".into(), repeats: 1 },
+                    Batch {
+                        sql: "SELECT 1\n".into(),
+                        repeats: 1,
+                        start_line: 1,
+                        end_line: 1
+                    },
+                    Batch {
+                        sql: "SELECT 2".into(),
+                        repeats: 1,
+                        start_line: 3,
+                        end_line: 3
+                    },
                 ],
                 "line {line:?} must be a separator"
             );
@@ -359,8 +506,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2".into(),
+                    repeats: 1,
+                    start_line: 4,
+                    end_line: 4
+                },
             ]
         );
         // `GO 5` then bare `GO`: the count stays on the first batch.
@@ -368,8 +525,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\n".into(), repeats: 5 },
-                Batch { sql: "SELECT 2".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\n".into(),
+                    repeats: 5,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2".into(),
+                    repeats: 1,
+                    start_line: 4,
+                    end_line: 4
+                },
             ]
         );
     }
@@ -402,7 +569,17 @@ mod tests {
     #[test]
     fn no_space_suffixes_are_not_separators() {
         // Confirmed empirically: server Msg 102 for GO2/GO1x/GOIX.
-        for line in ["GO2", "GO1x", "GOIX", "GO-1", "GO3x", "GOTO", "GO 3x", "GO 5 junk", "GO 2x"] {
+        for line in [
+            "GO2",
+            "GO1x",
+            "GOIX",
+            "GO-1",
+            "GO3x",
+            "GOTO",
+            "GO 3x",
+            "GO 5 junk",
+            "GO 2x",
+        ] {
             let out = split_batches(&format!("SELECT 1\n{line}\nSELECT 2"));
             // Everything stays in ONE batch: the candidate line is plain SQL.
             assert_eq!(out.len(), 1, "line {line:?} must not split, got {out:?}");
@@ -428,8 +605,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT '\nGO\n'\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2\n".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT '\nGO\n'\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 3
+                },
+                Batch {
+                    sql: "SELECT 2\n".into(),
+                    repeats: 1,
+                    start_line: 5,
+                    end_line: 5
+                },
             ]
         );
     }
@@ -483,8 +670,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "/*\nGO\n*/\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2\n".into(), repeats: 1 },
+                Batch {
+                    sql: "/*\nGO\n*/\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 3
+                },
+                Batch {
+                    sql: "SELECT 2\n".into(),
+                    repeats: 1,
+                    start_line: 5,
+                    end_line: 5
+                },
             ]
         );
     }
@@ -498,8 +695,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "/* start\nGO\nstill comment\n*/\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2\n".into(), repeats: 1 },
+                Batch {
+                    sql: "/* start\nGO\nstill comment\n*/\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 4
+                },
+                Batch {
+                    sql: "SELECT 2\n".into(),
+                    repeats: 1,
+                    start_line: 6,
+                    end_line: 6
+                },
             ]
         );
     }
@@ -549,8 +756,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\r\n".into(), repeats: 1 },
-                Batch { sql: "SELECT 2\r\n".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\r\n".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2\r\n".into(),
+                    repeats: 1,
+                    start_line: 3,
+                    end_line: 3
+                },
             ]
         );
     }
@@ -561,8 +778,18 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Batch { sql: "SELECT 1\r".into(), repeats: 1 },
-                Batch { sql: "SELECT 2".into(), repeats: 1 },
+                Batch {
+                    sql: "SELECT 1\r".into(),
+                    repeats: 1,
+                    start_line: 1,
+                    end_line: 1
+                },
+                Batch {
+                    sql: "SELECT 2".into(),
+                    repeats: 1,
+                    start_line: 3,
+                    end_line: 3
+                },
             ]
         );
     }
@@ -606,5 +833,75 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].sql, "SELECT 1; SELECT 2;\n");
         assert_eq!(out[1].sql, "SELECT 3;");
+    }
+
+    // -- line spans (statement-at-caret containment) ------------------------
+
+    #[test]
+    fn line_spans_cover_verbatim_text_inclusively() {
+        let input =
+            "CREATE TABLE #t (id int)\nGO\nINSERT INTO #t VALUES (1)\nGO 2\nSELECT * FROM #t\n";
+        let out = split_batches(input);
+        assert_eq!(out.len(), 3);
+        // Batch 1 occupies line 1; the GO on line 2 belongs to no batch.
+        assert_eq!((out[0].start_line, out[0].end_line), (1, 1));
+        // Batch 2 occupies line 3 (terminated by `GO 2` on line 4).
+        assert_eq!((out[1].start_line, out[1].end_line), (3, 3));
+        // Batch 3 occupies line 5; the trailing newline does NOT extend it.
+        assert_eq!((out[2].start_line, out[2].end_line), (5, 5));
+    }
+
+    #[test]
+    fn blank_lines_before_a_separator_belong_to_the_batch() {
+        let input = "SELECT 1\n\n\nGO\nSELECT 2\n";
+        let out = split_batches(input);
+        assert_eq!(out.len(), 2);
+        // Lines 2-3 are blank but part of batch 1's verbatim text.
+        assert_eq!((out[0].start_line, out[0].end_line), (1, 3));
+        assert_eq!((out[1].start_line, out[1].end_line), (5, 5));
+    }
+
+    #[test]
+    fn leading_blank_lines_extend_the_first_batch_span() {
+        let input = "\n\nSELECT 1\nGO\nSELECT 2\n";
+        let out = split_batches(input);
+        assert_eq!(out.len(), 2);
+        // Blank lines 1-2 precede content in the SAME verbatim batch.
+        assert_eq!((out[0].start_line, out[0].end_line), (1, 3));
+        assert_eq!((out[1].start_line, out[1].end_line), (5, 5));
+    }
+
+    #[test]
+    fn spans_stay_faithful_when_a_batch_starts_inside_an_unclosed_comment() {
+        // `GO /* x` opens an unterminated block comment carried into the NEXT
+        // batch: its inner GO (line 4) is NOT a separator. Re-splitting the
+        // extracted text would mis-split it; the recorded span is faithful to
+        // the original input — this is why containment uses spans, not re-splits.
+        let input = "SELECT 1\nGO /* x\nSELECT 2\nGO\n*/\nSELECT 3\n";
+        let out = split_batches(input);
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].start_line, out[0].end_line), (1, 1));
+        assert_eq!(out[1].sql, "SELECT 2\nGO\n*/\nSELECT 3\n");
+        assert_eq!((out[1].start_line, out[1].end_line), (3, 6));
+    }
+
+    #[test]
+    fn separator_lines_are_never_inside_any_span() {
+        let input = "SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3\n";
+        let out = split_batches(input);
+        // Lines 2 and 4 are separators: no batch may contain them, so a cursor
+        // parked on one falls through to the run-all fallback.
+        for line in [2u32, 4] {
+            assert!(out.iter().all(|b| b.start_line > line || b.end_line < line));
+        }
+    }
+
+    #[test]
+    fn crlf_and_lone_cr_spans_use_the_same_line_model() {
+        let out = split_batches("SELECT 1\r\nGO\r\nSELECT 2\r");
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].start_line, out[0].end_line), (1, 1));
+        // "SELECT 2\r" — the lone \r terminates line 3; no phantom line 4.
+        assert_eq!((out[1].start_line, out[1].end_line), (3, 3));
     }
 }

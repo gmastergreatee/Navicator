@@ -13,8 +13,8 @@ use crate::driver::{
     MssqlAuth, NodeId, QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
-    run_script, write_csv, EditorPool, ResultPage, ResultStore, RunContext, RunOutcome,
-    RunProgress, RunRegistry,
+    EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress, RunRegistry,
+    run_script, write_csv,
 };
 use crate::storage::{
     ConnectionSummary, EditorTab, SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest,
@@ -87,7 +87,10 @@ async fn connect_test(
                 .and_then(|value| value.as_str())
                 .map(str::to_owned);
             version
-                .map(|server_version| ConnectTest { server_version, latency_ms })
+                .map(|server_version| ConnectTest {
+                    server_version,
+                    latency_ms,
+                })
                 .ok_or_else(|| "server returned no version".to_string())
         }
         Err(e) => Err(e.to_string()),
@@ -138,7 +141,10 @@ pub async fn connections_test_config(
                     let ConnectionConfig::Mssql { auth, .. } = &mut config;
                     if let MssqlAuth::SqlServer { user, .. } = auth {
                         let user = user.clone();
-                        *auth = MssqlAuth::SqlServer { user, password: stored };
+                        *auth = MssqlAuth::SqlServer {
+                            user,
+                            password: stored,
+                        };
                     }
                 }
             }
@@ -190,7 +196,9 @@ pub async fn connection_open(
     let driver = registry
         .get(config.engine())
         .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
-    pool.open(driver, &id, &config).await.map_err(|e| e.to_string())?;
+    pool.open(driver, &id, &config)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -240,7 +248,10 @@ pub async fn object_ddl(
     let session = pool
         .get(&id)
         .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
-    session.ddl(NodeId::new(node)).await.map_err(|e| e.to_string())
+    session
+        .ddl(NodeId::new(node))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +264,11 @@ pub async fn object_ddl(
 /// mid-run via [`editor_cancel`]. A `USE [database]` preamble runs first when
 /// `database` is set (its failure aborts the whole run). Returns the final
 /// outcome: one entry per execution slot (`GO n` repeats included).
+///
+/// `statement_line` (M3 Stage F, optional): a 1-based editor line for
+/// statement-at-caret runs. Only the batch whose recorded span contains it
+/// executes; if none does (cursor on a GO separator or blank area) ALL batches
+/// run — the documented v1 fallback. The `USE` preamble is unaffected.
 // Tauri injects the `AppHandle` plus one `State` per managed resource, so the
 // argument count is dictated by the command signature, not by us.
 #[allow(clippy::too_many_arguments)]
@@ -267,6 +283,7 @@ pub async fn editor_run(
     connection_id: String,
     sql: String,
     database: Option<String>,
+    statement_line: Option<u32>,
 ) -> Result<RunOutcome, String> {
     // Config (with password re-injected) is fetched under the storage lock,
     // then the guard is dropped before any await (same discipline as
@@ -278,11 +295,16 @@ pub async fn editor_run(
         .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
     // Open (or reuse) the dedicated editor session. The browse pool is
     // untouched, so a cancel/timeout discard can't break catalog browsing.
-    let session = pool.open(driver, &connection_id, &config).await.map_err(crate::editor::err)?;
+    let session = pool
+        .open(driver, &connection_id, &config)
+        .await
+        .map_err(crate::editor::err)?;
     let timeout = match &config {
         // Exhaustive today (one engine); a second engine variant will force
         // this match to grow instead of silently defaulting to None.
-        ConnectionConfig::Mssql { query_timeout_secs, .. } => *query_timeout_secs,
+        ConnectionConfig::Mssql {
+            query_timeout_secs, ..
+        } => *query_timeout_secs,
     };
     // Sync emitter -> the runner's `&dyn Fn` contract. `app.emit` is cheap,
     // and AppHandle is Send+Sync so the command future stays Send.
@@ -296,10 +318,13 @@ pub async fn editor_run(
         registry: &runs,
         connection_id: &connection_id,
         database: database.as_deref(),
+        statement_line,
         query_timeout_secs: timeout,
         on_progress: &on_progress,
     };
-    run_script(&*session, &ctx, &sql).await.map_err(crate::editor::err)
+    run_script(&*session, &ctx, &sql)
+        .await
+        .map_err(crate::editor::err)
 }
 
 /// Signal one in-flight run to cancel. Unknown or already-finished ids are an
@@ -310,7 +335,9 @@ pub fn editor_cancel(runs: State<'_, RunRegistry>, run_id: String) -> Result<(),
     if runs.cancel(id) {
         Ok(())
     } else {
-        Err(format!("no run '{run_id}' in flight (unknown or already finished)"))
+        Err(format!(
+            "no run '{run_id}' in flight (unknown or already finished)"
+        ))
     }
 }
 
@@ -323,8 +350,11 @@ pub fn query_page(
     offset: i64,
     limit: i64,
 ) -> Result<ResultPage, String> {
-    let id = Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
-    results.query_page(id, offset, limit).map_err(crate::editor::err)
+    let id =
+        Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    results
+        .query_page(id, offset, limit)
+        .map_err(crate::editor::err)
 }
 
 /// Export one stored result set as RFC 4180 CSV (NULL -> empty field, full
@@ -336,14 +366,19 @@ pub fn result_export_csv(
     result_id: String,
     path: String,
 ) -> Result<usize, String> {
-    let id = Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    let id =
+        Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
     // i64::MAX = "everything from the start": query_page clamps to the end.
-    let page = results.query_page(id, 0, i64::MAX).map_err(crate::editor::err)?;
+    let page = results
+        .query_page(id, 0, i64::MAX)
+        .map_err(crate::editor::err)?;
     let file = std::fs::File::create(&path).map_err(|e| format!("cannot create '{path}': {e}"))?;
     let mut writer = std::io::BufWriter::new(file);
     write_csv(&mut writer, &page.columns, &page.rows)
         .map_err(|e| format!("CSV write failed: {e}"))?;
-    writer.flush().map_err(|e| format!("CSV flush failed: {e}"))?;
+    writer
+        .flush()
+        .map_err(|e| format!("CSV flush failed: {e}"))?;
     Ok(page.rows.len())
 }
 
@@ -368,7 +403,10 @@ pub async fn completion_context(
     let driver = registry
         .get(config.engine())
         .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
-    let session = pool.open(driver, &id, &config).await.map_err(crate::editor::err)?;
+    let session = pool
+        .open(driver, &id, &config)
+        .await
+        .map_err(crate::editor::err)?;
     match session.completion_context(database.as_deref()).await {
         Ok(items) => Ok(items),
         Err(e) => {
@@ -387,7 +425,10 @@ pub async fn completion_context(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn settings_get(storage: State<'_, Storage>, key: String) -> Result<Option<serde_json::Value>, String> {
+pub fn settings_get(
+    storage: State<'_, Storage>,
+    key: String,
+) -> Result<Option<serde_json::Value>, String> {
     storage.setting_get(&key).map_err(err)
 }
 

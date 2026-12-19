@@ -35,10 +35,10 @@ use crate::driver::mssql::quote_ident;
 use crate::driver::types::{QueryRequest, RowSet};
 use crate::driver::{DriverError, DriverResult, Session};
 
-use super::batches::split_batches;
-use super::capture::{drain, CaptureSubscriber};
-use super::store::ResultStore;
 use super::EditorPool;
+use super::batches::{Batch, split_batches};
+use super::capture::{CaptureSubscriber, drain};
+use super::store::ResultStore;
 
 /// Lifecycle state of one executed batch (slot). Serializes lowercase so the
 /// frontend can compare against `"ok"`/`"error"`/`"cancelled"` directly.
@@ -101,7 +101,9 @@ impl RunRegistry {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, watch::Sender<bool>>> {
-        self.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Register a fresh run; returns its id and the cancel receiver.
@@ -149,6 +151,11 @@ pub struct RunContext<'a> {
     pub connection_id: &'a str,
     /// Optional database for the `USE` preamble (trimmed; empty = skip).
     pub database: Option<&'a str>,
+    /// Statement-at-caret narrowing (M3 Stage F): when `Some(line)`, only the
+    /// batch whose recorded span CONTAINS this 1-based line runs. If NO batch
+    /// contains it (cursor parked on a GO separator or blank area), ALL batches
+    /// run — the documented v1 fallback. The `USE` preamble is unaffected.
+    pub statement_line: Option<u32>,
     /// Per-batch time bound; `None` = rely on the engine default.
     pub query_timeout_secs: Option<u64>,
     /// Progress emitter (the command layer wraps it in `app.emit`). `Send +
@@ -193,7 +200,15 @@ fn build_outcome(
 }
 
 fn cancelled_outcome(index: usize, sql: &str, error: &str) -> BatchOutcome {
-    build_outcome(index, sql, BatchStatus::Cancelled, Some(error.to_owned()), 0, 0, None)
+    build_outcome(
+        index,
+        sql,
+        BatchStatus::Cancelled,
+        Some(error.to_owned()),
+        0,
+        0,
+        None,
+    )
 }
 
 fn join_messages(messages: Vec<String>) -> Option<String> {
@@ -297,18 +312,35 @@ async fn execute_batch(
     let messages = drain(&shared);
 
     match verdict {
-        Verdict::Cancelled => SlotResult::Cancelled { duration_ms, messages },
-        Verdict::TimedOut(secs) => SlotResult::TimedOut { secs, duration_ms, messages },
+        Verdict::Cancelled => SlotResult::Cancelled {
+            duration_ms,
+            messages,
+        },
+        Verdict::TimedOut(secs) => SlotResult::TimedOut {
+            secs,
+            duration_ms,
+            messages,
+        },
         Verdict::Query(q) => match q {
-            Ok(sets) => SlotResult::Ok { sets, duration_ms, messages },
+            Ok(sets) => SlotResult::Ok {
+                sets,
+                duration_ms,
+                messages,
+            },
             Err(e) => match e {
                 // A tiberius command-timeout surfaces as DriverError::Timeout;
                 // it discards the session exactly like our own bound (M0
                 // timeout policy: discard, never retry blindly).
-                DriverError::Timeout { secs } => {
-                    SlotResult::TimedOut { secs, duration_ms, messages }
-                }
-                other => SlotResult::Error { error: other, duration_ms, messages },
+                DriverError::Timeout { secs } => SlotResult::TimedOut {
+                    secs,
+                    duration_ms,
+                    messages,
+                },
+                other => SlotResult::Error {
+                    error: other,
+                    duration_ms,
+                    messages,
+                },
             },
         },
     }
@@ -325,7 +357,26 @@ async fn run_script_inner(
     // `repeats == 0` batch (`GO 0`) contributes no slot; each repeat of a
     // batch is its own slot, in execution order.
     let batches = split_batches(sql);
-    let slot_sql: Vec<&str> = batches
+    // Statement-at-caret narrowing: keep only the batch that CONTAINS the
+    // requested 1-based line. Containment uses the splitter's recorded spans —
+    // faithful even when a batch starts inside an unclosed block comment
+    // (re-splitting extracted text would mis-split it). When no batch contains
+    // the line (cursor on a GO separator or blank area), run ALL batches.
+    let selected: Vec<&Batch> = match ctx.statement_line {
+        Some(line) => {
+            let hits: Vec<&Batch> = batches
+                .iter()
+                .filter(|b| b.start_line <= line && line <= b.end_line)
+                .collect();
+            if hits.is_empty() {
+                batches.iter().collect()
+            } else {
+                hits
+            }
+        }
+        None => batches.iter().collect(),
+    };
+    let slot_sql: Vec<&str> = selected
         .iter()
         .flat_map(|b| std::iter::repeat_n(b.sql.as_str(), b.repeats as usize))
         .collect();
@@ -372,7 +423,11 @@ async fn run_script_inner(
         }
 
         match execute_batch(session, ctx, sql_text, &mut cancel).await {
-            SlotResult::Ok { sets, duration_ms, messages } => {
+            SlotResult::Ok {
+                sets,
+                duration_ms,
+                messages,
+            } => {
                 let row_count: u64 = sets.iter().map(|s| s.rows.len() as u64).sum();
                 for set in sets {
                     collected_slots.push(slot);
@@ -388,7 +443,11 @@ async fn run_script_inner(
                     join_messages(messages),
                 ));
             }
-            SlotResult::Error { error, duration_ms, messages } => {
+            SlotResult::Error {
+                error,
+                duration_ms,
+                messages,
+            } => {
                 // Non-timeout errors: mark Error and CONTINUE (SSMS parity).
                 outcomes.push(build_outcome(
                     slot,
@@ -400,7 +459,11 @@ async fn run_script_inner(
                     join_messages(messages),
                 ));
             }
-            SlotResult::TimedOut { secs, duration_ms, messages } => {
+            SlotResult::TimedOut {
+                secs,
+                duration_ms,
+                messages,
+            } => {
                 outcomes.push(build_outcome(
                     slot,
                     sql_text,
@@ -413,7 +476,10 @@ async fn run_script_inner(
                 connection_discarded = true;
                 ctx.pool.close(ctx.connection_id).await;
             }
-            SlotResult::Cancelled { duration_ms, messages } => {
+            SlotResult::Cancelled {
+                duration_ms,
+                messages,
+            } => {
                 outcomes.push(build_outcome(
                     slot,
                     sql_text,
@@ -432,20 +498,25 @@ async fn run_script_inner(
     // Store every collected RowSet once; slice the generated ids back onto
     // their outcome slots. An empty collection is still recorded (the run
     // happened), it just produces no result ids.
-    let ids = ctx.store.insert_run(ctx.connection_id, run_id, collected_sets);
+    let ids = ctx
+        .store
+        .insert_run(ctx.connection_id, run_id, collected_sets);
     for (i, slot) in collected_slots.iter().enumerate() {
         outcomes[*slot].result_ids.push(ids[i]);
     }
 
-    Ok(RunOutcome { outcomes, connection_discarded })
+    Ok(RunOutcome {
+        outcomes,
+        connection_discarded,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::driver::{
-        BrowseOptions, Capabilities, ColumnMeta, ConnectionConfig, Driver, DriverError, MssqlAuth,
-        MssqlTls, NodeId, TreeNode, Transport, CONFIG_SCHEMA_VERSION,
+        BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, ConnectionConfig, Driver,
+        DriverError, MssqlAuth, MssqlTls, NodeId, Transport, TreeNode,
     };
     use async_trait::async_trait;
     use std::collections::VecDeque;
@@ -542,7 +613,11 @@ mod tests {
             }
         }
 
-        async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        async fn browse(
+            &self,
+            _parent: NodeId,
+            _opts: &BrowseOptions,
+        ) -> DriverResult<Vec<TreeNode>> {
             Ok(Vec::new())
         }
 
@@ -660,17 +735,22 @@ mod tests {
             let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
             let p = progress.clone();
             let l = log.clone();
-            let emit: Box<dyn Fn(RunProgress) + Send + Sync> = Box::new(move |prog: RunProgress| {
-                l.lock().unwrap().push(format!("progress:{}", prog.batch_index));
-                p.lock().unwrap().push(prog);
-            });
+            let emit: Box<dyn Fn(RunProgress) + Send + Sync> =
+                Box::new(move |prog: RunProgress| {
+                    l.lock()
+                        .unwrap()
+                        .push(format!("progress:{}", prog.batch_index));
+                    p.lock().unwrap().push(prog);
+                });
             Self::new(plan, progress, log, emit)
         }
 
         /// Seed the editor pool through the stub driver so discard assertions
         /// observe real `close`/`contains` transitions.
         async fn seed(&mut self) {
-            let driver = StubDriver { session: self.session.clone() };
+            let driver = StubDriver {
+                session: self.session.clone(),
+            };
             self.pool.open(&driver, CONN, &dummy_cfg()).await.unwrap();
         }
 
@@ -682,13 +762,31 @@ mod tests {
                 registry: &self.registry,
                 connection_id: CONN,
                 database,
+                statement_line: None,
                 query_timeout_secs: timeout,
                 on_progress: &*self.emit,
             }
         }
 
-        async fn run(&self, sql: &str, database: Option<&str>, timeout: Option<u64>) -> DriverResult<RunOutcome> {
+        async fn run(
+            &self,
+            sql: &str,
+            database: Option<&str>,
+            timeout: Option<u64>,
+        ) -> DriverResult<RunOutcome> {
             run_script(&self.session, &self.ctx(database, timeout), sql).await
+        }
+
+        /// Statement-at-caret run: narrow to the batch containing `line`.
+        async fn run_stmt(
+            &self,
+            sql: &str,
+            database: Option<&str>,
+            line: u32,
+        ) -> DriverResult<RunOutcome> {
+            let mut ctx = self.ctx(database, None);
+            ctx.statement_line = Some(line);
+            run_script(&self.session, &ctx, sql).await
         }
 
         fn calls(&self) -> Vec<String> {
@@ -769,8 +867,14 @@ mod tests {
             .expect_err("USE failure must abort the run");
         assert!(matches!(err, DriverError::Config(_)));
         assert_eq!(h.calls(), vec!["USE [db];"]);
-        assert!(h.pool.contains(CONN), "USE failure must not discard the session");
-        assert!(h.registry.is_empty(), "registry entry must be released on Err");
+        assert!(
+            h.pool.contains(CONN),
+            "USE failure must not discard the session"
+        );
+        assert!(
+            h.registry.is_empty(),
+            "registry entry must be released on Err"
+        );
         assert!(h.progress_events().is_empty());
     }
 
@@ -789,7 +893,9 @@ mod tests {
         // Deterministic: the emitter cancels synchronously, so the runner's
         // boundary check observes the cancel before the query starts.
         let emit: Box<dyn Fn(RunProgress) + Send + Sync> = Box::new(move |prog: RunProgress| {
-            l.lock().unwrap().push(format!("progress:{}", prog.batch_index));
+            l.lock()
+                .unwrap()
+                .push(format!("progress:{}", prog.batch_index));
             p.lock().unwrap().push(prog.clone());
             if prog.batch_index == 1 {
                 r.cancel(prog.run_id);
@@ -802,17 +908,27 @@ mod tests {
         h.seed().await;
         let out = h.run("SELECT 1\nGO\nSELECT 2\n", None, None).await.unwrap();
 
-        assert_eq!(h.calls(), vec!["SELECT 1\n"], "cancelled batch must not query");
+        assert_eq!(
+            h.calls(),
+            vec!["SELECT 1\n"],
+            "cancelled batch must not query"
+        );
         assert_eq!(out.outcomes.len(), 2);
         assert_eq!(out.outcomes[0].status, BatchStatus::Ok);
         assert_eq!(out.outcomes[1].status, BatchStatus::Cancelled);
         assert_eq!(out.outcomes[1].error.as_deref(), Some("cancelled by user"));
         assert!(out.connection_discarded);
-        assert!(!h.pool.contains(CONN), "cancel must discard the editor session");
+        assert!(
+            !h.pool.contains(CONN),
+            "cancel must discard the editor session"
+        );
         assert!(h.session.closed.load(Ordering::SeqCst));
         // Batch 0's result survives in the store.
         assert_eq!(out.outcomes[0].result_ids.len(), 1);
-        let page = h.store.query_page(out.outcomes[0].result_ids[0], 0, 10).unwrap();
+        let page = h
+            .store
+            .query_page(out.outcomes[0].result_ids[0], 0, 10)
+            .unwrap();
         assert_eq!(page.total_rows, 1);
     }
 
@@ -841,7 +957,9 @@ mod tests {
         let r = reg.clone();
         let n = started.clone();
         let emit: Box<dyn Fn(RunProgress) + Send + Sync> = Box::new(move |prog: RunProgress| {
-            l.lock().unwrap().push(format!("progress:{}", prog.batch_index));
+            l.lock()
+                .unwrap()
+                .push(format!("progress:{}", prog.batch_index));
             p.lock().unwrap().push(prog.clone());
             if prog.batch_index == target {
                 let reg = r.clone();
@@ -856,7 +974,10 @@ mod tests {
         let mut h = Harness::new(
             vec![
                 Step::Ok(vec![rowset(&["1"])]),
-                Step::Hang { started: Some(started), release: release_rx },
+                Step::Hang {
+                    started: Some(started),
+                    release: release_rx,
+                },
                 Step::Ok(vec![rowset(&["3"])]),
             ],
             progress,
@@ -867,7 +988,10 @@ mod tests {
         // the runner actually registered (a fresh registry cancels nothing).
         h.registry = reg.clone();
         h.seed().await;
-        let out = h.run("SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3\n", None, None).await.unwrap();
+        let out = h
+            .run("SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3\n", None, None)
+            .await
+            .unwrap();
 
         assert_eq!(h.calls(), vec!["SELECT 1\n", "SELECT 2\n"]);
         assert_eq!(out.outcomes.len(), 3);
@@ -901,12 +1025,21 @@ mod tests {
             Step::Ok(Vec::new()),
         ]);
         h.seed().await;
-        let out = h.run("SELECT 1\nGO\nSELECT 2\n", None, Some(1)).await.unwrap();
+        let out = h
+            .run("SELECT 1\nGO\nSELECT 2\n", None, Some(1))
+            .await
+            .unwrap();
 
         assert_eq!(out.outcomes.len(), 2);
         assert_eq!(out.outcomes[0].status, BatchStatus::Cancelled);
-        assert_eq!(out.outcomes[0].error.as_deref(), Some("query timed out after 1s"));
-        assert!(out.outcomes[0].duration_ms >= 1_000, "elapsed must reflect the bound");
+        assert_eq!(
+            out.outcomes[0].error.as_deref(),
+            Some("query timed out after 1s")
+        );
+        assert!(
+            out.outcomes[0].duration_ms >= 1_000,
+            "elapsed must reflect the bound"
+        );
         assert_eq!(out.outcomes[1].status, BatchStatus::Cancelled);
         assert_eq!(out.outcomes[1].error.as_deref(), Some("cancelled by user"));
         assert!(out.connection_discarded);
@@ -928,7 +1061,10 @@ mod tests {
         let out = h.run("SELECT 1\nGO\nSELECT 2\n", None, None).await.unwrap();
 
         assert_eq!(out.outcomes[0].status, BatchStatus::Cancelled);
-        assert_eq!(out.outcomes[0].error.as_deref(), Some("query timed out after 5s"));
+        assert_eq!(
+            out.outcomes[0].error.as_deref(),
+            Some("query timed out after 5s")
+        );
         assert_eq!(out.outcomes[1].status, BatchStatus::Cancelled);
         assert_eq!(out.outcomes[1].error.as_deref(), Some("cancelled by user"));
         assert!(out.connection_discarded);
@@ -976,7 +1112,10 @@ mod tests {
         assert_eq!(out.outcomes[1].row_count, 3);
         assert_eq!(out.outcomes[1].result_ids.len(), 3);
         // Each stored id pages back to exactly its own set.
-        let p0 = h.store.query_page(out.outcomes[0].result_ids[0], 0, 10).unwrap();
+        let p0 = h
+            .store
+            .query_page(out.outcomes[0].result_ids[0], 0, 10)
+            .unwrap();
         assert_eq!(p0.rows, vec![vec![serde_json::Value::from("a")]]);
         assert_eq!(p0.total_rows, 1);
         let expected = ["b", "c1", "c2"];
@@ -999,7 +1138,12 @@ mod tests {
         // Interleaving: progress fires before each query starts.
         assert_eq!(
             h.log_entries(),
-            vec!["progress:0", "query:SELECT 1\n", "progress:1", "query:SELECT 2\n"]
+            vec![
+                "progress:0",
+                "query:SELECT 1\n",
+                "progress:1",
+                "query:SELECT 2\n"
+            ]
         );
         let events = h.progress_events();
         assert_eq!(events.len(), 2);
@@ -1087,6 +1231,117 @@ mod tests {
             "noise, login ACK, other targets, ERROR and TRACE must be dropped"
         );
         assert_eq!(out.outcomes[0].status, BatchStatus::Ok);
-        assert_eq!(out.outcomes[1].message, None, "per-batch capture must not leak");
+        assert_eq!(
+            out.outcomes[1].message, None,
+            "per-batch capture must not leak"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // (o) Statement-at-caret narrowing: containment over recorded spans,
+    // run-all fallback, repeat preservation, USE preamble independence.
+    // ------------------------------------------------------------------
+    #[tokio::test]
+    async fn statement_at_caret_runs_only_the_containing_batch() {
+        let h = Harness::recording(vec![Step::Ok(vec![rowset(&["2"])])]);
+        // Line 3 is "SELECT 2": only that batch runs.
+        let out = h
+            .run_stmt("SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3\n", None, 3)
+            .await
+            .unwrap();
+
+        assert_eq!(out.outcomes.len(), 1);
+        assert_eq!(out.outcomes[0].index, 0);
+        assert_eq!(out.outcomes[0].sql, "SELECT 2\n");
+        assert_eq!(h.calls(), vec!["SELECT 2\n".to_string()]);
+        // Progress reflects the narrowed slot count.
+        let prog = h.progress_events();
+        assert_eq!(prog.len(), 1);
+        assert_eq!(prog[0].batch_count, 1);
+    }
+
+    #[tokio::test]
+    async fn statement_at_caret_on_separator_or_out_of_range_falls_back_to_run_all() {
+        let sql = "SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3\n";
+        // Line 2 is the GO separator: no batch contains it -> run ALL.
+        let h = Harness::recording(vec![
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+        ]);
+        let out = h.run_stmt(sql, None, 2).await.unwrap();
+        assert_eq!(out.outcomes.len(), 3);
+
+        // Line 0 (below the first line) also falls back to run all.
+        let h2 = Harness::recording(vec![
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+        ]);
+        let out2 = h2.run_stmt(sql, None, 0).await.unwrap();
+        assert_eq!(out2.outcomes.len(), 3);
+
+        // Far beyond the document also falls back.
+        let h3 = Harness::recording(vec![
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+            Step::Ok(Vec::new()),
+        ]);
+        let out3 = h3.run_stmt(sql, None, 99).await.unwrap();
+        assert_eq!(out3.outcomes.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn narrowed_batch_keeps_its_repeat_count() {
+        let h = Harness::recording(vec![Step::Ok(Vec::new()), Step::Ok(Vec::new())]);
+        // `GO 2` on the containing batch: both repeats run.
+        let out = h
+            .run_stmt("SELECT 1\nGO 2\nSELECT 2\n", None, 1)
+            .await
+            .unwrap();
+        assert_eq!(out.outcomes.len(), 2);
+        assert_eq!(
+            h.calls(),
+            vec!["SELECT 1\n".to_string(), "SELECT 1\n".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn use_preamble_still_runs_with_narrowing() {
+        let h = Harness::recording(vec![Step::Ok(Vec::new()), Step::Ok(Vec::new())]);
+        let out = h
+            .run_stmt("SELECT 1\nGO\nSELECT 2\n", Some("MyDb"), 3)
+            .await
+            .unwrap();
+        assert_eq!(h.calls()[0], "USE [MyDb];");
+        assert_eq!(out.outcomes.len(), 1);
+        assert_eq!(out.outcomes[0].sql, "SELECT 2\n");
+    }
+
+    #[tokio::test]
+    async fn narrowing_uses_faithful_spans_across_unclosed_comments() {
+        let h = Harness::recording(vec![Step::Ok(Vec::new())]);
+        // Batch 2 spans lines 3-6 (its inner GO on line 4 sits inside the block
+        // comment opened by `GO /* x`). A caret on line 4 selects batch 2 —
+        // re-splitting the extracted text would have mis-selected it.
+        let out = h
+            .run_stmt("SELECT 1\nGO /* x\nSELECT 2\nGO\n*/\nSELECT 3\n", None, 4)
+            .await
+            .unwrap();
+        assert_eq!(out.outcomes.len(), 1);
+        assert_eq!(out.outcomes[0].sql, "SELECT 2\nGO\n*/\nSELECT 3\n");
+    }
+
+    #[tokio::test]
+    async fn caret_in_a_go_zero_discarded_batch_runs_nothing() {
+        // Faithful semantics: the containing batch has repeats == 0 (`GO 0`),
+        // so zero slots run and the outcome is empty. Documented v1 behaviour.
+        let h = Harness::recording(Vec::new());
+        let out = h
+            .run_stmt("SELECT 1\nGO 0\nSELECT 2\n", None, 1)
+            .await
+            .unwrap();
+        assert!(out.outcomes.is_empty());
+        assert!(h.calls().is_empty());
     }
 }
