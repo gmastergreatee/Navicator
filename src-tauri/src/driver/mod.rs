@@ -9,8 +9,8 @@ pub mod types;
 
 pub use mssql::MssqlDriver;
 pub use types::{
-    BrowseOptions, Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, MssqlTls, NodeId,
-    QueryRequest, RowSet, TreeNode, Transport, CONFIG_SCHEMA_VERSION,
+    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, MssqlAuth,
+    MssqlTls, NodeId, QueryRequest, RowSet, TreeNode, Transport, CONFIG_SCHEMA_VERSION,
 };
 
 use std::collections::HashMap;
@@ -83,6 +83,12 @@ pub trait Session: Send + Sync {
     /// kind answer [`DriverError::Config`] (fixable by the caller's choice of
     /// node, not by retrying).
     async fn ddl(&self, node: NodeId) -> DriverResult<String>;
+    /// Autocomplete metadata for editor IntelliSense (M3 Stage B). `None`
+    /// lists databases; `Some(db)` lists that database's schemas, objects,
+    /// and table/view columns. System objects stay hidden (tree-consistent
+    /// default). Engines without catalog metadata answer
+    /// [`DriverError::Config`].
+    async fn completion_context(&self, database: Option<&str>) -> DriverResult<Vec<CompletionItem>>;
     /// Close the session. Idempotent.
     async fn close(&self) -> DriverResult<()>;
 }
@@ -256,6 +262,9 @@ mod tests {
         }
         async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
             Ok(String::new())
+        }
+        async fn completion_context(&self, _database: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+            Ok(Vec::new())
         }
         async fn close(&self) -> DriverResult<()> {
             self.closed.store(true, Ordering::SeqCst);

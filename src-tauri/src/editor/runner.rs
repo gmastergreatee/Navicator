@@ -550,6 +550,13 @@ mod tests {
             Ok(String::new())
         }
 
+        async fn completion_context(
+            &self,
+            _database: Option<&str>,
+        ) -> DriverResult<Vec<crate::driver::CompletionItem>> {
+            Ok(Vec::new())
+        }
+
         async fn close(&self) -> DriverResult<()> {
             self.closed.store(true, Ordering::SeqCst);
             Ok(())

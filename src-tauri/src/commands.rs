@@ -9,8 +9,8 @@ use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 use crate::driver::{
-    BrowseOptions, Capabilities, ConnectionConfig, DriverRegistry, MssqlAuth, NodeId, QueryRequest,
-    SessionPool, TreeNode,
+    BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DriverError, DriverRegistry,
+    MssqlAuth, NodeId, QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
     run_script, write_csv, EditorPool, ResultPage, ResultStore, RunContext, RunOutcome,
@@ -345,6 +345,41 @@ pub fn result_export_csv(
         .map_err(|e| format!("CSV write failed: {e}"))?;
     writer.flush().map_err(|e| format!("CSV flush failed: {e}"))?;
     Ok(page.rows.len())
+}
+
+/// Autocomplete metadata for the editor (M3 Stage B): databases when
+/// `database` is None, otherwise that database's schemas + objects +
+/// table/view columns. Runs on the connection's pooled BROWSE session
+/// (opened on demand), so a long editor run never blocks completions and a
+/// timed-out completion discards only the browse session per the M0 policy.
+#[tauri::command]
+pub async fn completion_context(
+    storage: State<'_, Storage>,
+    registry: State<'_, DriverRegistry>,
+    pool: State<'_, SessionPool>,
+    id: String,
+    database: Option<String>,
+) -> Result<Vec<CompletionItem>, String> {
+    // Config (with password re-injected) is fetched under the storage lock,
+    // then the guard is dropped before any await (same discipline as
+    // editor_run).
+    let config = storage.connection_config(&id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = registry
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool.open(driver, &id, &config).await.map_err(crate::editor::err)?;
+    match session.completion_context(database.as_deref()).await {
+        Ok(items) => Ok(items),
+        Err(e) => {
+            // M0 timeout policy: a timed-out query leaves the connection
+            // desynced mid-response — discard it, never reuse.
+            if matches!(e, DriverError::Timeout { .. }) {
+                pool.close(&id).await;
+            }
+            Err(crate::editor::err(e))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

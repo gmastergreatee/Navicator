@@ -60,6 +60,7 @@ pub fn run() {
             commands::editor_cancel,
             commands::query_page,
             commands::result_export_csv,
+            commands::completion_context,
             commands::settings_get,
             commands::settings_set,
             commands::settings_delete,

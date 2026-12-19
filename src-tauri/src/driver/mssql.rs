@@ -31,8 +31,8 @@ use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
-    BrowseOptions, Capabilities, ColumnMeta, ConnectionConfig, MssqlAuth, NodeId, QueryRequest,
-    RowSet, Transport, TreeNode,
+    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, MssqlAuth, NodeId,
+    QueryRequest, RowSet, Transport, TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -543,6 +543,17 @@ impl Session for MssqlSession {
         }
     }
 
+    /// M3 Stage B: autocomplete metadata. `None` -> online databases;
+    /// `Some(db)` -> that database's schemas, objects, and table/view
+    /// columns. System objects stay hidden (tree-consistent default).
+    async fn completion_context(&self, database: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+        match database {
+            None => self.completion_databases().await,
+            Some("") => Err(DriverError::Config("empty database name for completion".into())),
+            Some(db) => self.completion_for_database(db).await,
+        }
+    }
+
     async fn close(&self) -> DriverResult<()> {
         let mut guard = self.conn.lock().await;
         match guard.take() {
@@ -577,6 +588,81 @@ impl MssqlSession {
         Ok(out)
     }
 
+    /// M3 Stage B: database-level completions — online databases only
+    /// (`state = 0`, the same filter as [`Self::list_databases`]).
+    async fn completion_databases(&self) -> DriverResult<Vec<CompletionItem>> {
+        const SQL: &str = "SELECT name FROM sys.databases WHERE state = 0 ORDER BY name";
+        let mut out = Vec::new();
+        for set in self.query(&QueryRequest::sql(SQL)).await? {
+            for row in set.rows {
+                if let Some(name) = row.first().and_then(|v| v.as_str()) {
+                    out.push(CompletionItem {
+                        label: name.to_owned(),
+                        kind: "database".into(),
+                        owner: None,
+                        detail: None,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// M3 Stage B: database-scoped completions — schemas + objects + columns
+    /// of tables/views. Three small catalog queries, each carrying the `USE`
+    /// prefix (single-`USE` contract, see [`Self::schemas_sql`]). System
+    /// objects stay hidden (`is_ms_shipped = 0`; sys/information_schema
+    /// schemas excluded) — the tree-consistent default.
+    async fn completion_for_database(&self, db: &str) -> DriverResult<Vec<CompletionItem>> {
+        let mut out = Vec::new();
+
+        // Schemas (browse SQL reused verbatim).
+        for set in self.query(&QueryRequest::sql(Self::schemas_sql(db, false))).await? {
+            for row in set.rows {
+                if let Some(name) = row.first().and_then(|v| v.as_str()) {
+                    out.push(CompletionItem {
+                        label: name.to_owned(),
+                        kind: "schema".into(),
+                        owner: None,
+                        detail: None,
+                    });
+                }
+            }
+        }
+
+        // Objects: tables, views, procedures, functions.
+        for set in self.query(&QueryRequest::sql(Self::completion_objects_sql(db))).await? {
+            for row in set.rows {
+                let name = row.first().and_then(|v| v.as_str()).map(str::to_owned);
+                let kind = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
+                if let (Some(name), Some(kind)) = (name, kind) {
+                    out.push(CompletionItem { label: name, kind, owner: None, detail: None });
+                }
+            }
+        }
+
+        // Columns of every user table/view, with the schema-qualified owner
+        // and type name so the editor can map `table.` / `alias.` prefixes.
+        for set in self.query(&QueryRequest::sql(Self::completion_columns_sql(db))).await? {
+            for row in set.rows {
+                let schema = row.first().and_then(|v| v.as_str()).map(str::to_owned);
+                let table = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
+                let column = row.get(2).and_then(|v| v.as_str()).map(str::to_owned);
+                let type_name = row.get(3).and_then(|v| v.as_str()).map(str::to_owned);
+                if let (Some(schema), Some(table), Some(column)) = (schema, table, column) {
+                    out.push(CompletionItem {
+                        label: column,
+                        kind: "column".into(),
+                        owner: Some(format!("{schema}.{table}")),
+                        detail: type_name,
+                    });
+                }
+            }
+        }
+
+        Ok(out)
+    }
+
     /// Schema-listing SQL for `db`. Pure: the `USE` prefix comes from
     /// [`use_target`], which already carries the keyword — call sites must
     /// interpolate it directly and never prepend another `USE` (that yields
@@ -588,6 +674,45 @@ impl MssqlSession {
         }
         sql.push_str(" ORDER BY name");
         sql
+    }
+
+    /// Completion object-listing SQL for `db` — every user table/view/
+    /// procedure/function across all schemas. Pure: the `USE` prefix comes
+    /// from [`use_target`] (single-`USE` contract). System objects hidden;
+    /// deterministic order pinned by the trailing ORDER BY (type rank, then
+    /// schema, then name). Pinned by
+    /// `completion_sql_builders_carry_use_prefix_and_filters`.
+    fn completion_objects_sql(db: &str) -> String {
+        // Column order is load-bearing: the parser reads name from column 0
+        // and kind from column 1 (a live test caught SCHEMA_NAME sitting in
+        // column 0, which made every object's label its schema).
+        format!(
+            "{} SELECT o.name, \
+             CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' \
+                  WHEN 'P' THEN 'procedure' ELSE 'function' END \
+             FROM sys.objects o \
+             WHERE o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF') \
+               AND o.is_ms_shipped = 0 \
+             ORDER BY CASE o.type WHEN 'U' THEN 0 WHEN 'V' THEN 1 WHEN 'P' THEN 2 ELSE 3 END, \
+               SCHEMA_NAME(o.schema_id), o.name",
+            use_target(db)
+        )
+    }
+
+    /// Completion column-listing SQL for `db` — every column of every user
+    /// table or view, with owner schema/table and type name. Pure: see
+    /// [`Self::completion_objects_sql`]. Table/view only (`U`, `V`): module
+    /// parameters live in `sys.parameters`, out of v1 scope.
+    fn completion_columns_sql(db: &str) -> String {
+        format!(
+            "{} SELECT SCHEMA_NAME(o.schema_id), o.name, c.name, tp.name \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 \
+             ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.column_id",
+            use_target(db)
+        )
     }
 
     /// Foreign-key introspection SQL for `db` — identical in child browsing
@@ -2248,6 +2373,30 @@ mod tests {
     }
 
     #[test]
+    fn completion_sql_builders_carry_use_prefix_and_filters() {
+        // M3 Stage B: pure builders pinned offline — single USE, system
+        // objects hidden, deterministic order (the live-regression class
+        // `schemas_sql_has_single_use` exists for).
+        let obj = MssqlSession::completion_objects_sql("we]db");
+        assert!(obj.starts_with("USE [we]]db]; SELECT"), "{obj}");
+        assert_eq!(obj.matches("USE ").count(), 1, "{obj}");
+        assert!(obj.contains("o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF')"), "{obj}");
+        assert!(obj.contains("is_ms_shipped = 0"), "{obj}");
+        assert!(obj.contains("ORDER BY CASE o.type"), "{obj}");
+
+        let col = MssqlSession::completion_columns_sql("we]db");
+        assert!(col.starts_with("USE [we]]db]; SELECT"), "{col}");
+        assert_eq!(col.matches("USE ").count(), 1, "{col}");
+        assert!(col.contains("o.type IN ('U', 'V')"), "{col}");
+        assert!(col.contains("is_ms_shipped = 0"), "{col}");
+        // Deterministic order ends at column_id (duplicate-name safe).
+        assert!(
+            col.ends_with("ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.column_id"),
+            "{col}"
+        );
+    }
+
+    #[test]
     fn fk_sql_matches_catalog_columns() {
         // Regression (live Msg 207): the FK introspection selected
         // `fk.delete_desc` / `fk.update_desc`, but sys.foreign_keys exposes
@@ -2977,6 +3126,15 @@ mod tests {
 
     // -- browse id conventions ------------------------------------------------
 
+    /// Serializes the live tests against each other: both connect to the same
+    /// Express instance over named pipes, and concurrent connects have hit
+    /// "All pipe instances are busy" (os error 231). Cross-runtime safe —
+    /// `tokio::sync::Mutex` is not bound to a single runtime.
+    fn live_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     // -- adversarial: closed / never-opened sessions ------------------------
 
     /// End-to-end browse/DDL over a real server. Set `NAVIGATOR_LIVE_HOST`
@@ -2989,6 +3147,7 @@ mod tests {
         let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
             return;
         };
+        let _live = live_lock().lock().await;
         let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
         let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
         let cfg = mssql(
@@ -3037,6 +3196,58 @@ mod tests {
                 .await
                 .expect("table ddl");
             assert!(ddl.contains("CREATE TABLE"), "{ddl}");
+        }
+
+        session.close().await.expect("close");
+    }
+
+    /// M3 Stage B live check: completion metadata against a real server.
+    /// Gated like [`live_browse_and_ddl_round_trip`].
+    #[tokio::test]
+    async fn live_completion_context() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        // Database scope: online databases only, every item kind "database".
+        let dbs = session.completion_context(None).await.expect("db completions");
+        assert!(dbs.iter().all(|i| i.kind == "database" && i.owner.is_none()), "{dbs:?}");
+        assert!(dbs.iter().any(|i| i.label == db), "'{db}' missing from {dbs:?}");
+
+        // Database-scoped: schemas + objects (+ columns where the db has any).
+        let items = session.completion_context(Some(&db)).await.expect("scoped completions");
+        assert!(items.iter().any(|i| i.kind == "schema" && i.label == "dbo"), "{items:?}");
+        for i in &items {
+            assert!(
+                matches!(
+                    i.kind.as_str(),
+                    "database" | "schema" | "table" | "view" | "procedure" | "function" | "column"
+                ),
+                "unexpected kind '{}': {i:?}",
+                i.kind
+            );
+            match i.kind.as_str() {
+                "column" => {
+                    // Columns carry owner + type detail; nothing else does.
+                    assert!(i.owner.is_some(), "column without owner: {i:?}");
+                    assert!(i.detail.is_some(), "column without type detail: {i:?}");
+                }
+                _ => assert!(i.owner.is_none() && i.detail.is_none(), "{i:?}"),
+            }
         }
 
         session.close().await.expect("close");
@@ -3113,6 +3324,19 @@ mod tests {
         assert!(err.to_string().contains("no DDL"), "unexpected: {err}");
         let err = session.ddl(NodeId::new("table:short")).await.expect_err("short");
         assert!(err.to_string().contains("expected 3 segment"), "unexpected: {err}");
+    }
+
+    #[tokio::test]
+    async fn completion_empty_db_and_closed_session_error_cleanly() {
+        // Same guard class as browse_empty_db_name_errors: `Some("")` must
+        // error before any query, so a closed session still yields the
+        // Config error rather than "session is closed".
+        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
+        let err = session.completion_context(Some("")).await.expect_err("empty db");
+        assert!(err.to_string().contains("empty database"), "unexpected: {err}");
+        // The live path on a closed session errors cleanly too.
+        let err = session.completion_context(None).await.expect_err("closed");
+        assert!(err.to_string().contains("closed"), "unexpected: {err}");
     }
 
     // -- adversarial: numeric extremes in parameters ------------------------

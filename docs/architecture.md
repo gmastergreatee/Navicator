@@ -75,6 +75,12 @@ pub trait Session: Send + Sync {
     /// The frontend renders any tree the backend produces.
     async fn browse(&self, parent: NodeId) -> Result<Vec<TreeNode>>;
 
+    /// Autocomplete metadata (M3): databases when `database` is None,
+    /// otherwise that database's schemas + objects + columns. Engine-specific
+    /// categories ride in `CompletionItem::kind` strings — same rule as
+    /// `TreeNode::kind`.
+    async fn completion_context(&self, database: Option<&str>) -> Result<Vec<CompletionItem>>;
+
     async fn close(&self) -> Result<()>;
 }
 ```
@@ -123,6 +129,7 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 | `editor_cancel(run_id)` | Signal an in-flight run to cancel; unknown/finished id = error — **done (M3)** |
 | `query_page(result_id, offset, limit)` | One page of a stored result set for the virtualized grid — **done (M3)** |
 | `result_export_csv(result_id, path)` | RFC 4180 export of one stored result set; returns rows written — **done (M3)** |
+| `completion_context(connection, database?)` | Autocomplete metadata: databases when no database is given, otherwise schemas + objects + table/view columns; runs on the pooled browse session (opened on demand), timeout discards it per M0 policy — **done (M3)** |
 | `table_open(session, node, page)` | Grid data + edit metadata (PK, nullability, defaults) (M4) |
 | `table_save(session, changes)` | Transactional diff-save with conflict check (M4) |
 | `csv_export(rows, opts, path)` | Streaming CSV writer (M5) |

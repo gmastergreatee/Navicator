@@ -71,6 +71,29 @@ pub struct RowSet {
 }
 
 // ---------------------------------------------------------------------------
+// Completion types (M3 Stage B)
+// ---------------------------------------------------------------------------
+
+/// One autocomplete suggestion crossing the driver boundary. Engine-specific
+/// concepts live in `kind` strings — never in type names — the same rule as
+/// [`TreeNode::kind`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompletionItem {
+    /// Text inserted when the suggestion is accepted.
+    pub label: String,
+    /// Engine-defined category for icon/ranking: `database` | `schema` |
+    /// `table` | `view` | `procedure` | `function` | `column`.
+    pub kind: String,
+    /// For `kind == "column"` only: the schema-qualified owner
+    /// (`"dbo.Users"`), so the editor can map a `table.` / `alias.` prefix
+    /// to that object's columns. `None` for every other kind.
+    pub owner: Option<String>,
+    /// Display-only context (e.g. a column's type name). Never used for
+    /// logic — same contract as [`ColumnMeta::type_tag`].
+    pub detail: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
 // Tree types
 // ---------------------------------------------------------------------------
 
