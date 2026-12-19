@@ -457,8 +457,17 @@ impl Storage {
                        version   = excluded.version"#,
                 params![id, name, mode_json, version, now],
             )?;
+            // Read back the PRESERVED created_at (same pattern as
+            // save_connection -> connection_summary): on update the row keeps
+            // its original timestamp, so returning `now` would lie about
+            // history whenever the clock ticks between save and update.
+            let created_at: i64 = conn.query_row(
+                "SELECT created_at FROM ui_modes WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?;
+            Ok(UiMode { id, name: name.to_owned(), mode: req.mode.clone(), version, created_at })
         }
-        Ok(UiMode { id, name: name.to_owned(), mode: req.mode.clone(), version, created_at: now })
     }
 
     pub fn modes_list(&self) -> Result<Vec<UiMode>, StorageError> {
