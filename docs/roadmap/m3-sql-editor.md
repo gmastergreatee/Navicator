@@ -1,6 +1,6 @@
 # M3 — SQL editor & results grid
 
-**Status:** 🟨 in progress — Stage A (backend: GO batch splitter, execution runner, result store, CSV export, tiberius tracing capture, Tauri commands) done 2026-12-19; Stage B (backend `completion_context` autocomplete metadata command + `Session::completion_context` trait method) done 2026-12-19; Stages C–F pending · **Depends on:** M2 · **Blocks:** M4, M7
+**Status:** 🟨 in progress — Stage A (backend: GO batch splitter, execution runner, result store, CSV export, tiberius tracing capture, Tauri commands) done 2026-12-19; Stage B (backend `completion_context` autocomplete metadata command + `Session::completion_context` trait method) done 2026-12-19; Stage C (frontend: api.ts M3 wrappers, Monaco integration — T-SQL monarch grammar, theme bridge, worker wiring, SqlEditor wrapper — and the tab workspace with SQLite-backed autosave/restore) done 2026-12-19; Stages D–F pending · **Depends on:** M2 · **Blocks:** M4, M7
 
 ## Goal
 

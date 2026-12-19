@@ -195,6 +195,15 @@ export const en = {
     no: "No",
     unknown: "—",
   },
+  editor: {
+    newTab: "New query",
+    closeTab: "Close tab",
+    unsaved: "Unsaved changes",
+    saveError: "Autosave failed — edits will retry on the next change",
+    loadingTabs: "Loading tabs…",
+    emptyTitle: "No query tabs yet",
+    emptyHint: "Create a new query to start writing T-SQL. Tabs are saved automatically.",
+  },
   menu: {
     file: "File",
     edit: "Edit",

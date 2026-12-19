@@ -46,7 +46,7 @@ import MenuBar from "./MenuBar";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Welcome from "./Welcome";
-import ConnectionDetail from "./ConnectionDetail";
+import EditorWorkspace from "../editor/EditorWorkspace";
 import NodeDetail from "./NodeDetail";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
@@ -175,15 +175,14 @@ export default function AppShell() {
               <Icon name="alert" /> {state.loadError}
             </div>
           )}
-          {/* M2: a selected tree node replaces the connection detail with
-              its wire-driven property pane. selectedNode is always cleared
-              on connection switch/delete (store actions), but the guard is
-              kept explicit: node detail only renders while a connection is
-              selected too. */}
+          {/* M3: a selected tree node shows its wire-driven property pane;
+              otherwise a selected connection opens its SQL editor workspace
+              (tabbed documents). selectedNode is always cleared on connection
+              switch/delete (store actions), but the guard stays explicit. */}
           {state.selectedNode !== null && selected ? (
             <NodeDetail connection={selected} node={state.selectedNode} />
           ) : selected ? (
-            <ConnectionDetail connection={selected} />
+            <EditorWorkspace connection={selected} />
           ) : (
             <Welcome />
           )}

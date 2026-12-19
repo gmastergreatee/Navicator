@@ -53,6 +53,12 @@ vi.mock("../util/window", () => ({
   toggleMaximizeWindow: vi.fn(),
   onWindowResized: vi.fn(() => () => {}),
 }));
+// M3: the editor workspace pulls in monaco via a static import chain; the
+// ?worker import cannot resolve under vitest, so stub the setup module.
+vi.mock("../editor/monaco-setup", () => ({
+  configureMonacoWorkers: vi.fn(),
+  resetMonacoWorkers: vi.fn(),
+}));
 
 /** Seed every AppState field so tests never inherit each other's state. */
 function resetStore(patch: Partial<AppState> = {}): void {
@@ -281,7 +287,7 @@ describe("AppShell edge toggle", () => {
 });
 
 describe("AppShell workspace", () => {
-  it("lists saved connections and selecting one opens its detail", () => {
+  it("lists saved connections and selecting one opens its editor workspace", () => {
     resetStore({
       connections: [makeConnection("c1", "Dev SQL"), makeConnection("c2", "Prod SQL")],
       settings: withMode("normal"),
@@ -294,9 +300,8 @@ describe("AppShell workspace", () => {
 
     fireEvent.click(rows[0].querySelector(".nv-conn-main")!);
     expect(store.getState().selectedConnectionId).toBe("c1");
-    expect(view.container.querySelector(".nv-detail")!.querySelector("h2")!.textContent).toBe(
-      "Dev SQL",
-    );
+    // M3: the connection workspace is now the SQL editor tab pane.
+    expect(view.container.querySelector(".nv-editor-workspace")).not.toBeNull();
   });
 
   it("renders per-connection test feedback (ok and error) in the sidebar", () => {
@@ -320,16 +325,16 @@ describe("AppShell workspace", () => {
   it("clicking empty workspace clears the selection; clicking content does not", () => {
     resetStore({ connections: [makeConnection("c1", "Dev SQL")], selectedConnectionId: "c1" });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-detail")).not.toBeNull();
+    expect(view.container.querySelector(".nv-editor-workspace")).not.toBeNull();
 
     // Clicking inside the workspace content keeps the selection.
-    fireEvent.click(view.container.querySelector(".nv-detail h2")!);
+    fireEvent.click(view.container.querySelector(".nv-tab-bar")!);
     expect(store.getState().selectedConnectionId).toBe("c1");
 
     // Clicking the workspace element itself clears it.
     fireEvent.click(view.container.querySelector(".nv-workspace")!);
     expect(store.getState().selectedConnectionId).toBeNull();
-    expect(view.container.querySelector(".nv-detail")).toBeNull();
+    expect(view.container.querySelector(".nv-editor-workspace")).toBeNull();
     expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
   });
 

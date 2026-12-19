@@ -681,6 +681,150 @@ html[data-motion="off"] *::after {
   background: var(--nv-bg);
 }
 
+/* --- M3 editor workspace -------------------------------------------------- */
+
+/* Fills the workspace; the tab bar is fixed-height and the Monaco host takes
+   all remaining space (automaticLayout keeps the editor sized to it). */
+.nv-editor-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Compact tab bar: overflow scrolls horizontally (layout model spec). */
+.nv-tab-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  background: var(--nv-bg-raised);
+  border-bottom: 1px solid var(--nv-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex: 0 0 auto;
+}
+
+.nv-editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  max-width: 180px;
+  border: 1px solid var(--nv-border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.nv-editor-tab.active {
+  background: var(--nv-editor-bg);
+  color: var(--nv-text);
+  border-color: var(--nv-border-strong);
+}
+
+.nv-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Unsaved-dot (layout model: every tab has one). */
+.nv-unsaved-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nv-accent);
+}
+
+.nv-tab-save-error {
+  flex: 0 0 auto;
+  color: var(--nv-warning);
+  font-weight: 700;
+  cursor: help;
+}
+
+.nv-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--nv-text-faint);
+  cursor: pointer;
+}
+
+.nv-tab-close:hover {
+  background: var(--nv-border);
+  color: var(--nv-text);
+}
+
+.nv-new-tab-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+}
+
+.nv-editor-note {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+/* Monaco host: all remaining space, themed editor surface. */
+.nv-sql-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: var(--nv-editor-bg);
+}
+
+.nv-editor-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--nv-text-muted);
+  text-align: center;
+}
+
+.nv-editor-empty h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--nv-text);
+}
+
+.nv-editor-empty p {
+  font-size: 12px;
+  max-width: 420px;
+}
+
+.nv-editor-empty button {
+  margin-top: 4px;
+  padding: 6px 14px;
+  border-radius: var(--nv-radius);
+  border: 1px solid var(--nv-border-strong);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  cursor: pointer;
+}
+
+.nv-editor-empty button:hover {
+  background: var(--nv-bg-sunken);
+}
+
 .nv-statusbar {
   display: flex;
   align-items: center;

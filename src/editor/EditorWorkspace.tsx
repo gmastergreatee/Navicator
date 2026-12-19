@@ -1,0 +1,175 @@
+/**
+ * Editor workspace (M3 Stage C4): per-connection SQL editor tabs.
+ *
+ * Tab bar + one Monaco pane for the active tab. All state lives in the pure
+ * workspace store (workspace.ts) — this component only renders it and wires
+ * Monaco's view-state events into autosave persistence, so switching tabs or
+ * reopening the window restores text, cursor, selection and scroll exactly
+ * (docs/ui-design.md "Editor core" → Persistence).
+ *
+ * The editor instance is keyed by tab id: each tab gets its own Monaco model
+ * lifecycle, and the persisted contract (text + view state) is what survives.
+ */
+
+import { useEffect } from "react";
+import type { editor } from "monaco-editor";
+import type { ConnectionSummary } from "../api";
+import { en as t } from "../i18n/en";
+import { currentVariant } from "../theme/engine";
+import { useApp } from "../state/store";
+import SqlEditor from "./SqlEditor";
+import {
+  closeTab,
+  flushAll,
+  loadTabs,
+  newTab,
+  selectTab,
+  setViewState,
+  setText,
+  tabsFor,
+  useEditorWorkspace,
+  workspace,
+} from "./workspace";
+import { Icon } from "../components/icons";
+
+/** Restore persisted view state and keep it recorded for autosave. */
+function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
+  const tab = workspace.getState().tabs[id];
+  if (tab?.cursor) {
+    instance.setPosition({ lineNumber: tab.cursor.line, column: tab.cursor.col });
+  }
+  if (tab?.selection) {
+    instance.setSelection({
+      startLineNumber: tab.selection.start_line,
+      startColumn: tab.selection.start_col,
+      endLineNumber: tab.selection.end_line,
+      endColumn: tab.selection.end_col,
+    });
+  }
+  if (tab?.scrollTop !== null && tab?.scrollTop !== undefined) {
+    instance.setScrollTop(tab.scrollTop);
+  }
+
+  instance.onDidChangeCursorPosition((e) => {
+    setViewState(id, { cursor: { line: e.position.lineNumber, col: e.position.column } });
+  });
+  instance.onDidChangeCursorSelection((e) => {
+    setViewState(id, {
+      selection: {
+        start_line: e.selection.startLineNumber,
+        start_col: e.selection.startColumn,
+        end_line: e.selection.endLineNumber,
+        end_col: e.selection.endColumn,
+      },
+    });
+  });
+  instance.onDidScrollChange((e) => {
+    setViewState(id, { scrollTop: e.scrollTop });
+  });
+}
+
+export default function EditorWorkspace({ connection }: { connection: ConnectionSummary }) {
+  const ws = useEditorWorkspace();
+  const app = useApp();
+  const dark = currentVariant(app.settings.theme.variant) === "dark";
+
+  // Load persisted tabs whenever the selected connection changes.
+  useEffect(() => {
+    void loadTabs(connection.id);
+  }, [connection.id]);
+
+  // Flush pending autosaves on window close and workspace unmount so tabs
+  // restore exactly (beforeunload cannot await — best-effort by design).
+  useEffect(() => {
+    const onUnload = (): void => {
+      void flushAll();
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      void flushAll();
+    };
+  }, []);
+
+  const tabs = tabsFor(connection.id);
+  const activeId = ws.activeByConnection[connection.id] ?? null;
+  const active = activeId !== null ? (ws.tabs[activeId] ?? null) : null;
+  const loading = ws.loading[connection.id] === true;
+  const loadError = ws.loadError[connection.id] ?? null;
+
+  return (
+    <div className="nv-editor-workspace">
+      <div className="nv-tab-bar" role="tablist" aria-label={t.editor.newTab}>
+        {tabs.map((tab) => (
+          <div
+            key={tab.id}
+            role="tab"
+            aria-selected={tab.id === activeId}
+            className={`nv-editor-tab${tab.id === activeId ? " active" : ""}`}
+            onClick={() => selectTab(tab.id)}
+          >
+            <span className="nv-tab-name">{tab.name}</span>
+            {tab.dirty && (
+              <span
+                className="nv-unsaved-dot"
+                title={t.editor.unsaved}
+                aria-label={t.editor.unsaved}
+              />
+            )}
+            {tab.saveError !== null && (
+              <span className="nv-tab-save-error" title={`${t.editor.saveError}: ${tab.saveError}`}>
+                !
+              </span>
+            )}
+            <button
+              type="button"
+              className="nv-tab-close"
+              title={t.editor.closeTab}
+              aria-label={`${t.editor.closeTab}: ${tab.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void closeTab(tab.id);
+              }}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="nv-new-tab-btn nv-icon-btn"
+          title={t.editor.newTab}
+          aria-label={t.editor.newTab}
+          onClick={() => newTab(connection.id)}
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
+
+      {loading && <div className="nv-editor-note">{t.editor.loadingTabs}</div>}
+      {loadError !== null && (
+        <div className="nv-load-error">
+          <Icon name="alert" /> {loadError}
+        </div>
+      )}
+
+      {active !== null ? (
+        <SqlEditor
+          key={active.id}
+          value={active.sqlText}
+          dark={dark}
+          onChange={(v) => setText(active.id, v)}
+          onReady={(instance) => wireView(instance, active.id)}
+        />
+      ) : !loading && tabs.length === 0 ? (
+        <div className="nv-editor-empty">
+          <h2>{t.editor.emptyTitle}</h2>
+          <p>{t.editor.emptyHint}</p>
+          <button type="button" onClick={() => newTab(connection.id)}>
+            {t.editor.newTab}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
