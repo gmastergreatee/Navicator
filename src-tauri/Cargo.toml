@@ -45,6 +45,10 @@ futures-util = "0.3"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 # M1: connection ids (uuid v4; `rng` -> getrandom, both cached offline).
 uuid = { version = "1", features = ["v4"] }
+# M3: tiberius emits tracing events; the editor captures per-batch messages
+# through a scoped subscriber (editor/capture.rs). No features: the macros,
+# `WithSubscriber`, and the global-dispatch API are all in the default set.
+tracing = "0.1"
 # M1: OS credential store for passwords (Windows Credential Manager; Secret
 # Service on Linux). Code is gated behind the `os-keyring` feature, which is
 # a default feature; without it the app degrades to the file backend

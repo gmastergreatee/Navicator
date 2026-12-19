@@ -117,10 +117,12 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 | `connections_connect` | Connect + `SELECT @@VERSION`, report version + latency — **done (M1)** |
 | `connections_test_config` | Test an unsaved connection-form config without persisting — **done (M1)** |
 | `engines_list` | Registered engines + capabilities for the connection form — **done (M1)** |
-| `connection_open/close` | Manage live sessions (M2) |
+| `connection_open/close` | Manage live sessions (M2); close also tears down the connection's editor session + stored results (M3) |
 | `browse(parent)` | Generic object tree fetch (M2) |
-| `query_execute(session, sql, opts)` | Run batches, return `RowSet[]` (M3) |
-| `query_page(session, rowset, offset)` | Paginate large results (M3) |
+| `editor_run(connection, sql, database?)` | Run a script as GO-separated batches on a DEDICATED editor session; emits `editor-progress` events; returns per-batch outcomes — **done (M3)** |
+| `editor_cancel(run_id)` | Signal an in-flight run to cancel; unknown/finished id = error — **done (M3)** |
+| `query_page(result_id, offset, limit)` | One page of a stored result set for the virtualized grid — **done (M3)** |
+| `result_export_csv(result_id, path)` | RFC 4180 export of one stored result set; returns rows written — **done (M3)** |
 | `table_open(session, node, page)` | Grid data + edit metadata (PK, nullability, defaults) (M4) |
 | `table_save(session, changes)` | Transactional diff-save with conflict check (M4) |
 | `csv_export(rows, opts, path)` | Streaming CSV writer (M5) |

@@ -1,6 +1,6 @@
 # M3 — SQL editor & results grid
 
-**Status:** ⬜ planned · **Depends on:** M2 · **Blocks:** M4, M7
+**Status:** 🟨 in progress — Stage A (backend: GO batch splitter, execution runner, result store, CSV export, tiberius tracing capture, Tauri commands) done 2026-12-19; Stages B–F pending · **Depends on:** M2 · **Blocks:** M4, M7
 
 ## Goal
 

@@ -4,11 +4,17 @@
 //! will emit progress events in later milestones; these stay request/response.
 
 use serde::Serialize;
-use tauri::State;
+use std::io::Write as _;
+use tauri::{AppHandle, Emitter, State};
+use uuid::Uuid;
 
 use crate::driver::{
     BrowseOptions, Capabilities, ConnectionConfig, DriverRegistry, MssqlAuth, NodeId, QueryRequest,
     SessionPool, TreeNode,
+};
+use crate::editor::{
+    run_script, write_csv, EditorPool, ResultPage, ResultStore, RunContext, RunOutcome,
+    RunProgress, RunRegistry,
 };
 use crate::storage::{
     ConnectionSummary, SaveConnectionRequest, SaveModeRequest, SettingEntry, Storage, StorageError,
@@ -189,10 +195,19 @@ pub async fn connection_open(
 }
 
 /// Close the pooled session for `id`. Idempotent: closing an unknown or
-/// already-closed id is a no-op, never an error.
+/// already-closed id is a no-op, never an error. M3: also tears down the
+/// connection's EDITOR side — the dedicated editor session and every result
+/// set it stored (a closed connection has no live sessions AND no results).
 #[tauri::command]
-pub async fn connection_close(pool: State<'_, SessionPool>, id: String) -> Result<(), String> {
+pub async fn connection_close(
+    pool: State<'_, SessionPool>,
+    editor_pool: State<'_, EditorPool>,
+    results: State<'_, ResultStore>,
+    id: String,
+) -> Result<(), String> {
     pool.close(&id).await;
+    editor_pool.close(&id).await;
+    results.drop_connection(&id);
     Ok(())
 }
 
@@ -226,6 +241,110 @@ pub async fn object_ddl(
         .get(&id)
         .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
     session.ddl(NodeId::new(node)).await.map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// M3: SQL editor — run / cancel / paged results / CSV export
+// ---------------------------------------------------------------------------
+
+/// Run one editor script on connection `id`'s DEDICATED editor session.
+/// Progress events (`editor-progress`) are emitted before each batch starts;
+/// the frontend learns the `run_id` from the first one and can cancel
+/// mid-run via [`editor_cancel`]. A `USE [database]` preamble runs first when
+/// `database` is set (its failure aborts the whole run). Returns the final
+/// outcome: one entry per execution slot (`GO n` repeats included).
+// Tauri injects the `AppHandle` plus one `State` per managed resource, so the
+// argument count is dictated by the command signature, not by us.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn editor_run(
+    app: AppHandle,
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    results: State<'_, ResultStore>,
+    runs: State<'_, RunRegistry>,
+    connection_id: String,
+    sql: String,
+    database: Option<String>,
+) -> Result<RunOutcome, String> {
+    // Config (with password re-injected) is fetched under the storage lock,
+    // then the guard is dropped before any await (same discipline as
+    // connection_open).
+    let config = storage.connection_config(&connection_id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = drivers
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    // Open (or reuse) the dedicated editor session. The browse pool is
+    // untouched, so a cancel/timeout discard can't break catalog browsing.
+    let session = pool.open(driver, &connection_id, &config).await.map_err(crate::editor::err)?;
+    let timeout = match &config {
+        // Exhaustive today (one engine); a second engine variant will force
+        // this match to grow instead of silently defaulting to None.
+        ConnectionConfig::Mssql { query_timeout_secs, .. } => *query_timeout_secs,
+    };
+    // Sync emitter -> the runner's `&dyn Fn` contract. `app.emit` is cheap,
+    // and AppHandle is Send+Sync so the command future stays Send.
+    let app_emit = app.clone();
+    let on_progress = move |prog: RunProgress| {
+        let _ = app_emit.emit("editor-progress", &prog);
+    };
+    let ctx = RunContext {
+        pool: &pool,
+        store: &results,
+        registry: &runs,
+        connection_id: &connection_id,
+        database: database.as_deref(),
+        query_timeout_secs: timeout,
+        on_progress: &on_progress,
+    };
+    run_script(&*session, &ctx, &sql).await.map_err(crate::editor::err)
+}
+
+/// Signal one in-flight run to cancel. Unknown or already-finished ids are an
+/// error (the frontend treats it as "already done").
+#[tauri::command]
+pub fn editor_cancel(runs: State<'_, RunRegistry>, run_id: String) -> Result<(), String> {
+    let id = Uuid::parse_str(&run_id).map_err(|e| format!("invalid run id '{run_id}': {e}"))?;
+    if runs.cancel(id) {
+        Ok(())
+    } else {
+        Err(format!("no run '{run_id}' in flight (unknown or already finished)"))
+    }
+}
+
+/// One page of a stored result set (the grid's virtualized window). Negative
+/// offset/limit and unknown/evicted ids are clean errors, never panics.
+#[tauri::command]
+pub fn query_page(
+    results: State<'_, ResultStore>,
+    result_id: String,
+    offset: i64,
+    limit: i64,
+) -> Result<ResultPage, String> {
+    let id = Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    results.query_page(id, offset, limit).map_err(crate::editor::err)
+}
+
+/// Export one stored result set as RFC 4180 CSV (NULL -> empty field, full
+/// numeric precision). The path comes from the frontend save dialog
+/// (tauri-plugin-dialog, Stage D). Returns the number of rows written.
+#[tauri::command]
+pub fn result_export_csv(
+    results: State<'_, ResultStore>,
+    result_id: String,
+    path: String,
+) -> Result<usize, String> {
+    let id = Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    // i64::MAX = "everything from the start": query_page clamps to the end.
+    let page = results.query_page(id, 0, i64::MAX).map_err(crate::editor::err)?;
+    let file = std::fs::File::create(&path).map_err(|e| format!("cannot create '{path}': {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    write_csv(&mut writer, &page.columns, &page.rows)
+        .map_err(|e| format!("CSV write failed: {e}"))?;
+    writer.flush().map_err(|e| format!("CSV flush failed: {e}"))?;
+    Ok(page.rows.len())
 }
 
 // ---------------------------------------------------------------------------

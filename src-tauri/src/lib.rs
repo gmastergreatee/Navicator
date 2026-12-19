@@ -7,6 +7,7 @@
 
 pub mod commands;
 pub mod driver;
+pub mod editor;
 pub mod storage;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -32,6 +33,15 @@ pub fn run() {
             // M2: one pooled session per open connection, shared by every
             // browse/DDL command (driver/mod.rs SessionPool).
             app.manage(driver::SessionPool::new());
+            // M3: SQL editor core — a DEDICATED session pool (a cancel or
+            // timeout discards the editor session without breaking browsing),
+            // the in-memory result store, the cancel registry, and the
+            // process-wide tracing gate that lets tiberius chatter through to
+            // the per-batch capture subscriber.
+            editor::capture::install_global_subscriber();
+            app.manage(editor::EditorPool::new());
+            app.manage(editor::ResultStore::new());
+            app.manage(editor::RunRegistry::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -46,6 +56,10 @@ pub fn run() {
             commands::connection_close,
             commands::catalog_browse,
             commands::object_ddl,
+            commands::editor_run,
+            commands::editor_cancel,
+            commands::query_page,
+            commands::result_export_csv,
             commands::settings_get,
             commands::settings_set,
             commands::settings_delete,

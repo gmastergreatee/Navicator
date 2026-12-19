@@ -155,6 +155,7 @@ impl Driver for MssqlDriver {
 
     async fn connect(&self, cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
         cfg.validate().map_err(|errs| DriverError::Config(errs.join("; ")))?;
+        let timeout_secs = cfg_query_timeout_secs(cfg);
         let config = build_config(cfg)?;
         let stream = open_stream(cfg, &config).await?;
 
@@ -171,25 +172,26 @@ impl Driver for MssqlDriver {
         // all three ON the server rejects filtered indexes, indexes on
         // computed columns, and persisted-computed NOT NULL columns
         // (Msg 1934 — probes 12d-12g). A failed setup fails the connect.
-        if let Err(e) = run_ansi_setup(&mut conn).await {
+        if let Err(e) = run_ansi_setup(&mut conn, timeout_secs).await {
             let _ = conn.close().await;
             return Err(e);
         }
 
         Ok(Box::new(MssqlSession {
             conn: Mutex::new(Some(conn)),
+            query_timeout_secs: timeout_secs,
         }))
     }
 }
 
 /// Run [`SESSION_ANSI_SQL`] and drain the (empty) result stream.
-async fn run_ansi_setup(conn: &mut Conn) -> DriverResult<()> {
+async fn run_ansi_setup(conn: &mut Conn, timeout_secs: Option<u64>) -> DriverResult<()> {
     let mut stream = conn
         .simple_query(SESSION_ANSI_SQL)
         .await
-        .map_err(|e| DriverError::engine(ENGINE, e))?;
+        .map_err(|e| map_tiberius_error(e, timeout_secs))?;
     while let Some(item) = stream.next().await {
-        item.map_err(|e| DriverError::engine(ENGINE, e))?;
+        item.map_err(|e| map_tiberius_error(e, timeout_secs))?;
     }
     Ok(())
 }
@@ -317,6 +319,32 @@ fn build_config(cfg: &ConnectionConfig) -> Result<Config, DriverError> {
     Ok(builder)
 }
 
+/// The per-query command bound configured for a connection (None = off).
+/// Single-variant match mirrors [`build_config`]'s irrefutable destructure.
+fn cfg_query_timeout_secs(cfg: &ConnectionConfig) -> Option<u64> {
+    match cfg {
+        ConnectionConfig::Mssql { query_timeout_secs, .. } => *query_timeout_secs,
+    }
+}
+
+/// Map a tiberius error to a [`DriverError`].
+///
+/// A per-round-trip `command_timeout` surfaces as [`tiberius::error::Error::Io`]
+/// with kind [`std::io::ErrorKind::TimedOut`] (tiberius 0.13 raises it
+/// mid-response from the token stream). That becomes [`DriverError::Timeout`]
+/// carrying the configured bound, so callers discard the connection instead of
+/// reusing it (M0 timeout policy). Everything else becomes an engine error.
+/// With no bound configured the seconds are unknown; 0 is reported, which is
+/// unreachable in practice since only a configured bound can time out.
+fn map_tiberius_error(e: tiberius::error::Error, timeout_secs: Option<u64>) -> DriverError {
+    match e {
+        tiberius::error::Error::Io { kind: std::io::ErrorKind::TimedOut, .. } => {
+            DriverError::Timeout { secs: timeout_secs.unwrap_or(0) }
+        }
+        other => DriverError::engine(ENGINE, other),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
@@ -325,6 +353,11 @@ fn build_config(cfg: &ConnectionConfig) -> Result<Config, DriverError> {
 /// the client out (`Client::close` consumes self) and stay idempotent.
 pub struct MssqlSession {
     conn: Mutex<Option<Conn>>,
+    /// The per-round-trip command bound in effect for this session (from
+    /// `ConnectionConfig::query_timeout_secs`; None = off). Kept so a
+    /// `TimedOut` tiberius error can be reported as [`DriverError::Timeout`]
+    /// with the configured seconds (M0 timeout policy).
+    query_timeout_secs: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -376,8 +409,9 @@ fn validate_segments(raw: &[&str], expected: usize, kind: &str) -> DriverResult<
     Ok(raw.iter().map(|s| decode_segment(s)).collect())
 }
 
-/// SQL identifier literal: bracket-quote with `]` doubled.
-fn quote_ident(name: &str) -> String {
+/// SQL identifier literal: bracket-quote with `]` doubled. Crate-visible so
+/// the editor runner's `USE [db]` preamble reuses the exact same escaping.
+pub(crate) fn quote_ident(name: &str) -> String {
     format!("[{}]", name.replace(']', "]]"))
 }
 
@@ -395,6 +429,9 @@ const KIND_FK: &str = "fk";
 #[async_trait]
 impl Session for MssqlSession {
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+        // Copy the bound out before locking: the error-mapping closures below
+        // then capture an owned value instead of borrowing through the guard.
+        let timeout_secs = self.query_timeout_secs;
         let mut guard = self.conn.lock().await;
         let conn = guard
             .as_mut()
@@ -405,7 +442,7 @@ impl Session for MssqlSession {
             // which is what the ad-hoc editor path expects (M0 note).
             conn.simple_query(q.sql.as_str())
                 .await
-                .map_err(|e| DriverError::engine(ENGINE, e))?
+                .map_err(|e| map_tiberius_error(e, timeout_secs))?
         } else {
             // RPC: placeholders bind as @P1, @P2, ... tiberius implements
             // `ToSql` by value, so each JSON value is boxed through the owned
@@ -414,10 +451,10 @@ impl Session for MssqlSession {
             let params: Vec<&dyn ToSql> = owned.iter().map(|p| p as &dyn ToSql).collect();
             conn.query(q.sql.as_str(), &params)
                 .await
-                .map_err(|e| DriverError::engine(ENGINE, e))?
+                .map_err(|e| map_tiberius_error(e, timeout_secs))?
         };
 
-        drain(stream).await
+        drain(stream, timeout_secs).await
     }
 
     /// M2: browse dispatch on the node id.
@@ -1485,12 +1522,15 @@ fn compose_table_ddl(
 /// NOTE: `QueryItem` is not re-exported at the crate root (the `tds` module is
 /// private), so items are matched through the `as_metadata()` / `as_row()`
 /// accessors instead of naming the enum.
-async fn drain(mut stream: tiberius::QueryStream<'_>) -> DriverResult<Vec<RowSet>> {
+async fn drain(
+    mut stream: tiberius::QueryStream<'_>,
+    timeout_secs: Option<u64>,
+) -> DriverResult<Vec<RowSet>> {
     let mut results: Vec<RowSet> = Vec::new();
     let mut current: Option<RowSet> = None;
 
     while let Some(item) = stream.next().await {
-        let item = item.map_err(|e| DriverError::engine(ENGINE, e))?;
+        let item = item.map_err(|e| map_tiberius_error(e, timeout_secs))?;
 
         if let Some(meta) = item.as_metadata() {
             // A new result set starts here; push the previous one.
@@ -1843,6 +1883,41 @@ mod tests {
         // to off (M0 policy), not leave the default in place.
         assert_eq!(built.get_command_timeout(), None);
         assert_eq!(built.get_addr(), "h:1433");
+    }
+
+    // -- tiberius error mapping ----------------------------------------------
+
+    #[test]
+    fn map_tiberius_error_timeout_becomes_driver_timeout() {
+        let timed_out = tiberius::error::Error::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            message: "command timed out".into(),
+        };
+        // Configured bound -> Timeout carries those seconds.
+        assert_eq!(
+            map_tiberius_error(timed_out.clone(), Some(30)),
+            DriverError::Timeout { secs: 30 }
+        );
+        // No bound configured -> 0 s reported (unreachable in practice: only
+        // a configured bound can time a command out).
+        assert_eq!(map_tiberius_error(timed_out, None), DriverError::Timeout { secs: 0 });
+    }
+
+    #[test]
+    fn map_tiberius_error_non_timeout_becomes_engine_error() {
+        let other_io = tiberius::error::Error::Io {
+            kind: std::io::ErrorKind::ConnectionRefused,
+            message: "refused".into(),
+        };
+        assert!(matches!(
+            map_tiberius_error(other_io, Some(30)),
+            DriverError::Engine { engine: "mssql", .. }
+        ));
+        // Non-Io variants take the same engine path.
+        assert!(matches!(
+            map_tiberius_error(tiberius::error::Error::Protocol("bad token".into()), None),
+            DriverError::Engine { engine: "mssql", .. }
+        ));
     }
 
     #[test]
@@ -2971,7 +3046,7 @@ mod tests {
     async fn closed_session_errors_cleanly() {
         // A session whose conn was taken (or never set) must answer every
         // operation with a clean error — never a panic.
-        let session = MssqlSession { conn: Mutex::new(None) };
+        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
         let opts = BrowseOptions::default();
         let err = session.query(&QueryRequest::sql("SELECT 1")).await.expect_err("closed");
         assert!(err.to_string().contains("closed"), "unexpected error: {err}");
@@ -2991,7 +3066,7 @@ mod tests {
         // "db:" with no name must error, not send `USE [];`. The guard fires
         // before any query, so a never-opened session (conn: None) still
         // returns this Config error rather than "session is closed".
-        let session = MssqlSession { conn: Mutex::new(None) };
+        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
         let opts = BrowseOptions::default();
         let err = session
             .browse(NodeId::new("db:"), &opts)
@@ -3010,7 +3085,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_node_ids_error_cleanly() {
-        let session = MssqlSession { conn: Mutex::new(None) };
+        let session = MssqlSession { conn: Mutex::new(None), query_timeout_secs: None };
         let opts = BrowseOptions::default();
         // Unknown kind -> Config error (fires before any query).
         let err = session
