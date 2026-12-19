@@ -68,6 +68,9 @@ pub fn run() {
             commands::modes_list,
             commands::modes_save,
             commands::modes_delete,
+            commands::editor_tabs_list,
+            commands::editor_tab_save,
+            commands::editor_tab_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

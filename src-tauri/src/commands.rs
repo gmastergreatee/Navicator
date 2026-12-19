@@ -17,8 +17,8 @@ use crate::editor::{
     RunProgress, RunRegistry,
 };
 use crate::storage::{
-    ConnectionSummary, SaveConnectionRequest, SaveModeRequest, SettingEntry, Storage, StorageError,
-    UiMode,
+    ConnectionSummary, EditorTab, SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest,
+    SettingEntry, Storage, StorageError, UiMode,
 };
 
 fn err(e: StorageError) -> String {
@@ -427,4 +427,29 @@ pub fn modes_save(storage: State<'_, Storage>, request: SaveModeRequest) -> Resu
 #[tauri::command]
 pub fn modes_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
     storage.mode_delete(&id).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// Editor tabs (M3 Stage C — SQLite persistence of the tab workspace)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn editor_tabs_list(
+    storage: State<'_, Storage>,
+    connection_id: String,
+) -> Result<Vec<EditorTab>, String> {
+    storage.editor_tabs_list(&connection_id).map_err(err)
+}
+
+#[tauri::command]
+pub fn editor_tab_save(
+    storage: State<'_, Storage>,
+    request: SaveEditorTabRequest,
+) -> Result<EditorTab, String> {
+    storage.editor_tab_save(&request).map_err(err)
+}
+
+#[tauri::command]
+pub fn editor_tab_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
+    storage.editor_tab_delete(&id).map_err(err)
 }

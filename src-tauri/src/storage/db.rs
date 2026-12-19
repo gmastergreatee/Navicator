@@ -1,6 +1,6 @@
-//! The SQLite-backed application store: connections, settings, UI modes
-//! (plus `history`/`snippets` tables created up front for M3/M4 — creating
-//! them now avoids migrations later).
+//! The SQLite-backed application store: connections, settings, UI modes,
+//! editor tabs (plus `history`/`snippets` tables created up front for M3/M4 —
+//! creating them now avoids migrations later).
 //!
 //! Split of responsibilities (architecture.md):
 //! - The database holds connection *metadata* + the full `ConnectionConfig`
@@ -22,7 +22,10 @@ use crate::storage::{
 
 /// Schema version of the local database. Bump + add a migration step here
 /// when the shape changes; `PRAGMA user_version` records it.
-const SCHEMA_VERSION: i64 = 1;
+/// 2: added `editor_tabs` (M3 Stage C). The table is created by
+/// `CREATE TABLE IF NOT EXISTS` in SCHEMA_SQL, so existing databases pick it
+/// up on the next open without a migration step.
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS connections (
@@ -73,6 +76,23 @@ CREATE TABLE IF NOT EXISTS ui_modes (
     version    INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS editor_tabs (
+    id             TEXT PRIMARY KEY,
+    connection_id  TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    sql_text       TEXT NOT NULL DEFAULT '',
+    cursor_line    INTEGER NOT NULL DEFAULT 0,
+    cursor_col     INTEGER NOT NULL DEFAULT 0,
+    sel_start_line INTEGER,
+    sel_start_col  INTEGER,
+    sel_end_line   INTEGER,
+    sel_end_col    INTEGER,
+    scroll_top     REAL,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_editor_tabs_connection ON editor_tabs(connection_id, created_at);
 "#;
 
 fn now_secs() -> i64 {
@@ -147,6 +167,90 @@ pub struct SaveModeRequest {
     /// None = 1. Bumped by the frontend when the mode JSON shape changes.
     pub version: Option<u32>,
 }
+
+// ---------------------------------------------------------------------------
+// Editor tabs (M3 Stage C)
+// ---------------------------------------------------------------------------
+
+/// Where the cursor sits inside a persisted editor tab. Monaco lines/columns
+/// are 1-based; the backend stores them verbatim and never interprets them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EditorCursor {
+    pub line: i64,
+    pub col: i64,
+}
+
+/// A persisted selection (both ends inclusive, as Monaco reports them).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EditorSelection {
+    pub start_line: i64,
+    pub start_col: i64,
+    pub end_line: i64,
+    pub end_col: i64,
+}
+
+/// One persisted editor tab: text + view state, restored exactly on reopen.
+#[derive(Debug, Clone, Serialize)]
+pub struct EditorTab {
+    pub id: String,
+    pub connection_id: String,
+    pub name: String,
+    pub sql_text: String,
+    pub cursor: EditorCursor,
+    /// None = no selection was persisted (all-or-nothing from the frontend).
+    pub selection: Option<EditorSelection>,
+    /// Monaco scrollTop in pixels; None = never persisted.
+    pub scroll_top: Option<f64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Create-or-update request for an editor tab. `id`: None = create (a uuid v4
+/// is generated), Some = update that id. The frontend owns naming ("Query 1",
+/// …); autosave resends the current label unchanged. An absent cursor defaults
+/// to (0, 0); selection/scroll stay NULL when absent.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveEditorTabRequest {
+    pub id: Option<String>,
+    pub connection_id: String,
+    pub name: String,
+    pub sql_text: String,
+    pub cursor: Option<EditorCursor>,
+    pub selection: Option<EditorSelection>,
+    pub scroll_top: Option<f64>,
+}
+
+/// Row mapper shared by save-readback and list. A partially-NULL selection
+/// (only reachable via direct SQL) reads back as no selection — the frontend
+/// always writes all four columns or none.
+fn map_editor_tab_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EditorTab> {
+    let selection = match (
+        row.get::<_, Option<i64>>(6)?,
+        row.get::<_, Option<i64>>(7)?,
+        row.get::<_, Option<i64>>(8)?,
+        row.get::<_, Option<i64>>(9)?,
+    ) {
+        (Some(start_line), Some(start_col), Some(end_line), Some(end_col)) => {
+            Some(EditorSelection { start_line, start_col, end_line, end_col })
+        }
+        _ => None,
+    };
+    Ok(EditorTab {
+        id: row.get(0)?,
+        connection_id: row.get(1)?,
+        name: row.get(2)?,
+        sql_text: row.get(3)?,
+        cursor: EditorCursor { line: row.get(4)?, col: row.get(5)? },
+        selection,
+        scroll_top: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+    })
+}
+
+const EDITOR_TAB_COLUMNS: &str = "id, connection_id, name, sql_text, cursor_line, \
+     cursor_col, sel_start_line, sel_start_col, sel_end_line, sel_end_col, \
+     scroll_top, created_at, updated_at";
 
 // ---------------------------------------------------------------------------
 // Storage
@@ -303,9 +407,10 @@ impl Storage {
     }
 
     /// Idempotent: removing an unknown id is not an error. Also drops the
-    /// secret.
+    /// secret and any persisted editor tabs for that connection.
     pub fn delete_connection(&self, id: &str) -> Result<(), StorageError> {
         let conn = self.lock();
+        conn.execute("DELETE FROM editor_tabs WHERE connection_id = ?1", params![id])?;
         conn.execute("DELETE FROM connections WHERE id = ?1", params![id])?;
         drop(conn);
         self.secrets.delete(&secret_key_for(id))
@@ -424,6 +529,98 @@ impl Storage {
             out.push(SettingEntry { key, value: serde_json::from_str(&text)? });
         }
         Ok(out)
+    }
+
+    // -- Editor tabs (M3 Stage C) ------------------------------
+
+    /// Create-or-update one editor tab. `id: None` generates a uuid v4;
+    /// `Some(id)` updates that row and keeps its `created_at`. The frontend
+    /// owns labels and ids; the backend never interprets them.
+    pub fn editor_tab_save(&self, req: &SaveEditorTabRequest) -> Result<EditorTab, StorageError> {
+        let id = match &req.id {
+            Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
+        let now = now_secs();
+        let conn = self.lock();
+
+        // created_at survives updates (read it back); new rows stamp both.
+        let existing_created: Option<i64> = match &req.id {
+            Some(id) if !id.trim().is_empty() => conn
+                .query_row(
+                    "SELECT created_at FROM editor_tabs WHERE id = ?1",
+                    params![id.trim()],
+                    |r| r.get(0),
+                )
+                .ok(),
+            _ => None,
+        };
+        let created_at = existing_created.unwrap_or(now);
+
+        conn.execute(
+            r#"INSERT INTO editor_tabs (
+                    id, connection_id, name, sql_text, cursor_line, cursor_col,
+                    sel_start_line, sel_start_col, sel_end_line, sel_end_col,
+                    scroll_top, created_at, updated_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+               ON CONFLICT(id) DO UPDATE SET
+                   connection_id  = excluded.connection_id,
+                   name           = excluded.name,
+                   sql_text       = excluded.sql_text,
+                   cursor_line    = excluded.cursor_line,
+                   cursor_col     = excluded.cursor_col,
+                   sel_start_line = excluded.sel_start_line,
+                   sel_start_col  = excluded.sel_start_col,
+                   sel_end_line   = excluded.sel_end_line,
+                   sel_end_col    = excluded.sel_end_col,
+                   scroll_top     = excluded.scroll_top,
+                   updated_at     = excluded.updated_at"#,
+            params![
+                id,
+                req.connection_id.trim(),
+                req.name.trim(),
+                req.sql_text,
+                req.cursor.as_ref().map_or(0, |c| c.line),
+                req.cursor.as_ref().map_or(0, |c| c.col),
+                req.selection.as_ref().map(|s| s.start_line),
+                req.selection.as_ref().map(|s| s.start_col),
+                req.selection.as_ref().map(|s| s.end_line),
+                req.selection.as_ref().map(|s| s.end_col),
+                req.scroll_top,
+                created_at,
+                now,
+            ],
+        )?;
+
+        conn.query_row(
+            &format!("SELECT {EDITOR_TAB_COLUMNS} FROM editor_tabs WHERE id = ?1"),
+            params![id],
+            map_editor_tab_row,
+        )
+        .map_err(Into::into)
+    }
+
+    /// All tabs for one connection, oldest first (workspace tab order).
+    pub fn editor_tabs_list(&self, connection_id: &str) -> Result<Vec<EditorTab>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {EDITOR_TAB_COLUMNS} FROM editor_tabs WHERE connection_id = ?1 \
+             ORDER BY created_at ASC"
+        ))?;
+        let rows = stmt.query_map(params![connection_id], map_editor_tab_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Idempotent: removing an unknown id is not an error. Called by the UI on
+    /// tab close and cascaded from `delete_connection`.
+    pub fn editor_tab_delete(&self, id: &str) -> Result<(), StorageError> {
+        let conn = self.lock();
+        conn.execute("DELETE FROM editor_tabs WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     // -- UI modes ------------------------------------------------------------
@@ -871,6 +1068,108 @@ mod tests {
             storage.mode_save(&SaveModeRequest { id: None, name: " ".into(), mode: serde_json::json!(1), version: None }),
             Err(StorageError::Invalid(_))
         ));
+    }
+
+    fn tab_req(id: Option<&str>, conn_id: &str) -> SaveEditorTabRequest {
+        SaveEditorTabRequest {
+            id: id.map(str::to_owned),
+            connection_id: conn_id.into(),
+            name: " Query 1 ".into(),
+            sql_text: "SELECT 1".into(),
+            cursor: Some(EditorCursor { line: 3, col: 7 }),
+            selection: Some(EditorSelection { start_line: 1, start_col: 0, end_line: 2, end_col: 5 }),
+            scroll_top: Some(42.5),
+        }
+    }
+
+    #[test]
+    fn editor_tab_roundtrip_and_defaults() {
+        let (storage, _dir) = store("editor-tabs");
+
+        // Create with no cursor/selection/scroll defaults cleanly.
+        let created = storage
+            .editor_tab_save(&SaveEditorTabRequest {
+                id: None,
+                connection_id: " c1 ".into(),
+                name: " Query 1 ".into(),
+                sql_text: String::new(),
+                cursor: None,
+                selection: None,
+                scroll_top: None,
+            })
+            .expect("create");
+        assert!(!created.id.is_empty());
+        assert_eq!(created.connection_id, "c1", "trimmed");
+        assert_eq!(created.name, "Query 1", "trimmed");
+        assert_eq!(created.cursor.line, 0);
+        assert_eq!(created.cursor.col, 0);
+        assert!(created.selection.is_none());
+        assert!(created.scroll_top.is_none());
+
+        // Full round-trip including selection + scroll.
+        let full = storage.editor_tab_save(&tab_req(None, "c1")).expect("create2");
+        assert_eq!(full.sql_text, "SELECT 1");
+        assert_eq!(full.cursor, EditorCursor { line: 3, col: 7 });
+        assert_eq!(
+            full.selection,
+            Some(EditorSelection { start_line: 1, start_col: 0, end_line: 2, end_col: 5 })
+        );
+        assert_eq!(full.scroll_top, Some(42.5));
+
+        // Update with the same id preserves created_at and replaces everything;
+        // absent cursor/selection/scroll RESET to defaults (autosave resends
+        // whatever Monaco reports, so an omitted value means "no state").
+        let mut upd = tab_req(Some(&full.id), "c1");
+        upd.sql_text = "SELECT 2".into();
+        upd.cursor = None;
+        upd.selection = None;
+        upd.scroll_top = None;
+        let updated = storage.editor_tab_save(&upd).expect("update");
+        assert_eq!(updated.id, full.id);
+        assert_eq!(updated.created_at, full.created_at, "created_at preserved");
+        assert!(updated.updated_at >= updated.created_at);
+        assert_eq!(updated.sql_text, "SELECT 2");
+        assert_eq!(updated.cursor.line, 0, "absent cursor resets to (0,0)");
+        assert!(updated.selection.is_none());
+
+        // List filters by connection.
+        storage.editor_tab_save(&tab_req(None, "c2")).expect("other conn");
+        let list = storage.editor_tabs_list("c1").expect("list");
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|t| t.connection_id == "c1"));
+
+        // A whitespace-only id creates a NEW row, never collides.
+        storage.editor_tab_save(&tab_req(Some("   "), "c1")).expect("blank-id create");
+        assert_eq!(storage.editor_tabs_list("c1").expect("list").len(), 3);
+
+        // Delete is idempotent; connection delete cascades the tabs.
+        storage.editor_tab_delete(&created.id).expect("delete");
+        assert_eq!(storage.editor_tabs_list("c1").expect("list").len(), 2);
+        storage.editor_tab_delete("nope").expect("idempotent");
+
+        storage.save_connection(&save_req(Some("c9"), "Cascade", &mssql_sql_cfg(), None))
+            .expect("save conn");
+        storage.editor_tab_save(&tab_req(None, "c9")).expect("tab on c9");
+        storage.delete_connection("c9").expect("delete conn");
+        assert!(storage.editor_tabs_list("c9").expect("list").is_empty(), "cascade delete");
+    }
+
+    #[test]
+    fn editor_tab_partial_selection_reads_back_as_none() {
+        let (storage, _dir) = store("editor-partial-sel");
+        // A half-written selection (only reachable via direct SQL) must not
+        // surface as a phantom selection.
+        storage.lock().execute(
+            "INSERT INTO editor_tabs (id, connection_id, name, sql_text, cursor_line, \
+             cursor_col, sel_start_line, sel_start_col, sel_end_line, sel_end_col, \
+             scroll_top, created_at, updated_at) \
+             VALUES ('partial', 'c1', 'T', '', 0, 0, 5, NULL, NULL, NULL, NULL, 1, 1)",
+            [],
+        )
+        .expect("insert");
+        let list = storage.editor_tabs_list("c1").expect("list");
+        assert_eq!(list.len(), 1);
+        assert!(list[0].selection.is_none());
     }
 
     #[test]
