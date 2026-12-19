@@ -1,6 +1,6 @@
 # M3 — SQL editor & results grid
 
-**Status:** 🟨 in progress — Stage A (backend: GO batch splitter, execution runner, result store, CSV export, tiberius tracing capture, Tauri commands) done 2026-12-19; Stage B (backend `completion_context` autocomplete metadata command + `Session::completion_context` trait method) done 2026-12-19; Stage C (frontend: api.ts M3 wrappers, Monaco integration — T-SQL monarch grammar, theme bridge, worker wiring, SqlEditor wrapper — and the tab workspace with SQLite-backed autosave/restore) done 2026-12-19; Stage D (frontend: run-state store, virtualized result grid, results pane with per-statement "Result N" tabs + Messages synthesis, CSV export via native save dialog, Run/Cancel controls with live progress) done 2026-12-19; Stages E–F pending · **Depends on:** M2 · **Blocks:** M4, M7
+**Status:** 🟨 in progress — Stage A (backend: GO batch splitter, execution runner, result store, CSV export, tiberius tracing capture, Tauri commands) done 2026-12-19; Stage B (backend `completion_context` autocomplete metadata command + `Session::completion_context` trait method) done 2026-12-19; Stage C (frontend: api.ts M3 wrappers, Monaco integration — T-SQL monarch grammar, theme bridge, worker wiring, SqlEditor wrapper — and the tab workspace with SQLite-backed autosave/restore) done 2026-12-19; Stage D (frontend: run-state store, virtualized result grid, results pane with per-statement "Result N" tabs + Messages synthesis, CSV export via native save dialog, Run/Cancel controls with live progress) done 2026-12-19; Stage E (frontend: context-aware autocomplete provider over cached schema metadata — introducer/dot narrowing, alias resolution, keyword degradation on backend errors; signature help for ~50 built-ins; `sql-formatter` wrapper on the `transactsql` dialect) done 2026-12-20; Stage F pending · **Depends on:** M2 · **Blocks:** M4, M7
 
 ## Goal
 
@@ -34,9 +34,11 @@ tabs, formatting, execution plans, pagination, export.
    (tables, columns, functions, T-SQL keywords); context-aware (after `FROM`
    suggest tables, after `JOIN`/`.` suggest columns of that alias/table where
    inferable).
-6. **Formatting:** T-SQL formatter — `sql-formatter` (`mssql` dialect)
-   baseline; evaluate `prettier-plugin-sql-cst` for complex-T-SQL correctness
-   later. Format selection / document / on-paste settings.
+6. **Formatting:** T-SQL formatter — `sql-formatter` baseline (dialect id is
+   `transactsql`, not "mssql"); evaluate `prettier-plugin-sql-cst` for
+   complex-T-SQL correctness later. Format selection / document / on-paste
+   settings. *(Wrapper shipped in Stage E; selection/document scope lands in
+   Stage F.)*
 7. **Timing & status:** per-statement duration in the status bar; row counts.
 8. **Keyboard:** run (Ctrl+Enter), run all (Ctrl+Alt+Enter), save tab
    (Ctrl+S), close tab, goto object (Ctrl+P), toggle comment (Ctrl+/),

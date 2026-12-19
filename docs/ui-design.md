@@ -244,9 +244,10 @@ DataGrip/TablePlus-grade intelligence, in a Tauri webview.
   - Progress pill with elapsed time; row counts and duration per result.
   - **Explain / show execution plan** (graphical plan view in Advanced mode).
 - **Formatting**: T-SQL-aware formatter. Strategy: use `sql-formatter`
-  (`mssql` dialect) as the baseline; evaluate a CST-based formatter
+  (dialect id `transactsql`) as the baseline; evaluate a CST-based formatter
   (`prettier-plugin-sql-cst`) later for correctness on complex T-SQL. Format
-  selection, format document, and format-on-paste are all settings.
+  selection, format document, and format-on-paste are all settings. *(Baseline
+  wrapper shipped in M3 Stage E; scope wiring lands in Stage F.)*
 - **Query safety**: configurable auto-rollback / confirm-before-DML on
   non-SELECT statements; "affected rows" shown after DML with an undo hint
   where the driver supports it.

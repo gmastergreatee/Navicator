@@ -32,7 +32,12 @@ vi.mock("monaco-editor", () => ({
     defineTheme: vi.fn(),
     setTheme: vi.fn(),
   },
-  languages: { register: vi.fn(), setMonarchTokensProvider: vi.fn() },
+  languages: {
+    register: vi.fn(),
+    setMonarchTokensProvider: vi.fn(),
+    registerCompletionItemProvider: vi.fn(),
+    registerSignatureHelpProvider: vi.fn(),
+  },
 }));
 vi.mock("./monaco-setup", () => ({
   configureMonacoWorkers: vi.fn(),

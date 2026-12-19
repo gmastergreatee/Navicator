@@ -17,7 +17,9 @@
 import { useEffect, useRef } from "react";
 import type { editor } from "monaco-editor";
 import { configureMonacoWorkers } from "./monaco-setup";
-import { tsqlLanguage } from "./tsql";
+import { registerTsqlCompletion } from "./completion";
+import { registerTsqlSignatures } from "./signatures";
+import { TSQL_LANGUAGE_ID, tsqlLanguage } from "./tsql";
 import {
   MONACO_THEME_ID,
   buildEditorOptions,
@@ -25,7 +27,8 @@ import {
   domTokenReader,
 } from "./monaco-theme";
 
-export const TSQL_LANGUAGE_ID = "tsql";
+/** Canonical language id lives in tsql.ts; re-exported for existing callers. */
+export { TSQL_LANGUAGE_ID };
 
 /** Language registration is process-global; guard against double register. */
 let languageRegistered = false;
@@ -92,6 +95,10 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
           TSQL_LANGUAGE_ID,
           tsqlLanguage(),
         );
+        // Stage E: completion + signature help providers — global per
+        // language, registered once under the same guard.
+        registerTsqlCompletion(monaco);
+        registerTsqlSignatures(monaco);
       }
 
       const readVar = domTokenReader();

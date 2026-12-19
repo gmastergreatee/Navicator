@@ -19,6 +19,7 @@ import { currentVariant } from "../theme/engine";
 import { useApp } from "../state/store";
 import SqlEditor from "./SqlEditor";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
+import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
 import {
   closeTab,
@@ -91,6 +92,12 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   useEffect(() => {
     void loadTabs(connection.id);
   }, [connection.id]);
+
+  // Autocomplete context (Stage E): schema metadata is cached per
+  // connection+database; switching either creates a fresh cache key.
+  useEffect(() => {
+    setSchemaContext(connection.id, connection.config.database ?? null);
+  }, [connection.id, connection.config.database]);
 
   // Flush pending autosaves on window close and workspace unmount so tabs
   // restore exactly (beforeunload cannot await — best-effort by design).

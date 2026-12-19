@@ -20,14 +20,23 @@ interface FakeEditor {
   dispose(): void;
 }
 
-const { mockCreate, mockDefineTheme, mockSetTheme, mockRegister, mockSetMonarch } =
-  vi.hoisted(() => ({
-    mockCreate: vi.fn(),
-    mockDefineTheme: vi.fn(),
-    mockSetTheme: vi.fn(),
-    mockRegister: vi.fn(),
-    mockSetMonarch: vi.fn(),
-  }));
+const {
+  mockCreate,
+  mockDefineTheme,
+  mockSetTheme,
+  mockRegister,
+  mockSetMonarch,
+  mockRegisterCompletion,
+  mockRegisterSignatures,
+} = vi.hoisted(() => ({
+  mockCreate: vi.fn(),
+  mockDefineTheme: vi.fn(),
+  mockSetTheme: vi.fn(),
+  mockRegister: vi.fn(),
+  mockSetMonarch: vi.fn(),
+  mockRegisterCompletion: vi.fn(),
+  mockRegisterSignatures: vi.fn(),
+}));
 
 vi.mock("monaco-editor", () => ({
   editor: {
@@ -38,8 +47,16 @@ vi.mock("monaco-editor", () => ({
   languages: {
     register: (...args: unknown[]) => mockRegister(...args),
     setMonarchTokensProvider: (...args: unknown[]) => mockSetMonarch(...args),
+    registerCompletionItemProvider: (...args: unknown[]) =>
+      mockRegisterCompletion(...args),
+    registerSignatureHelpProvider: (...args: unknown[]) =>
+      mockRegisterSignatures(...args),
   },
 }));
+
+// completion.ts imports the real api module; keep it hermetic (invoke never
+// fires in these tests — providers only register).
+vi.mock("../api", () => ({ completionContext: vi.fn() }));
 
 vi.mock("./monaco-setup", () => ({
   configureMonacoWorkers: vi.fn(),
@@ -81,6 +98,8 @@ beforeEach(() => {
   mockSetTheme.mockReset();
   mockRegister.mockReset();
   mockSetMonarch.mockReset();
+  mockRegisterCompletion.mockReset();
+  mockRegisterSignatures.mockReset();
   mockDefineTheme.mockImplementation((id: string) => {
     callLog.push(`define:${id}`);
   });
@@ -153,6 +172,16 @@ describe("editor creation", () => {
     expect(mockRegister).toHaveBeenCalledTimes(1);
     expect(mockRegister).toHaveBeenCalledWith({ id: TSQL_LANGUAGE_ID });
     expect(mockSetMonarch).toHaveBeenCalledTimes(1);
+  });
+
+  it("registers completion and signature providers exactly once across remounts", async () => {
+    const first = await mount();
+    first.unmount();
+    await mount();
+    expect(mockRegisterCompletion).toHaveBeenCalledTimes(1);
+    expect(mockRegisterCompletion.mock.calls[0][0]).toBe(TSQL_LANGUAGE_ID);
+    expect(mockRegisterSignatures).toHaveBeenCalledTimes(1);
+    expect(mockRegisterSignatures.mock.calls[0][0]).toBe(TSQL_LANGUAGE_ID);
   });
 
   it("calls onReady with the instance after wiring", async () => {

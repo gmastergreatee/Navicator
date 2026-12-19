@@ -11,6 +11,10 @@
 
 import type { languages } from "monaco-editor";
 
+/** Monaco language id for the custom T-SQL definition. Canonical home so the
+ *  editor wrapper and the Stage E providers agree on one constant. */
+export const TSQL_LANGUAGE_ID = "tsql";
+
 /** T-SQL reserved keywords (matched case-insensitively via `ignoreCase`).
  *  Words that double as built-in functions/types live in the other lists —
  *  the grammar checks functions FIRST, so a word appears exactly once. */
