@@ -97,6 +97,75 @@ pub struct CompletionItem {
 }
 
 // ---------------------------------------------------------------------------
+// CRUD grid types (M4)
+//
+// Same rule as everywhere else in this file: no engine-specific concepts in
+// type names. Engines map their own ideas onto these neutral slots (identity
+// ~ autoincrement, computed ~ generated columns, key ~ primary/unique key).
+// ---------------------------------------------------------------------------
+
+/// Edit metadata for one column of a grid target.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GridColumn {
+    /// Column name exactly as the engine reports it.
+    pub name: String,
+    /// Engine-native type name, display only — same contract as
+    /// [`ColumnMeta::type_tag`]: never used for logic here.
+    pub type_tag: String,
+    /// True when SQL NULL is allowed for this column.
+    pub nullable: bool,
+    /// True when the engine generates the value on insert (identity /
+    /// autoincrement). Untouched identity cells stay out of saves; the UI
+    /// marks such columns read-only by default.
+    pub identity: bool,
+    /// True when the value is derived from other columns and cannot be
+    /// written directly.
+    pub computed: bool,
+    /// The engine's default expression, verbatim (already parenthesized by
+    /// the engine). `None` when there is no default. A UI hint only — the
+    /// app never parses it.
+    pub default: Option<String>,
+}
+
+/// Everything the grid needs to know about a target before editing it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GridMeta {
+    /// Columns in engine order — the same order `SELECT *` returns.
+    pub columns: Vec<GridColumn>,
+    /// Indices into [`GridMeta::columns`] forming the row key, in key order.
+    /// Empty when the engine reports no key; callers must not assume rows are
+    /// addressable by a subset of columns (see [`GridPage::warning`]).
+    pub key_columns: Vec<usize>,
+    /// Engine-provided reason the target cannot be edited as-is (e.g. a
+    /// view). `None` when editing is allowed, subject to per-column flags.
+    pub read_only_reason: Option<String>,
+}
+
+/// One page of grid rows plus what the UI needs to render it honestly.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GridPage {
+    /// Column headers — same shape as a [`RowSet`] column list.
+    pub columns: Vec<ColumnMeta>,
+    /// Rows of JSON values, one inner vec per row, in column order.
+    pub rows: Vec<Vec<serde_json::Value>>,
+    /// Total row count when the engine reported one; `None` when unknown or
+    /// unparseable (the UI hides the count rather than guessing).
+    pub total_rows: Option<u64>,
+    /// Display-only caveat about this page (e.g. no key -> row order across
+    /// pages is not guaranteed). `None` when there is nothing to warn about.
+    pub warning: Option<String>,
+}
+
+/// Result of [`crate::driver::Session::grid_open`]: edit metadata plus one
+/// page of rows for the same target, so the grid never renders a page whose
+/// metadata came from a different moment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GridOpen {
+    pub meta: GridMeta,
+    pub page: GridPage,
+}
+
+// ---------------------------------------------------------------------------
 // Tree types
 // ---------------------------------------------------------------------------
 
@@ -576,5 +645,89 @@ mod tests {
         // Transparent serde: serializes as the bare string.
         let json = serde_json::to_string(&id).expect("serialize");
         assert_eq!(json, r#""db:master""#);
+    }
+
+    #[test]
+    fn grid_types_wire_shape() {
+        // The exact JSON the frontend receives (snake_case, like every other
+        // wire type here). Pins field names so a rename cannot slip through.
+        let open = GridOpen {
+            meta: GridMeta {
+                columns: vec![
+                    GridColumn {
+                        name: "id".to_owned(),
+                        type_tag: "int".to_owned(),
+                        nullable: false,
+                        identity: true,
+                        computed: false,
+                        default: None,
+                    },
+                    GridColumn {
+                        name: "note".to_owned(),
+                        type_tag: "nvarchar".to_owned(),
+                        nullable: true,
+                        identity: false,
+                        computed: false,
+                        default: Some("((N'x'))".to_owned()),
+                    },
+                ],
+                key_columns: vec![0],
+                read_only_reason: None,
+            },
+            page: GridPage {
+                columns: vec![
+                    ColumnMeta {
+                        name: "id".to_owned(),
+                        type_tag: "Intn".to_owned(),
+                    },
+                    ColumnMeta {
+                        name: "note".to_owned(),
+                        type_tag: "Nvarchar".to_owned(),
+                    },
+                ],
+                rows: vec![vec![serde_json::json!(1), serde_json::Value::Null]],
+                total_rows: Some(1),
+                warning: None,
+            },
+        };
+        let json = serde_json::to_string(&open).expect("serialize");
+        for needle in [
+            r#""key_columns":[0]"#,
+            r#""read_only_reason":null"#,
+            r#""total_rows":1"#,
+            r#""warning":null"#,
+            r#""identity":true"#,
+            r#""default":"((N'x'))""#,
+        ] {
+            assert!(json.contains(needle), "missing {needle} in {json}");
+        }
+        let back: GridOpen = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, open);
+    }
+
+    #[test]
+    fn grid_types_optional_fields_omit_as_null_not_absent() {
+        // Option fields serialize as explicit nulls (the frontend relies on
+        // the keys existing), and an empty key list survives the round trip.
+        let page = GridPage {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            total_rows: None,
+            warning: Some("no primary key".to_owned()),
+        };
+        let json = serde_json::to_string(&page).expect("serialize");
+        assert!(json.contains(r#""total_rows":null"#), "{json}");
+        let back: GridPage = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, page);
+
+        let meta = GridMeta {
+            columns: Vec::new(),
+            key_columns: vec![],
+            read_only_reason: Some("view is not editable".to_owned()),
+        };
+        let json = serde_json::to_string(&meta).expect("serialize");
+        assert!(json.contains(r#""key_columns":[]"#), "{json}");
+        let back: GridMeta = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, meta);
     }
 }

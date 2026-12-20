@@ -29,8 +29,8 @@ use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
-    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, MssqlAuth, NodeId,
-    QueryRequest, RowSet, Transport, TreeNode,
+    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, GridColumn,
+    GridMeta, GridOpen, GridPage, MssqlAuth, NodeId, QueryRequest, RowSet, Transport, TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -563,6 +563,35 @@ impl Session for MssqlSession {
                 "empty database name for completion".into(),
             )),
             Some(db) => self.completion_for_database(db).await,
+        }
+    }
+
+    /// M4 Stage A: open a table or view for editing — edit metadata plus one
+    /// page of rows. `offset`/`limit` are clamped to >= 0 (a negative is a
+    /// caller mistake, not an error). Any other node kind is a Config error.
+    async fn grid_open(&self, node: NodeId, offset: i64, limit: i64) -> DriverResult<GridOpen> {
+        let raw = split_id(node.as_str());
+        if raw.is_empty() {
+            return Err(DriverError::Config(
+                "no grid target for the tree root".into(),
+            ));
+        }
+        match raw[0] {
+            KIND_TABLE | KIND_VIEW => {
+                let segs = validate_segments(&raw[1..], 3, "table/view")?;
+                self.grid_open_for(
+                    &segs[0],
+                    &segs[1],
+                    &segs[2],
+                    raw[0] == KIND_VIEW,
+                    offset.max(0),
+                    limit.max(0),
+                )
+                .await
+            }
+            other => Err(DriverError::Config(format!(
+                "no grid for '{other}' nodes — open a table or view"
+            ))),
         }
     }
 
@@ -1106,6 +1135,206 @@ impl MssqlSession {
             "no definition found for '{schema}.{name}' in database '{db}'"
         )))
     }
+
+    /// M4 Stage A: the work behind [`Session::grid_open`] for one table or
+    /// view. Four catalog queries plus the row query, all carrying the
+    /// `USE [db]` prefix (single-`USE` contract). The ROW QUERY's result
+    /// columns define the final column order; catalog metadata is merged by
+    /// name onto that order so meta and page can never disagree positionally.
+    /// A missing catalog match degrades to conservative defaults (nullable,
+    /// not identity, not computed, no default) — honest over guessing.
+    async fn grid_open_for(
+        &self,
+        db: &str,
+        schema: &str,
+        name: &str,
+        is_view: bool,
+        offset: i64,
+        limit: i64,
+    ) -> DriverResult<GridOpen> {
+        if db.is_empty() || schema.is_empty() || name.is_empty() {
+            return Err(DriverError::Config("empty name segment in node id".into()));
+        }
+        let target_params: Vec<serde_json::Value> = vec![
+            serde_json::Value::String(name.to_owned()),
+            serde_json::Value::String(schema.to_owned()),
+        ];
+
+        // -- column catalog (edit metadata) ----------------------------------
+        let col_sql = format!(
+            "{} \
+             SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
+                    c.is_nullable, c.is_identity, c.is_computed, \
+                    cc.definition, dc.definition \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             LEFT JOIN sys.computed_columns cc \
+               ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+             ORDER BY c.column_id",
+            use_target(db)
+        );
+        let mut catalog: Vec<GridCatalogColumn> = Vec::new();
+        for set in self
+            .query(&QueryRequest {
+                sql: col_sql,
+                params: target_params.clone(),
+            })
+            .await?
+        {
+            for row in set.rows {
+                catalog.push(grid_catalog_from_row(&row));
+            }
+        }
+
+        // -- primary key columns (key order) ----------------------------------
+        let pk_sql = format!(
+            "{} \
+             SELECT col.name \
+             FROM sys.indexes i \
+             JOIN sys.objects o ON o.object_id = i.object_id \
+             JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns col \
+               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+               AND i.is_primary_key = 1 AND ic.is_included_column = 0 \
+             ORDER BY ic.key_ordinal",
+            use_target(db)
+        );
+        let mut key_names: Vec<String> = Vec::new();
+        for set in self
+            .query(&QueryRequest {
+                sql: pk_sql,
+                params: target_params.clone(),
+            })
+            .await?
+        {
+            for row in set.rows {
+                if let Some(n) = row.first().and_then(|v| v.as_str()) {
+                    key_names.push(n.to_owned());
+                }
+            }
+        }
+
+        // -- row count ----------------------------------------------------------
+        // A hint only: a non-timeout failure (e.g. missing VIEW DATABASE STATE)
+        // degrades to None — the UI hides the count rather than guessing. A
+        // timeout still discards per the M0 policy, so it propagates.
+        let count_sql = format!(
+            "{} \
+             SELECT SUM(p.row_count) \
+             FROM sys.dm_db_partition_stats p \
+             JOIN sys.objects o ON o.object_id = p.object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+               AND p.index_id IN (0, 1)",
+            use_target(db)
+        );
+        let total_rows = match self
+            .query(&QueryRequest {
+                sql: count_sql,
+                params: target_params,
+            })
+            .await
+        {
+            Ok(sets) => grid_total_from_sets(&sets),
+            Err(e) if matches!(e, DriverError::Timeout { .. }) => return Err(e),
+            Err(_) => None,
+        };
+
+        // -- the row page --------------------------------------------------------
+        let order_cols = grid_order_columns(&key_names, &catalog);
+        let order_clause = if order_cols.is_empty() {
+            // Every column unsortable (or no columns at all): still paginate.
+            "ORDER BY (SELECT NULL)".to_owned()
+        } else {
+            format!("ORDER BY {}", quote_ident_list(&order_cols))
+        };
+        let row_sql = format!(
+            "{} SELECT * FROM {}.{} {} OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY",
+            use_target(db),
+            quote_ident(schema),
+            quote_ident(name),
+            order_clause
+        );
+        // SQL Server rejects `FETCH NEXT 0 ROWS ONLY` (Msg 10744, probed
+        // live): fetch at least one row and trim below, so a limit of 0 — or
+        // a negative clamped to it — yields an empty page, not an error.
+        let page_params: Vec<serde_json::Value> = vec![
+            serde_json::Value::from(offset),
+            serde_json::Value::from(limit.max(1)),
+        ];
+        let sets = self
+            .query(&QueryRequest {
+                sql: row_sql,
+                params: page_params,
+            })
+            .await?;
+        // `USE` produces no result set; the SELECT always does.
+        let mut set = sets
+            .into_iter()
+            .next()
+            .ok_or_else(|| DriverError::engine(ENGINE, "grid row query returned no result set"))?;
+        if limit <= 0 {
+            set.rows.clear();
+        }
+
+        // -- assemble -----------------------------------------------------------
+        let catalog_by_name: std::collections::HashMap<&str, &GridCatalogColumn> =
+            catalog.iter().map(|c| (c.name.as_str(), c)).collect();
+        let columns: Vec<GridColumn> = set
+            .columns
+            .iter()
+            .map(|cm| match catalog_by_name.get(cm.name.as_str()) {
+                Some(cat) => GridColumn {
+                    name: cm.name.clone(),
+                    type_tag: grid_type_tag(
+                        &cat.type_name,
+                        cat.max_length,
+                        cat.precision,
+                        cat.scale,
+                    ),
+                    nullable: cat.nullable,
+                    identity: cat.identity,
+                    computed: cat.computed,
+                    default: cat.default_def.clone(),
+                },
+                // Defensive: catalog miss keeps the engine's own display tag.
+                None => GridColumn {
+                    name: cm.name.clone(),
+                    type_tag: cm.type_tag.clone(),
+                    nullable: true,
+                    identity: false,
+                    computed: false,
+                    default: None,
+                },
+            })
+            .collect();
+
+        Ok(GridOpen {
+            meta: GridMeta {
+                columns,
+                key_columns: key_column_indices(&key_names, &set.columns),
+                read_only_reason: if is_view {
+                    Some("views are read-only".to_owned())
+                } else {
+                    None
+                },
+            },
+            page: GridPage {
+                columns: set.columns,
+                rows: set.rows,
+                total_rows,
+                warning: if key_names.is_empty() {
+                    Some("no primary key - row order across pages is not guaranteed".to_owned())
+                } else {
+                    None
+                },
+            },
+        })
+    }
 }
 
 /// `USE [db];` batch prefix with `]` doubled. Every catalog/DDL query carries
@@ -1121,6 +1350,131 @@ fn use_target(db: &str) -> String {
 /// session's default database cannot leak in.
 fn ddl_batch_prefix(db: &str) -> String {
     format!("USE [{}];\nGO\n", db.replace(']', "]]"))
+}
+
+// ---------------------------------------------------------------------------
+// M4 CRUD grid (Stage A) — pure helpers, unit-tested offline
+// ---------------------------------------------------------------------------
+
+/// System types that cannot appear in ORDER BY. Probed live on SQL Server
+/// 2025 Express: text/ntext/image Msg 306, geometry/geography Msg 249, xml
+/// Msg 305, json Msg 13636, vector Msg 42213. Every one of them is ALSO
+/// invalid as an index key column (Msg 1919), so a primary key never contains
+/// an unsortable type — the grid's ORDER BY fallback stays deterministic.
+const GRID_UNSORTABLE_TYPES: &[&str] = &[
+    "text",
+    "ntext",
+    "image",
+    "geometry",
+    "geography",
+    "xml",
+    "json",
+    "vector",
+];
+
+/// One row of the grid column-catalog query (see [`MssqlSession::grid_open_for`]).
+struct GridCatalogColumn {
+    name: String,
+    /// System type name as `sys.types.name` reports it.
+    type_name: String,
+    max_length: i64,
+    precision: i64,
+    scale: i64,
+    nullable: bool,
+    identity: bool,
+    computed: bool,
+    default_def: Option<String>,
+}
+
+/// Parse one catalog row. Defensive: missing/odd cells degrade to the
+/// conservative defaults (empty name, `"unknown"` type, zeros) — a grid must
+/// open even when metadata is thin. Column order matches the query:
+/// 0 name, 1 type, 2 max_length, 3 precision, 4 scale, 5 is_nullable,
+/// 6 is_identity, 7 is_computed, 8 computed_def (unused), 9 default_def.
+fn grid_catalog_from_row(row: &[serde_json::Value]) -> GridCatalogColumn {
+    let get_str = |i: usize| row.get(i).and_then(|v| v.as_str()).map(str::to_owned);
+    let get_bool = |i: usize| row.get(i).and_then(|v| v.as_bool()).unwrap_or(false);
+    let get_i64 = |i: usize| row.get(i).and_then(|v| v.as_i64()).unwrap_or(0);
+    GridCatalogColumn {
+        name: get_str(0).unwrap_or_default(),
+        type_name: get_str(1).unwrap_or_else(|| "unknown".to_owned()),
+        max_length: get_i64(2),
+        precision: get_i64(3),
+        scale: get_i64(4),
+        nullable: get_bool(5),
+        identity: get_bool(6),
+        computed: get_bool(7),
+        default_def: get_str(9),
+    }
+}
+
+/// Display type tag for a grid column: SQL-style name with length/precision
+/// where the engine parameterizes it (`nvarchar(50)`, `decimal(18,2)`). Pure
+/// and display-only — never used for logic (same contract as
+/// [`ColumnMeta::type_tag`]). `max_length` is sys.columns.max_length in BYTES;
+/// n-char types report bytes, so chars are half. -1 means MAX/unbounded.
+fn grid_type_tag(type_name: &str, max_length: i64, precision: i64, scale: i64) -> String {
+    match type_name {
+        "varchar" | "char" | "varbinary" | "binary" => {
+            if max_length < 0 {
+                format!("{type_name}(max)")
+            } else {
+                format!("{type_name}({max_length})")
+            }
+        }
+        "nvarchar" | "nchar" => {
+            if max_length < 0 {
+                format!("{type_name}(max)")
+            } else {
+                format!("{type_name}({})", max_length / 2)
+            }
+        }
+        "decimal" | "numeric" => format!("{type_name}({precision},{scale})"),
+        _ => type_name.to_owned(),
+    }
+}
+
+/// ORDER BY column names for grid paging. Key columns win verbatim when
+/// present — every keyable type is sortable (probed: the unsortable denylist
+/// cannot be an index key column, Msg 1919). Otherwise: all columns minus the
+/// denylist. An empty result means the caller paginates with
+/// `ORDER BY (SELECT NULL)` (probed valid with OFFSET/FETCH). Pure.
+fn grid_order_columns(key: &[String], catalog: &[GridCatalogColumn]) -> Vec<String> {
+    if !key.is_empty() {
+        return key.to_vec();
+    }
+    catalog
+        .iter()
+        .filter(|c| !GRID_UNSORTABLE_TYPES.contains(&c.type_name.as_str()))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// Bracket-quote each name and join into an ORDER BY body.
+fn quote_ident_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| quote_ident(n))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Row count from the count query: first cell of the first row, `None` when
+/// NULL/missing (views and empty metadata yield NULL — the UI hides it).
+fn grid_total_from_sets(sets: &[RowSet]) -> Option<u64> {
+    sets.first()
+        .and_then(|s| s.rows.first())
+        .and_then(|r| r.first())
+        .and_then(|v| v.as_u64())
+}
+
+/// Indices of the key columns within the page's column order, in key order.
+/// A key name absent from the page is skipped (defensive; `SELECT *` of a
+/// table/view always includes every catalog column).
+fn key_column_indices(key: &[String], page_columns: &[ColumnMeta]) -> Vec<usize> {
+    key.iter()
+        .filter_map(|k| page_columns.iter().position(|c| c.name == *k))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -3521,6 +3875,204 @@ mod tests {
         session.close().await.expect("close");
     }
 
+    /// M4 Stage A live check: `grid_open` against a real server. Pins the
+    /// catalog/count/row queries through tiberius parameter binding (the
+    /// sqlcmd probes validated SQL text, not this path), the ORDER BY
+    /// denylist (a `text` column must stay out of it or Msg 306 fires),
+    /// heap counting, view NULL counts, and the negative offset/limit clamp.
+    /// Gated like [`live_browse_and_ddl_round_trip`]. Fixtures are cleaned up
+    /// at the end; the setup re-cleans first so a failed run stays idempotent.
+    #[tokio::test]
+    async fn live_grid_open_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        // -- fixtures ---------------------------------------------------------
+        // Establish the database context once, exactly like the editor runner's
+        // USE preamble: it persists on the connection, so every later call runs
+        // against `db` — and CREATE VIEW stays the first statement of its own
+        // batch (an inline `USE` prefix would trip Msg 111).
+        session
+            .query(&QueryRequest::sql(format!("USE {};", quote_ident(&db))))
+            .await
+            .expect("select fixture database");
+        for sql in [
+            "IF OBJECT_ID('dbo.vGLive') IS NOT NULL DROP VIEW dbo.vGLive;",
+            "IF OBJECT_ID('dbo.GLivePk') IS NOT NULL DROP TABLE dbo.GLivePk;",
+            "IF OBJECT_ID('dbo.GLiveHeap') IS NOT NULL DROP TABLE dbo.GLiveHeap;",
+            "IF OBJECT_ID('dbo.GLiveEmpty') IS NOT NULL DROP TABLE dbo.GLiveEmpty;",
+            "IF OBJECT_ID('dbo.GLiveLob') IS NOT NULL DROP TABLE dbo.GLiveLob;",
+            // PK + identity + column default + computed: pins the metadata flags.
+            "CREATE TABLE dbo.GLivePk (id int NOT NULL IDENTITY CONSTRAINT PK_GLivePk PRIMARY KEY, v nvarchar(50) NOT NULL CONSTRAINT DF_GLiveV DEFAULT (N'x'), w AS (id * 2));",
+            "INSERT INTO dbo.GLivePk (v) VALUES (N'a'), (N'b'), (N'c');",
+            // Heap with a `text` column: unsortable, must be filtered out of
+            // the ORDER BY fallback (else Msg 306 aborts the row query).
+            "CREATE TABLE dbo.GLiveHeap (a int NOT NULL, b nvarchar(50) NULL, t text NULL);",
+            "INSERT INTO dbo.GLiveHeap (a, b, t) VALUES (10, N'x', N't1'), (20, NULL, NULL);",
+            "CREATE VIEW dbo.vGLive AS SELECT a, b FROM dbo.GLiveHeap;",
+            // Empty heap: the count is Some(0), not None, and paging past the
+            // end is an empty page — never an error.
+            "CREATE TABLE dbo.GLiveEmpty (id int NOT NULL CONSTRAINT PK_GLiveEmpty PRIMARY KEY);",
+            // No PK and nothing sortable: the row query must fall back to
+            // ORDER BY (SELECT NULL) and still page without error.
+            "CREATE TABLE dbo.GLiveLob (t text NULL, x image NULL);",
+        ] {
+            session
+                .query(&QueryRequest::sql(sql))
+                .await
+                .expect("fixture setup");
+        }
+
+        // -- PK table: metadata alignment, key indices, types, defaults -------
+        let pk = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 0, 2)
+            .await
+            .expect("grid open pk");
+        assert_eq!(pk.meta.columns.len(), pk.page.columns.len());
+        assert_eq!(pk.meta.key_columns, vec![0]);
+        assert!(pk.meta.read_only_reason.is_none());
+        assert!(pk.page.warning.is_none());
+        assert_eq!(pk.page.total_rows, Some(3));
+        assert_eq!(pk.page.rows.len(), 2);
+        // ORDER BY the PK: deterministic first page.
+        assert_eq!(pk.page.rows[0][0].as_i64(), Some(1));
+        assert_eq!(pk.page.rows[0][1].as_str(), Some("a"));
+        let id_col = pk
+            .meta
+            .columns
+            .iter()
+            .find(|c| c.name == "id")
+            .expect("id column");
+        assert_eq!(id_col.type_tag, "int");
+        assert!(id_col.identity);
+        assert!(!id_col.nullable);
+        let v_col = pk
+            .meta
+            .columns
+            .iter()
+            .find(|c| c.name == "v")
+            .expect("v column");
+        assert_eq!(v_col.type_tag, "nvarchar(50)");
+        assert!(!v_col.nullable);
+        assert!(
+            v_col.default.as_deref().is_some_and(|d| d.contains("N'x'")),
+            "default missing: {v_col:?}"
+        );
+        let w_col = pk
+            .meta
+            .columns
+            .iter()
+            .find(|c| c.name == "w")
+            .expect("w column");
+        assert!(w_col.computed);
+        assert_eq!(w_col.type_tag, "int");
+
+        // -- pagination past the first page ------------------------------------
+        let page2 = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 2, 5)
+            .await
+            .expect("grid open pk page 2");
+        assert_eq!(page2.page.rows.len(), 1);
+        assert_eq!(page2.page.rows[0][0].as_i64(), Some(3));
+
+        // -- negative offset/limit clamp to 0, never an error ------------------
+        let clamped = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), -5, -5)
+            .await
+            .expect("negative offset/limit");
+        assert!(clamped.page.rows.is_empty());
+        assert_eq!(clamped.page.total_rows, Some(3));
+
+        // -- empty table: Some(0) count; past-the-end is an empty page --------
+        let empty = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 0, 10)
+            .await
+            .expect("grid open empty");
+        assert_eq!(empty.page.total_rows, Some(0));
+        assert!(empty.page.rows.is_empty());
+        let past_end = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 50, 10)
+            .await
+            .expect("grid open past end");
+        assert!(past_end.page.rows.is_empty());
+
+        // -- all-unsortable table: ORDER BY (SELECT NULL) fallback pages ------
+        let lob = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveLob")), 0, 10)
+            .await
+            .expect("grid open lob-only");
+        assert!(lob.meta.key_columns.is_empty());
+        assert!(lob.page.warning.is_some());
+        assert!(lob.page.rows.is_empty());
+
+        // -- heap: no PK -> warning; text column stays out of ORDER BY ---------
+        let heap = session
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveHeap")), 0, 10)
+            .await
+            .expect("grid open heap");
+        assert!(heap.meta.key_columns.is_empty());
+        assert!(
+            heap.page
+                .warning
+                .as_deref()
+                .is_some_and(|w| w.contains("no primary key")),
+            "{:?}",
+            heap.page.warning
+        );
+        assert!(heap.meta.read_only_reason.is_none());
+        assert_eq!(heap.page.total_rows, Some(2));
+        assert_eq!(heap.page.rows.len(), 2);
+        assert!(
+            heap.meta
+                .columns
+                .iter()
+                .any(|c| c.name == "t" && c.type_tag == "text"),
+            "{:?}",
+            heap.meta.columns
+        );
+
+        // -- view: read-only, NULL count ---------------------------------------
+        let view = session
+            .grid_open(NodeId::new(format!("view:{db}:dbo:vGLive")), 0, 10)
+            .await
+            .expect("grid open view");
+        assert!(view.meta.read_only_reason.is_some());
+        assert!(view.page.warning.is_some());
+        assert!(view.page.total_rows.is_none());
+        assert_eq!(view.page.rows.len(), 2);
+
+        // -- cleanup (view first: it depends on the heap) ----------------------
+        for sql in [
+            "DROP VIEW dbo.vGLive;",
+            "DROP TABLE dbo.GLiveHeap;",
+            "DROP TABLE dbo.GLivePk;",
+            "DROP TABLE dbo.GLiveEmpty;",
+            "DROP TABLE dbo.GLiveLob;",
+        ] {
+            session
+                .query(&QueryRequest::sql(sql))
+                .await
+                .expect("cleanup");
+        }
+
+        session.close().await.expect("close");
+    }
+
     #[tokio::test]
     async fn closed_session_errors_cleanly() {
         // A session whose conn was taken (or never set) must answer every
@@ -3671,6 +4223,219 @@ mod tests {
         // The live path on a closed session errors cleanly too.
         let err = session.completion_context(None).await.expect_err("closed");
         assert!(err.to_string().contains("closed"), "unexpected: {err}");
+    }
+
+    // -- M4 Stage A: grid helpers (pure) --------------------------------------
+
+    fn cat_col(name: &str, ty: &str) -> GridCatalogColumn {
+        GridCatalogColumn {
+            name: name.to_owned(),
+            type_name: ty.to_owned(),
+            max_length: 0,
+            precision: 0,
+            scale: 0,
+            nullable: true,
+            identity: false,
+            computed: false,
+            default_def: None,
+        }
+    }
+
+    #[test]
+    fn grid_type_tag_shapes() {
+        // n-char types report BYTES in sys.columns.max_length -> halve.
+        assert_eq!(grid_type_tag("nvarchar", 100, 0, 0), "nvarchar(50)");
+        assert_eq!(grid_type_tag("nvarchar", -1, 0, 0), "nvarchar(max)");
+        assert_eq!(grid_type_tag("nchar", 4, 0, 0), "nchar(2)");
+        // Byte-length types: verbatim length.
+        assert_eq!(grid_type_tag("varchar", 50, 0, 0), "varchar(50)");
+        assert_eq!(grid_type_tag("char", 10, 0, 0), "char(10)");
+        assert_eq!(grid_type_tag("varbinary", -1, 0, 0), "varbinary(max)");
+        assert_eq!(grid_type_tag("binary", 16, 0, 0), "binary(16)");
+        // Precision families.
+        assert_eq!(grid_type_tag("decimal", 0, 18, 2), "decimal(18,2)");
+        assert_eq!(grid_type_tag("numeric", 0, 10, 0), "numeric(10,0)");
+        // Everything else: bare name, no suffix.
+        assert_eq!(grid_type_tag("int", 4, 0, 0), "int");
+        assert_eq!(
+            grid_type_tag("uniqueidentifier", 16, 0, 0),
+            "uniqueidentifier"
+        );
+        assert_eq!(grid_type_tag("datetime2", 8, 0, 0), "datetime2");
+        // Unknown/user-defined type: verbatim.
+        assert_eq!(grid_type_tag("my_domain", 0, 0, 0), "my_domain");
+    }
+
+    #[test]
+    fn grid_order_columns_rules() {
+        let catalog = vec![
+            cat_col("id", "int"),
+            cat_col("blob", "text"),
+            cat_col("doc", "xml"),
+            cat_col("v", "nvarchar"),
+        ];
+        // Key columns win verbatim — even when other columns are unsortable.
+        assert_eq!(
+            grid_order_columns(&["id".to_owned()], &catalog),
+            vec!["id".to_owned()]
+        );
+        // No key: all columns minus the denylist, catalog order kept.
+        assert_eq!(
+            grid_order_columns(&[], &catalog),
+            vec!["id".to_owned(), "v".to_owned()]
+        );
+        // Every column unsortable -> empty (caller uses ORDER BY (SELECT NULL)).
+        let lobs = vec![cat_col("a", "image"), cat_col("b", "ntext")];
+        assert!(grid_order_columns(&[], &lobs).is_empty());
+        // Empty catalog -> empty.
+        assert!(grid_order_columns(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn quote_ident_list_quotes_and_joins() {
+        let names = vec!["a".to_owned(), "b]c".to_owned()];
+        assert_eq!(quote_ident_list(&names), "[a], [b]]c]");
+        assert_eq!(quote_ident_list(&[]), "");
+    }
+
+    #[test]
+    fn grid_catalog_from_row_parses_and_degrades() {
+        // Full row: name, type, max_length, precision, scale, is_nullable,
+        // is_identity, is_computed, computed_def (unused), default_def.
+        let full = vec![
+            json!("v"),
+            json!("nvarchar"),
+            json!(100),
+            json!(0),
+            json!(0),
+            json!(true),
+            json!(false),
+            json!(false),
+            serde_json::Value::Null,
+            json!("(('x'))"),
+        ];
+        let c = grid_catalog_from_row(&full);
+        assert_eq!(c.name, "v");
+        assert_eq!(c.type_name, "nvarchar");
+        assert_eq!(c.max_length, 100);
+        assert!(c.nullable);
+        assert!(!c.identity);
+        assert!(!c.computed);
+        assert_eq!(c.default_def.as_deref(), Some("(('x'))"));
+
+        // Identity + NOT NULL shape.
+        let id_row = vec![
+            json!("id"),
+            json!("int"),
+            json!(4),
+            json!(10),
+            json!(0),
+            json!(false),
+            json!(true),
+            json!(false),
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+        ];
+        let c2 = grid_catalog_from_row(&id_row);
+        assert!(c2.identity);
+        assert!(!c2.nullable);
+        assert_eq!(c2.default_def, None);
+
+        // Degraded: empty row -> conservative defaults, never a panic.
+        let empty: Vec<serde_json::Value> = Vec::new();
+        let c3 = grid_catalog_from_row(&empty);
+        assert_eq!(c3.name, "");
+        assert_eq!(c3.type_name, "unknown");
+        assert_eq!(c3.max_length, 0);
+        assert!(!c3.nullable);
+        assert!(!c3.identity);
+        assert_eq!(c3.default_def, None);
+    }
+
+    #[test]
+    fn grid_total_from_sets_extracts_or_none() {
+        let mk = |v: serde_json::Value| RowSet {
+            columns: Vec::new(),
+            rows: vec![vec![v]],
+        };
+        assert_eq!(grid_total_from_sets(&[mk(json!(42))]), Some(42));
+        // NULL (views, empty metadata) -> None, not a guess.
+        assert_eq!(grid_total_from_sets(&[mk(serde_json::Value::Null)]), None);
+        // No sets / no rows at all -> None.
+        assert_eq!(grid_total_from_sets(&[]), None);
+        let empty_rows = RowSet {
+            columns: Vec::new(),
+            rows: Vec::new(),
+        };
+        assert_eq!(grid_total_from_sets(&[empty_rows]), None);
+    }
+
+    #[test]
+    fn key_column_indices_maps_order_and_skips() {
+        let cols = vec![
+            ColumnMeta {
+                name: "a".to_owned(),
+                type_tag: "Intn".to_owned(),
+            },
+            ColumnMeta {
+                name: "b".to_owned(),
+                type_tag: "NVarChar".to_owned(),
+            },
+        ];
+        // Key order is preserved, indices point into the page order.
+        assert_eq!(
+            key_column_indices(&["b".to_owned(), "a".to_owned()], &cols),
+            vec![1, 0]
+        );
+        // Unknown key name skipped (defensive).
+        assert_eq!(
+            key_column_indices(&["z".to_owned(), "a".to_owned()], &cols),
+            vec![0]
+        );
+        // No keys -> empty.
+        assert!(key_column_indices(&[], &cols).is_empty());
+    }
+
+    // -- adversarial: grid_open dispatch on a closed session -------------------
+
+    #[tokio::test]
+    async fn grid_open_closed_session_errors_cleanly() {
+        // Every guard below fires BEFORE any query, so a never-opened session
+        // (conn: None) yields the Config error rather than "session is closed".
+        let session = MssqlSession {
+            conn: Mutex::new(None),
+            query_timeout_secs: None,
+        };
+        // Root node.
+        let err = session
+            .grid_open(NodeId::root(), 0, 10)
+            .await
+            .expect_err("root");
+        assert!(err.to_string().contains("tree root"), "unexpected: {err}");
+        // Non-table/view kind.
+        let err = session
+            .grid_open(NodeId::new("db:master"), 0, 10)
+            .await
+            .expect_err("db kind");
+        assert!(err.to_string().contains("no grid"), "unexpected: {err}");
+        // Wrong segment count.
+        let err = session
+            .grid_open(NodeId::new("table:short"), 0, 10)
+            .await
+            .expect_err("short");
+        assert!(
+            err.to_string().contains("expected 3 segment"),
+            "unexpected: {err}"
+        );
+        // Empty db segment (fires before `USE [];`).
+        let err = session
+            .grid_open(NodeId::new("table::dbo:t"), 0, 10)
+            .await
+            .expect_err("empty segment");
+        assert!(
+            err.to_string().contains("empty name segment"),
+            "unexpected: {err}"
+        );
     }
 
     // -- adversarial: numeric extremes in parameters ------------------------

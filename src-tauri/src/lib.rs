@@ -59,6 +59,7 @@ pub fn run() {
             commands::connection_close,
             commands::catalog_browse,
             commands::object_ddl,
+            commands::table_open,
             commands::editor_run,
             commands::editor_cancel,
             commands::query_page,

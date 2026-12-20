@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::driver::{
     BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DriverError, DriverRegistry,
-    MssqlAuth, NodeId, QueryRequest, SessionPool, TreeNode,
+    GridOpen, MssqlAuth, NodeId, QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
     EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress, RunRegistry,
@@ -409,6 +409,49 @@ pub async fn completion_context(
         .map_err(crate::editor::err)?;
     match session.completion_context(database.as_deref()).await {
         Ok(items) => Ok(items),
+        Err(e) => {
+            // M0 timeout policy: a timed-out query leaves the connection
+            // desynced mid-response — discard it, never reuse.
+            if matches!(e, DriverError::Timeout { .. }) {
+                pool.close(&id).await;
+            }
+            Err(crate::editor::err(e))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CRUD grid (M4)
+// ---------------------------------------------------------------------------
+
+/// M4 Stage A: open a table/view node for editing on connection `id`'s pooled
+/// session (opened on demand): edit metadata plus one page of rows. Runs on
+/// the BROWSE pool — grid reads are short; a timed-out read discards only the
+/// browse session per the M0 policy. Frontend sends camelCase `offset`/`limit`.
+#[tauri::command]
+pub async fn table_open(
+    storage: State<'_, Storage>,
+    registry: State<'_, DriverRegistry>,
+    pool: State<'_, SessionPool>,
+    id: String,
+    node: String,
+    offset: i64,
+    limit: i64,
+) -> Result<GridOpen, String> {
+    // Config (with password re-injected) is fetched under the storage lock,
+    // then the guard is dropped before any await (same discipline as
+    // completion_context).
+    let config = storage.connection_config(&id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = registry
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool
+        .open(driver, &id, &config)
+        .await
+        .map_err(crate::editor::err)?;
+    match session.grid_open(NodeId::new(node), offset, limit).await {
+        Ok(open) => Ok(open),
         Err(e) => {
             // M0 timeout policy: a timed-out query leaves the connection
             // desynced mid-response — discard it, never reuse.

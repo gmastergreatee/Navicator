@@ -10,7 +10,8 @@ pub mod types;
 pub use mssql::MssqlDriver;
 pub use types::{
     BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, CompletionItem,
-    ConnectionConfig, MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, Transport, TreeNode,
+    ConnectionConfig, GridColumn, GridMeta, GridOpen, GridPage, MssqlAuth, MssqlTls, NodeId,
+    QueryRequest, RowSet, Transport, TreeNode,
 };
 
 use std::collections::HashMap;
@@ -96,6 +97,17 @@ pub trait Session: Send + Sync {
     /// [`DriverError::Config`].
     async fn completion_context(&self, database: Option<&str>)
     -> DriverResult<Vec<CompletionItem>>;
+    /// M4 CRUD grid: open `node` for editing — edit metadata plus one page of
+    /// rows (`offset`/`limit`, both 0-based; negative is a caller mistake).
+    /// Engines without grid support answer [`DriverError::Config`] (fixable by
+    /// the caller's choice of engine/node, not by retrying) — that default is
+    /// exactly this impl, so an engine opts in by overriding it alone.
+    async fn grid_open(&self, node: NodeId, offset: i64, limit: i64) -> DriverResult<GridOpen> {
+        let _ = (node, offset, limit);
+        Err(DriverError::Config(
+            "grid editing is not supported by this engine".into(),
+        ))
+    }
     /// Close the session. Idempotent.
     async fn close(&self) -> DriverResult<()>;
 }
