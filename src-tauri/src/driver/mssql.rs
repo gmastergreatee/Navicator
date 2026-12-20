@@ -29,8 +29,9 @@ use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
-    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, GridColumn,
-    GridMeta, GridOpen, GridPage, MssqlAuth, NodeId, QueryRequest, RowSet, Transport, TreeNode,
+    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, GridChange,
+    GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult, MssqlAuth, NodeId, QueryRequest,
+    RowSet, Transport, TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -589,6 +590,36 @@ impl Session for MssqlSession {
                 )
                 .await
             }
+            other => Err(DriverError::Config(format!(
+                "no grid for '{other}' nodes — open a table or view"
+            ))),
+        }
+    }
+
+    /// M4 Stage B: apply pending edits to a table node in one transaction.
+    /// Views are read-only (Config error, mirroring the `read_only_reason`
+    /// the grid open reports). `force` relaxes the conflict check — for SQL
+    /// Server it keeps key-only WHERE conditions (a no-op without keys). Any
+    /// other node kind is a Config error, same as [`Session::grid_open`].
+    async fn grid_save(
+        &self,
+        node: NodeId,
+        changes: Vec<GridChange>,
+        force: bool,
+    ) -> DriverResult<GridSaveResult> {
+        let raw = split_id(node.as_str());
+        if raw.is_empty() {
+            return Err(DriverError::Config(
+                "no grid target for the tree root".into(),
+            ));
+        }
+        match raw[0] {
+            KIND_TABLE => {
+                let segs = validate_segments(&raw[1..], 3, "table")?;
+                self.grid_save_for(&segs[0], &segs[1], &segs[2], changes, force)
+                    .await
+            }
+            KIND_VIEW => Err(DriverError::Config("views are read-only".into())),
             other => Err(DriverError::Config(format!(
                 "no grid for '{other}' nodes — open a table or view"
             ))),
@@ -1155,69 +1186,9 @@ impl MssqlSession {
         if db.is_empty() || schema.is_empty() || name.is_empty() {
             return Err(DriverError::Config("empty name segment in node id".into()));
         }
-        let target_params: Vec<serde_json::Value> = vec![
-            serde_json::Value::String(name.to_owned()),
-            serde_json::Value::String(schema.to_owned()),
-        ];
-
-        // -- column catalog (edit metadata) ----------------------------------
-        let col_sql = format!(
-            "{} \
-             SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
-                    c.is_nullable, c.is_identity, c.is_computed, \
-                    cc.definition, dc.definition \
-             FROM sys.columns c \
-             JOIN sys.objects o ON o.object_id = c.object_id \
-             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
-             LEFT JOIN sys.computed_columns cc \
-               ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
-             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
-             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
-             ORDER BY c.column_id",
-            use_target(db)
-        );
-        let mut catalog: Vec<GridCatalogColumn> = Vec::new();
-        for set in self
-            .query(&QueryRequest {
-                sql: col_sql,
-                params: target_params.clone(),
-            })
-            .await?
-        {
-            for row in set.rows {
-                catalog.push(grid_catalog_from_row(&row));
-            }
-        }
-
-        // -- primary key columns (key order) ----------------------------------
-        let pk_sql = format!(
-            "{} \
-             SELECT col.name \
-             FROM sys.indexes i \
-             JOIN sys.objects o ON o.object_id = i.object_id \
-             JOIN sys.index_columns ic \
-               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
-             JOIN sys.columns col \
-               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
-             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
-               AND i.is_primary_key = 1 AND ic.is_included_column = 0 \
-             ORDER BY ic.key_ordinal",
-            use_target(db)
-        );
-        let mut key_names: Vec<String> = Vec::new();
-        for set in self
-            .query(&QueryRequest {
-                sql: pk_sql,
-                params: target_params.clone(),
-            })
-            .await?
-        {
-            for row in set.rows {
-                if let Some(n) = row.first().and_then(|v| v.as_str()) {
-                    key_names.push(n.to_owned());
-                }
-            }
-        }
+        // Catalog + key columns come from the shared helper so the save path
+        // (Stage B) re-queries exactly the same metadata shape.
+        let (catalog, key_names) = self.grid_catalog_and_key_for(db, schema, name).await?;
 
         // -- row count ----------------------------------------------------------
         // A hint only: a non-timeout failure (e.g. missing VIEW DATABASE STATE)
@@ -1235,7 +1206,10 @@ impl MssqlSession {
         let total_rows = match self
             .query(&QueryRequest {
                 sql: count_sql,
-                params: target_params,
+                params: vec![
+                    serde_json::Value::String(name.to_owned()),
+                    serde_json::Value::String(schema.to_owned()),
+                ],
             })
             .await
         {
@@ -1334,6 +1308,130 @@ impl MssqlSession {
                 },
             },
         })
+    }
+
+    /// Column catalog + primary-key names for one target — the two metadata
+    /// queries [`MssqlSession::grid_open_for`] runs first. Shared by open and
+    /// save so both paths see exactly the same metadata shape (Stage B re-
+    /// queries strictly on every save; drift surfaces as a clear Config error
+    /// instead of Msg 207). Both queries carry the `USE [db]` prefix and bind
+    /// name/schema as parameters.
+    async fn grid_catalog_and_key_for(
+        &self,
+        db: &str,
+        schema: &str,
+        name: &str,
+    ) -> DriverResult<(Vec<GridCatalogColumn>, Vec<String>)> {
+        let target_params: Vec<serde_json::Value> = vec![
+            serde_json::Value::String(name.to_owned()),
+            serde_json::Value::String(schema.to_owned()),
+        ];
+
+        // -- column catalog (edit metadata) ----------------------------------
+        let col_sql = format!(
+            "{} \
+             SELECT c.name, tp.name, c.max_length, c.precision, c.scale, \
+                    c.is_nullable, c.is_identity, c.is_computed, \
+                    cc.definition, dc.definition \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             LEFT JOIN sys.computed_columns cc \
+               ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+             ORDER BY c.column_id",
+            use_target(db)
+        );
+        let mut catalog: Vec<GridCatalogColumn> = Vec::new();
+        for set in self
+            .query(&QueryRequest {
+                sql: col_sql,
+                params: target_params.clone(),
+            })
+            .await?
+        {
+            for row in set.rows {
+                catalog.push(grid_catalog_from_row(&row));
+            }
+        }
+
+        // -- primary key columns (key order) ----------------------------------
+        let pk_sql = format!(
+            "{} \
+             SELECT col.name \
+             FROM sys.indexes i \
+             JOIN sys.objects o ON o.object_id = i.object_id \
+             JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns col \
+               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+             WHERE o.name = @P1 AND SCHEMA_NAME(o.schema_id) = @P2 \
+               AND i.is_primary_key = 1 AND ic.is_included_column = 0 \
+             ORDER BY ic.key_ordinal",
+            use_target(db)
+        );
+        let mut key_names: Vec<String> = Vec::new();
+        for set in self
+            .query(&QueryRequest {
+                sql: pk_sql,
+                params: target_params,
+            })
+            .await?
+        {
+            for row in set.rows {
+                if let Some(n) = row.first().and_then(|v| v.as_str()) {
+                    key_names.push(n.to_owned());
+                }
+            }
+        }
+
+        Ok((catalog, key_names))
+    }
+
+    /// M4 Stage B: transactional diff-save for one table target (m4-crud-grid.md
+    /// task 4). One dispatch = one mega-batch — fully serialized against every
+    /// other command on this shared session (the pool hands out cloned `Arc`s;
+    /// statement-at-a-time would interleave inside the open transaction) and
+    /// exactly one round-trip. The batch shape is probe-verified end-to-end
+    /// (probes 1–7): TRY/CATCH + table-variable capture is trigger-proof, so
+    /// the client parses the LAST three row sets regardless of what a mid-
+    /// batch trigger injects. Any conflict rolls back EVERY change; server
+    /// errors surface verbatim via THROW.
+    async fn grid_save_for(
+        &self,
+        db: &str,
+        schema: &str,
+        name: &str,
+        changes: Vec<GridChange>,
+        force: bool,
+    ) -> DriverResult<GridSaveResult> {
+        if db.is_empty() || schema.is_empty() || name.is_empty() {
+            return Err(DriverError::Config("empty name segment in node id".into()));
+        }
+        // Empty changes: success no-op short-circuit — nothing to validate,
+        // nothing to dispatch.
+        if changes.is_empty() {
+            return Ok(GridSaveResult {
+                committed: true,
+                conflict_indices: Vec::new(),
+                inserted_ids: Vec::new(),
+            });
+        }
+
+        // Strict catalog re-query (same queries the grid open runs). Every
+        // name in every change is validated against it below.
+        let (catalog, key_names) = self.grid_catalog_and_key_for(db, schema, name).await?;
+        if catalog.is_empty() {
+            return Err(DriverError::Config(format!(
+                "table [{schema}].[{name}] was not found or has no columns"
+            )));
+        }
+
+        let (sql, params) =
+            grid_save_batch(db, schema, name, &catalog, &key_names, &changes, force)?;
+        let sets = self.query(&QueryRequest { sql, params }).await?;
+        parse_save_sets(sets)
     }
 }
 
@@ -1475,6 +1573,445 @@ fn key_column_indices(key: &[String], page_columns: &[ColumnMeta]) -> Vec<usize>
     key.iter()
         .filter_map(|k| page_columns.iter().position(|c| c.name == *k))
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// M4 CRUD grid (Stage B) — save mega-batch, pure helpers, unit-tested offline
+// ---------------------------------------------------------------------------
+
+/// System types whose values must travel as inline `0x…` literals instead of
+/// bound parameters. Probed live: an nvarchar-bound parameter NEVER matches a
+/// varbinary column (P4 — type precedence sends the other way), so binary-
+/// family cells are validated hex strings emitted as literals in INSERT
+/// VALUES, UPDATE SET and WHERE alike. `image` also sits in
+/// [`GRID_UNSORTABLE_TYPES`], so it never reaches a conflict WHERE at all;
+/// `timestamp` IS comparable with `=` (P27) and joins the WHERE as a literal.
+const GRID_BINARY_TYPES: &[&str] = &["binary", "varbinary", "image", "timestamp"];
+
+/// Validate one grid cell destined for a binary column: the grid renders
+/// binary as a lowercase hex string, so anything else is drift. Returns the
+/// `0x…` literal text (an empty string is `0x`, probed valid per P19) or the
+/// `NULL` literal for a null cell. Pure.
+fn grid_hex_literal(col: &str, value: &serde_json::Value) -> DriverResult<String> {
+    match value {
+        serde_json::Value::Null => Ok("NULL".to_owned()),
+        serde_json::Value::String(s) => {
+            let bytes = s.as_bytes();
+            if bytes.len() % 2 != 0 || !bytes.iter().all(u8::is_ascii_hexdigit) {
+                return Err(DriverError::Config(format!(
+                    "column '{col}': binary value must be an even-length hex string"
+                )));
+            }
+            Ok(format!("0x{s}"))
+        }
+        _ => Err(DriverError::Config(format!(
+            "column '{col}': expected a hex string for a binary column"
+        ))),
+    }
+}
+
+/// Every key column must be present in an update/delete `original` row — the
+/// conflict WHERE cannot address the row without it. Pure.
+fn require_key_cells(
+    key_names: &[String],
+    original: &[(String, serde_json::Value)],
+    index: usize,
+) -> DriverResult<()> {
+    for key in key_names {
+        if !original.iter().any(|(col, _)| col == key) {
+            return Err(DriverError::Config(format!(
+                "change #{index}: key column '{key}' missing from the original row"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Look one change cell's column up in the catalog. A miss is schema drift —
+/// a clear Config message beats Msg 207. Pure.
+fn grid_lookup<'a>(
+    by_name: &std::collections::HashMap<&'a str, &'a GridCatalogColumn>,
+    index: usize,
+    col: &str,
+    schema: &str,
+    name: &str,
+) -> DriverResult<&'a GridCatalogColumn> {
+    by_name.get(col).copied().ok_or_else(|| {
+        DriverError::Config(format!(
+            "change #{index}: column '{col}' is not in [{schema}].[{name}] (schema drift — reload the grid)"
+        ))
+    })
+}
+
+/// Emit one value into SQL text. A JSON null NEVER binds a parameter: it
+/// emits the untyped `NULL` literal for every column type (probe N1/N2 — a
+/// typed bigint NULL param on the RPC path raises Msg 8114 "Error converting
+/// data type nvarchar to bigint" against nvarchar columns holding
+/// non-convertible rows, while the inline literal converts to anything).
+/// Binary-family columns get a validated inline `0x…` literal (never a bound
+/// param — P4); every other non-null value binds as the next `@Pn` parameter
+/// and the returned fragment references it. Pure apart from pushing the bound
+/// value onto `params`.
+fn grid_save_value(
+    col: &GridCatalogColumn,
+    value: &serde_json::Value,
+    params: &mut Vec<serde_json::Value>,
+) -> DriverResult<String> {
+    if value.is_null() {
+        return Ok("NULL".to_owned());
+    }
+    if GRID_BINARY_TYPES.contains(&col.type_name.as_str()) {
+        return grid_hex_literal(&col.name, value);
+    }
+    params.push(value.clone());
+    Ok(format!("@P{}", params.len()))
+}
+
+/// NULL-safe equality fragment for one original column: plain `=` fails on
+/// NULL originals, so every condition is `(col = v OR (col IS NULL AND v IS
+/// NULL))`. The value fragment appears three times but binds ONE parameter
+/// (reused) or is an inline literal. Pure.
+fn grid_null_safe_eq(quoted_col: &str, value_sql: &str) -> String {
+    format!(
+        "({c} = {v} OR ({c} IS NULL AND {v} IS NULL))",
+        c = quoted_col,
+        v = value_sql
+    )
+}
+
+/// Build one save mega-batch for `changes` against `[schema].[name]`. Pure:
+/// catalog + key columns + changes in, SQL text + bound parameters out.
+///
+/// Shape (probe-verified end-to-end — probes 1–7, including the parameterized
+/// sp_executesql simulation P25/P26 that mirrors the tiberius RPC path):
+///
+/// ```text
+/// USE [db];
+/// BEGIN TRY
+///   BEGIN TRAN;
+///   DECLARE @navicator_conflicts TABLE(change_index int PRIMARY KEY);
+///   DECLARE @navicator_ids TABLE(change_index int, id numeric(38,0));
+///   DECLARE @navicator_committed bit = 0;
+///   [SET IDENTITY_INSERT t ON;    <- before the first explicit-identity insert]
+///   <DML per change>
+///     UPDATE/DELETE each followed by: IF @@ROWCOUNT = 0 INSERT INTO @navicator_conflicts VALUES (i);
+///     every INSERT into an identity table followed by: INSERT INTO @navicator_ids SELECT i, SCOPE_IDENTITY();
+///   [SET IDENTITY_INSERT t OFF;   <- after the last DML when ON was emitted]
+///   IF EXISTS (SELECT 1 FROM @navicator_conflicts) BEGIN ROLLBACK TRAN; END
+///   ELSE BEGIN COMMIT TRAN; SET @navicator_committed = 1; END;
+///   SELECT @navicator_committed AS navicator_committed;
+///   SELECT change_index FROM @navicator_conflicts ORDER BY change_index;
+///   SELECT change_index, id FROM @navicator_ids ORDER BY change_index;
+/// END TRY
+/// BEGIN CATCH
+///   IF @@TRANCOUNT > 0 ROLLBACK TRAN;
+///   [SET IDENTITY_INSERT t OFF;   <- defensive, only when ON was emitted]
+///   THROW;
+/// END CATCH;
+/// ```
+///
+/// Rules baked in (all probe-backed): any 0-row UPDATE/DELETE records a
+/// conflict and the WHOLE batch rolls back (P15/P23/P26); explicit identity
+/// values open the IDENTITY_INSERT window (P3/P16), NULL identity cells are
+/// omitted entirely (P22 — Msg 339 without ON); computed columns are skipped
+/// in SET and INSERT lists; unsortable types stay out of conflict WHEREs;
+/// `force` keeps key-only WHERE conditions (no-op without keys).
+fn grid_save_batch(
+    db: &str,
+    schema: &str,
+    name: &str,
+    catalog: &[GridCatalogColumn],
+    key_names: &[String],
+    changes: &[GridChange],
+    force: bool,
+) -> DriverResult<(String, Vec<serde_json::Value>)> {
+    let by_name: std::collections::HashMap<&str, &GridCatalogColumn> =
+        catalog.iter().map(|c| (c.name.as_str(), c)).collect();
+
+    // -- validation pass ------------------------------------------------------
+    for (i, ch) in changes.iter().enumerate() {
+        match ch {
+            GridChange::Update { original, changed } => {
+                if original.is_empty() {
+                    return Err(DriverError::Config(format!(
+                        "change #{i}: empty original row — cannot build a conflict check"
+                    )));
+                }
+                require_key_cells(key_names, original, i)?;
+                for (col, _) in original.iter().chain(changed.iter()) {
+                    grid_lookup(&by_name, i, col, schema, name)?;
+                }
+            }
+            GridChange::Insert { cells } => {
+                for (col, _) in cells.iter() {
+                    grid_lookup(&by_name, i, col, schema, name)?;
+                }
+            }
+            GridChange::Delete { original } => {
+                if original.is_empty() {
+                    return Err(DriverError::Config(format!(
+                        "change #{i}: empty original row — cannot address the row"
+                    )));
+                }
+                require_key_cells(key_names, original, i)?;
+                for (col, _) in original.iter() {
+                    grid_lookup(&by_name, i, col, schema, name)?;
+                }
+            }
+        }
+    }
+
+    // -- DML section ----------------------------------------------------------
+    let table = format!("{}.{}", quote_ident(schema), quote_ident(name));
+    let has_identity = catalog.iter().any(|c| c.identity);
+    let mut body = String::new();
+    let mut params: Vec<serde_json::Value> = Vec::new();
+    let mut identity_on = false;
+
+    for (i, ch) in changes.iter().enumerate() {
+        match ch {
+            GridChange::Update { original, changed } => {
+                // SET list: the changed cells minus computed columns. A
+                // duplicate cell is superseded by its last occurrence so a
+                // pathological payload can never raise Msg 174. An empty (or
+                // fully computed) result skips the statement entirely — the
+                // table-variable design keeps change indices aligned.
+                let mut last: std::collections::HashMap<&str, usize> =
+                    std::collections::HashMap::new();
+                for (pos, (col, _)) in changed.iter().enumerate() {
+                    last.insert(col.as_str(), pos);
+                }
+                let mut set_frags: Vec<String> = Vec::new();
+                for (pos, (col_name, value)) in changed.iter().enumerate() {
+                    if last.get(col_name.as_str()) != Some(&pos) {
+                        continue;
+                    }
+                    let col = grid_lookup(&by_name, i, col_name, schema, name)?;
+                    if col.computed {
+                        continue; // computed columns are never written.
+                    }
+                    set_frags.push(format!(
+                        "{} = {}",
+                        quote_ident(col_name),
+                        grid_save_value(col, value, &mut params)?
+                    ));
+                }
+                if set_frags.is_empty() {
+                    continue; // nothing to write — skip the statement.
+                }
+
+                // Conflict WHERE: NULL-safe equality on every comparable
+                // original column (keys included — they are part of the full
+                // row), minus unsortable types. `force` drops the non-key
+                // conditions and keeps key-only; a no-op without keys (there
+                // is no key-only fallback).
+                let mut all_frags: Vec<String> = Vec::new();
+                let mut key_frags: Vec<String> = Vec::new();
+                for (col_name, value) in original.iter() {
+                    let col = grid_lookup(&by_name, i, col_name, schema, name)?;
+                    if GRID_UNSORTABLE_TYPES.contains(&col.type_name.as_str()) {
+                        continue; // cannot be compared with `=` reliably.
+                    }
+                    let frag = grid_null_safe_eq(
+                        &quote_ident(col_name),
+                        &grid_save_value(col, value, &mut params)?,
+                    );
+                    all_frags.push(frag.clone());
+                    if key_names.iter().any(|k| k == col_name) {
+                        key_frags.push(frag);
+                    }
+                }
+                let where_frags: &[String] = if force && !key_frags.is_empty() {
+                    &key_frags
+                } else {
+                    &all_frags
+                };
+                if where_frags.is_empty() {
+                    return Err(DriverError::Config(format!(
+                        "change #{i}: no comparable columns in the original row — cannot address it safely"
+                    )));
+                }
+                body.push_str(&format!(
+                    "UPDATE {table} SET {} WHERE {};\nIF @@ROWCOUNT = 0 INSERT INTO @navicator_conflicts VALUES ({i});\n",
+                    set_frags.join(", "),
+                    where_frags.join(" AND ")
+                ));
+            }
+            GridChange::Delete { original } => {
+                // Key columns when present, else every comparable column (heap
+                // safety). `force` is a no-op here: the key-only WHERE is
+                // already what a delete uses.
+                let mut where_frags: Vec<String> = Vec::new();
+                if !key_names.is_empty() {
+                    for key in key_names {
+                        let value = original
+                            .iter()
+                            .find(|(col, _)| col == key)
+                            .map(|(_, v)| v)
+                            .expect("validated above");
+                        let col = grid_lookup(&by_name, i, key, schema, name)?;
+                        where_frags.push(grid_null_safe_eq(
+                            &quote_ident(key),
+                            &grid_save_value(col, value, &mut params)?,
+                        ));
+                    }
+                } else {
+                    for (col_name, value) in original.iter() {
+                        let col = grid_lookup(&by_name, i, col_name, schema, name)?;
+                        if GRID_UNSORTABLE_TYPES.contains(&col.type_name.as_str()) {
+                            continue;
+                        }
+                        where_frags.push(grid_null_safe_eq(
+                            &quote_ident(col_name),
+                            &grid_save_value(col, value, &mut params)?,
+                        ));
+                    }
+                }
+                if where_frags.is_empty() {
+                    return Err(DriverError::Config(format!(
+                        "change #{i}: no comparable columns in the original row — cannot address it safely"
+                    )));
+                }
+                body.push_str(&format!(
+                    "DELETE FROM {table} WHERE {};\nIF @@ROWCOUNT = 0 INSERT INTO @navicator_conflicts VALUES ({i});\n",
+                    where_frags.join(" AND ")
+                ));
+            }
+            GridChange::Insert { cells } => {
+                // Column list: user-provided cells minus computed columns. A
+                // NULL identity cell is OMITTED entirely (P22: an explicit
+                // NULL without IDENTITY_INSERT ON raises Msg 339). An explicit
+                // non-null identity value opens the SET IDENTITY_INSERT window
+                // (ON before the first such insert, OFF after the last DML;
+                // P16 verified the error path under ON). Duplicate cells are
+                // superseded by their last occurrence.
+                let mut last: std::collections::HashMap<&str, usize> =
+                    std::collections::HashMap::new();
+                for (pos, (col, _)) in cells.iter().enumerate() {
+                    last.insert(col.as_str(), pos);
+                }
+                let mut col_frags: Vec<String> = Vec::new();
+                let mut val_frags: Vec<String> = Vec::new();
+                let mut explicit_identity = false;
+                for (pos, (col_name, value)) in cells.iter().enumerate() {
+                    if last.get(col_name.as_str()) != Some(&pos) {
+                        continue;
+                    }
+                    let col = grid_lookup(&by_name, i, col_name, schema, name)?;
+                    if col.computed {
+                        continue; // computed columns are never written.
+                    }
+                    if col.identity && matches!(value, serde_json::Value::Null) {
+                        continue; // omit: the identity generates (P22).
+                    }
+                    if col.identity {
+                        explicit_identity = true;
+                    }
+                    col_frags.push(quote_ident(col_name));
+                    val_frags.push(grid_save_value(col, value, &mut params)?);
+                }
+                if explicit_identity && !identity_on {
+                    body.push_str(&format!("SET IDENTITY_INSERT {table} ON;\n"));
+                    identity_on = true;
+                }
+                if col_frags.is_empty() {
+                    // Nothing user-provided (or all computed): every column
+                    // takes its default (P18b verified DEFAULT VALUES).
+                    body.push_str(&format!("INSERT INTO {table} DEFAULT VALUES;\n"));
+                } else {
+                    body.push_str(&format!(
+                        "INSERT INTO {table} ({}) VALUES ({});\n",
+                        col_frags.join(", "),
+                        val_frags.join(", ")
+                    ));
+                }
+                if has_identity {
+                    // Uniform capture path: every insert into an identity table
+                    // records its generated value (SCOPE_IDENTITY under ON
+                    // returns the explicit value, P3). Only when the target
+                    // HAS an identity column — a stale session value must not
+                    // leak in otherwise.
+                    body.push_str(&format!(
+                        "INSERT INTO @navicator_ids SELECT {i}, SCOPE_IDENTITY();\n"
+                    ));
+                }
+            }
+        }
+    }
+
+    if identity_on {
+        body.push_str(&format!("SET IDENTITY_INSERT {table} OFF;\n"));
+    }
+
+    // -- transaction envelope + summary row sets ------------------------------
+    let mut sql = String::new();
+    sql.push_str(&use_target(db));
+    sql.push_str("\nBEGIN TRY\nBEGIN TRAN;\n");
+    sql.push_str("DECLARE @navicator_conflicts TABLE(change_index int PRIMARY KEY);\n");
+    sql.push_str("DECLARE @navicator_ids TABLE(change_index int, id numeric(38,0));\n");
+    sql.push_str("DECLARE @navicator_committed bit = 0;\n");
+    sql.push_str(&body);
+    sql.push_str("IF EXISTS (SELECT 1 FROM @navicator_conflicts)\nBEGIN ROLLBACK TRAN;\nEND\nELSE\nBEGIN COMMIT TRAN;\nSET @navicator_committed = 1;\nEND;\n");
+    sql.push_str("SELECT @navicator_committed AS navicator_committed;\n");
+    sql.push_str("SELECT change_index FROM @navicator_conflicts ORDER BY change_index;\n");
+    sql.push_str("SELECT change_index, id FROM @navicator_ids ORDER BY change_index;\n");
+    sql.push_str("END TRY\nBEGIN CATCH\nIF @@TRANCOUNT > 0 ROLLBACK TRAN;\n");
+    if identity_on {
+        sql.push_str(&format!("SET IDENTITY_INSERT {table} OFF;\n"));
+    }
+    sql.push_str("THROW;\nEND CATCH;");
+
+    Ok((sql, params))
+}
+
+/// Parse the mega-batch response. The LAST three row sets are committed /
+/// conflicts / ids in that emission order; trailing alignment is trigger-
+/// proof because a mid-batch trigger can inject extra sets before them. The
+/// committed flag parses defensively (Bit arrives as bool; any nonzero int
+/// counts). A malformed shape is an engine error, never a silent guess.
+fn parse_save_sets(sets: Vec<RowSet>) -> DriverResult<GridSaveResult> {
+    let mut owned = sets;
+    if owned.len() < 3 {
+        return Err(DriverError::engine(ENGINE, "malformed save response"));
+    }
+    // Length checked above — the three pops cannot fail.
+    let ids_set = owned.pop().expect("length checked");
+    let conflicts_set = owned.pop().expect("length checked");
+    let committed_set = owned.pop().expect("length checked");
+
+    let committed = committed_set
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .map(|v| match v {
+            serde_json::Value::Bool(b) => *b,
+            other => {
+                other.as_i64().is_some_and(|n| n != 0) || other.as_u64().is_some_and(|n| n != 0)
+            }
+        })
+        .unwrap_or(false);
+
+    let conflict_indices: Vec<i64> = conflicts_set
+        .rows
+        .iter()
+        .filter_map(|r| r.first().and_then(serde_json::Value::as_i64))
+        .collect();
+
+    let inserted_ids: Vec<(i64, serde_json::Value)> = ids_set
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let index = r.first()?.as_i64()?;
+            let id = r.get(1)?.clone();
+            Some((index, id))
+        })
+        .collect();
+
+    Ok(GridSaveResult {
+        committed,
+        conflict_indices,
+        inserted_ids,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -4073,6 +4610,341 @@ mod tests {
         session.close().await.expect("close");
     }
 
+    /// M4 Stage B live check: `grid_save` against a real server. Pins the
+    /// whole mega-batch path through tiberius RPC binding — probes validated
+    /// the SQL text, not this path. Covers: happy-path update + insert +
+    /// delete in one transaction (SCOPE_IDENTITY capture), explicit-identity
+    /// insert through the IDENTITY_INSERT window, all-or-nothing rollback on
+    /// conflict, force retry with key-only WHERE, the heap NULL-safe WHERE
+    /// (the Msg 8114 regression scenario: inline untyped NULL against an
+    /// nvarchar column whose sibling row holds non-convertible text), and the
+    /// negative paths — view read-only, schema drift, identity-cell update
+    /// surfacing server Msg 8102 verbatim. Gated like
+    /// [`live_grid_open_round_trip`]; fixtures are cleaned up at the end and
+    /// re-cleaned first so a failed run stays idempotent.
+    #[tokio::test]
+    async fn live_grid_save_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        // -- fixtures ---------------------------------------------------------
+        // Same USE preamble as the other live tests. The save mega-batches
+        // carry their own USE prefix internally, so nothing below depends on
+        // what context state they leave behind.
+        session
+            .query(&QueryRequest::sql(format!("USE {};", quote_ident(&db))))
+            .await
+            .expect("select fixture database");
+        for sql in [
+            "IF OBJECT_ID('dbo.vGLiveSave') IS NOT NULL DROP VIEW dbo.vGLiveSave;",
+            "IF OBJECT_ID('dbo.GLiveSavePk') IS NOT NULL DROP TABLE dbo.GLiveSavePk;",
+            "IF OBJECT_ID('dbo.GLiveSaveHeap') IS NOT NULL DROP TABLE dbo.GLiveSaveHeap;",
+            // PK + identity: drop/recreate makes ids 1-3 deterministic.
+            "CREATE TABLE dbo.GLiveSavePk (id int NOT NULL IDENTITY CONSTRAINT PK_GLiveSave PRIMARY KEY, v nvarchar(50) NOT NULL);",
+            "INSERT INTO dbo.GLiveSavePk (v) VALUES (N'a'), (N'b'), (N'c');",
+            // Heap: no key -> full-column WHERE safety. The nvarchar column
+            // holding N'x' in one row is what a typed NULL param would trip
+            // (Msg 8114); the save path emits an inline untyped NULL instead.
+            "CREATE TABLE dbo.GLiveSaveHeap (a int NOT NULL, b nvarchar(50) NULL);",
+            "INSERT INTO dbo.GLiveSaveHeap (a, b) VALUES (10, N'x'), (20, NULL);",
+            // View over the heap: read-only target for the negative path.
+            "CREATE VIEW dbo.vGLiveSave AS SELECT a, b FROM dbo.GLiveSaveHeap;",
+        ] {
+            session
+                .query(&QueryRequest::sql(sql))
+                .await
+                .expect("fixture setup");
+        }
+
+        let pk_node = || NodeId::new(format!("table:{db}:dbo:GLiveSavePk"));
+        let heap_node = || NodeId::new(format!("table:{db}:dbo:GLiveSaveHeap"));
+
+        // Readbacks go through the real UI path (grid_open) so save and read
+        // are pinned together. The PK table orders by its key; the heap falls
+        // back to catalog-column order — both deterministic.
+        async fn pk_rows(session: &dyn Session, node: NodeId) -> Vec<(i64, String)> {
+            let open = session.grid_open(node, 0, 100).await.expect("pk readback");
+            open.page
+                .rows
+                .iter()
+                .map(|r| {
+                    (
+                        r[0].as_i64().expect("id"),
+                        r[1].as_str().expect("v").to_owned(),
+                    )
+                })
+                .collect()
+        }
+        async fn heap_rows(session: &dyn Session, node: NodeId) -> Vec<(i64, Option<String>)> {
+            let open = session
+                .grid_open(node, 0, 100)
+                .await
+                .expect("heap readback");
+            open.page
+                .rows
+                .iter()
+                .map(|r| (r[0].as_i64().expect("a"), r[1].as_str().map(str::to_owned)))
+                .collect()
+        }
+
+        // SCOPE_IDENTITY() arrives as numeric(38,0): tiberius' Numeric Display
+        // always carries a decimal point ("4.0"), so parse the integer part
+        // leniently instead of pinning exact formatting.
+        fn generated_id(v: &serde_json::Value) -> i64 {
+            match v {
+                serde_json::Value::String(s) => s
+                    .split('.')
+                    .next()
+                    .and_then(|p| p.parse::<i64>().ok())
+                    .expect("integer id string"),
+                other => other.as_i64().expect("numeric id"),
+            }
+        }
+
+        // -- S1: happy path — update + insert + delete in ONE transaction ----
+        let s1 = session
+            .grid_save(
+                pk_node(),
+                vec![
+                    GridChange::Update {
+                        original: vec![("id".into(), json!(1)), ("v".into(), json!("a"))],
+                        changed: vec![("v".into(), json!("A-updated"))],
+                    },
+                    GridChange::Insert {
+                        cells: vec![("v".into(), json!("d-new"))],
+                    },
+                    GridChange::Delete {
+                        original: vec![("id".into(), json!(3)), ("v".into(), json!("c"))],
+                    },
+                ],
+                false,
+            )
+            .await
+            .expect("happy-path save");
+        assert!(s1.committed, "{s1:?}");
+        assert!(s1.conflict_indices.is_empty(), "{s1:?}");
+        // Generated identity captured via SCOPE_IDENTITY(): drop/recreate made
+        // ids 1-3, so the insert lands on id 4. The value arrives as a
+        // numeric(38,0) string — parsed leniently by `generated_id`.
+        assert_eq!(s1.inserted_ids.len(), 1, "{s1:?}");
+        assert_eq!(s1.inserted_ids[0].0, 1, "insert was change #1: {s1:?}");
+        assert_eq!(generated_id(&s1.inserted_ids[0].1), 4);
+        assert_eq!(
+            pk_rows(&*session, pk_node()).await,
+            vec![
+                (1, "A-updated".to_string()),
+                (2, "b".to_string()),
+                (4, "d-new".to_string())
+            ]
+        );
+
+        // -- S2: explicit identity through the IDENTITY_INSERT window --------
+        let s2 = session
+            .grid_save(
+                pk_node(),
+                vec![GridChange::Insert {
+                    cells: vec![("id".into(), json!(99)), ("v".into(), json!("explicit"))],
+                }],
+                false,
+            )
+            .await
+            .expect("identity-insert save");
+        assert!(s2.committed, "{s2:?}");
+        // Under IDENTITY_INSERT ON, SCOPE_IDENTITY() reports the explicit
+        // value verbatim — the whole capture path pinned end-to-end.
+        assert_eq!(s2.inserted_ids.len(), 1, "{s2:?}");
+        assert_eq!(generated_id(&s2.inserted_ids[0].1), 99);
+        assert_eq!(
+            pk_rows(&*session, pk_node()).await,
+            vec![
+                (1, "A-updated".to_string()),
+                (2, "b".to_string()),
+                (4, "d-new".to_string()),
+                (99, "explicit".to_string())
+            ]
+        );
+
+        // -- S3: stale original -> conflict; EVERYTHING rolls back -----------
+        let s3 = session
+            .grid_save(
+                pk_node(),
+                vec![
+                    // #0 valid delete — must roll back with the rest.
+                    GridChange::Delete {
+                        original: vec![("id".into(), json!(4)), ("v".into(), json!("d-new"))],
+                    },
+                    // #1 stale original (row 2 still holds N'b') -> conflict.
+                    GridChange::Update {
+                        original: vec![("id".into(), json!(2)), ("v".into(), json!("WRONG"))],
+                        changed: vec![("v".into(), json!("B-updated"))],
+                    },
+                    // #2 valid insert — rolled back too.
+                    GridChange::Insert {
+                        cells: vec![("v".into(), json!("rolled-back"))],
+                    },
+                ],
+                false,
+            )
+            .await
+            .expect("conflict save");
+        assert!(!s3.committed, "{s3:?}");
+        // Bare indices into the REQUEST array — #1 is the stale change.
+        assert_eq!(s3.conflict_indices, vec![1i64], "{s3:?}");
+        // Probe 8 quirk: table variables are minimally logged and do NOT roll
+        // back, so #2's captured id survives even though its row was rolled
+        // back. The UI ignores this on conflict (it reloads from the server);
+        // the wire shape stays honest about it instead of hiding the quirk.
+        assert_eq!(s3.inserted_ids.len(), 1, "{s3:?}");
+        assert_eq!(s3.inserted_ids[0].0, 2, "{s3:?}");
+        // Full-rollback proof: none of #0/#1/#2 landed on the table.
+        assert_eq!(
+            pk_rows(&*session, pk_node()).await,
+            vec![
+                (1, "A-updated".to_string()),
+                (2, "b".to_string()),
+                (4, "d-new".to_string()),
+                (99, "explicit".to_string())
+            ]
+        );
+
+        // -- S4: force retry on the same stale change -> key-only WHERE ------
+        // Same stale original as S3 #1; `force` drops the non-key conditions,
+        // so WHERE keeps only id = 2 and the update lands.
+        let s4 = session
+            .grid_save(
+                pk_node(),
+                vec![GridChange::Update {
+                    original: vec![("id".into(), json!(2)), ("v".into(), json!("WRONG"))],
+                    changed: vec![("v".into(), json!("B-updated"))],
+                }],
+                true,
+            )
+            .await
+            .expect("force save");
+        assert!(s4.committed, "{s4:?}");
+        assert!(s4.conflict_indices.is_empty(), "{s4:?}");
+        assert_eq!(
+            pk_rows(&*session, pk_node()).await,
+            vec![
+                (1, "A-updated".to_string()),
+                (2, "B-updated".to_string()),
+                (4, "d-new".to_string()),
+                (99, "explicit".to_string())
+            ]
+        );
+
+        // -- S5: heap NULL-safe WHERE — the Msg 8114 regression scenario -----
+        // Row (20, NULL): the original carries a NULL on an nvarchar column
+        // whose sibling row holds N'x'. A typed NULL param would raise
+        // Msg 8114 converting nvarchar -> bigint during the comparison; the
+        // save path emits an inline untyped NULL instead (probes N1/N2).
+        let s5 = session
+            .grid_save(
+                heap_node(),
+                vec![GridChange::Update {
+                    original: vec![("a".into(), json!(20)), ("b".into(), json!(null))],
+                    changed: vec![("b".into(), json!("now-set"))],
+                }],
+                false,
+            )
+            .await
+            .expect("heap null-safe save");
+        assert!(s5.committed, "{s5:?}");
+        assert_eq!(
+            heap_rows(&*session, heap_node()).await,
+            vec![
+                (10, Some("x".to_string())),
+                (20, Some("now-set".to_string()))
+            ]
+        );
+
+        // -- S6: empty changes -> success no-op, nothing dispatched ----------
+        let s6 = session
+            .grid_save(pk_node(), vec![], false)
+            .await
+            .expect("empty save");
+        assert!(s6.committed);
+        assert!(s6.conflict_indices.is_empty());
+        assert!(s6.inserted_ids.is_empty());
+
+        // -- S7: view node -> Config "views are read-only" -------------------
+        let view_err = session
+            .grid_save(
+                NodeId::new(format!("view:{db}:dbo:vGLiveSave")),
+                vec![GridChange::Delete {
+                    original: vec![("a".into(), json!(10))],
+                }],
+                false,
+            )
+            .await
+            .expect_err("views are read-only");
+        assert!(
+            view_err.to_string().contains("views are read-only"),
+            "{view_err}"
+        );
+
+        // -- S8: unknown column -> schema-drift Config error -----------------
+        let drift_err = session
+            .grid_save(
+                pk_node(),
+                vec![GridChange::Update {
+                    original: vec![("id".into(), json!(1)), ("v".into(), json!("A-updated"))],
+                    changed: vec![("no_such_col".into(), json!(1))],
+                }],
+                false,
+            )
+            .await
+            .expect_err("schema drift");
+        let msg = drift_err.to_string();
+        assert!(msg.contains("schema drift"), "{msg}");
+        assert!(msg.contains("'no_such_col'"), "{msg}");
+
+        // -- S9: identity cell in SET -> server Msg 8102 surfaces verbatim ---
+        // The backend never special-cases identity on UPDATE: the value goes
+        // into SET verbatim and the server rejects it (Msg 8102 regardless of
+        // WHERE or IDENTITY_INSERT state — probed live).
+        let id_err = session
+            .grid_save(
+                pk_node(),
+                vec![GridChange::Update {
+                    original: vec![("id".into(), json!(1)), ("v".into(), json!("A-updated"))],
+                    changed: vec![("id".into(), json!(42))],
+                }],
+                false,
+            )
+            .await
+            .expect_err("identity update rejected");
+        assert!(id_err.to_string().contains("8102"), "{id_err}");
+
+        // -- cleanup ----------------------------------------------------------
+        for sql in [
+            "IF OBJECT_ID('dbo.vGLiveSave') IS NOT NULL DROP VIEW dbo.vGLiveSave;",
+            "IF OBJECT_ID('dbo.GLiveSavePk') IS NOT NULL DROP TABLE dbo.GLiveSavePk;",
+            "IF OBJECT_ID('dbo.GLiveSaveHeap') IS NOT NULL DROP TABLE dbo.GLiveSaveHeap;",
+        ] {
+            session
+                .query(&QueryRequest::sql(sql))
+                .await
+                .expect("fixture cleanup");
+        }
+        session.close().await.expect("close");
+    }
+
     #[tokio::test]
     async fn closed_session_errors_cleanly() {
         // A session whose conn was taken (or never set) must answer every
@@ -4464,5 +5336,583 @@ mod tests {
             BoundParam::Real(f) => assert_eq!(f, 1e30),
             other => panic!("expected Real, got {other:?}"),
         }
+    }
+
+    // -- M4 Stage B: save helpers (pure, adversarial) -------------------------
+
+    /// Catalog column with identity/computed flags set explicitly.
+    fn cat_col_flagged(name: &str, ty: &str, identity: bool, computed: bool) -> GridCatalogColumn {
+        GridCatalogColumn {
+            identity,
+            computed,
+            ..cat_col(name, ty)
+        }
+    }
+
+    /// The shared save catalog: id int IDENTITY PK, note nvarchar, blob varbinary.
+    fn save_catalog() -> Vec<GridCatalogColumn> {
+        vec![
+            cat_col_flagged("id", "int", true, false),
+            cat_col("note", "nvarchar"),
+            cat_col("blob", "varbinary"),
+        ]
+    }
+
+    #[test]
+    fn grid_hex_literal_shapes() {
+        // Grid renders binary as BARE lowercase hex (the `hex` encoder's own
+        // convention — no prefix); anything else is drift.
+        assert_eq!(
+            grid_hex_literal("b", &json!("deadbeef")).expect("valid"),
+            "0xdeadbeef"
+        );
+        // Uppercase hex digits are valid (the server is case-insensitive).
+        assert_eq!(
+            grid_hex_literal("b", &json!("DEADBEEF")).expect("upper"),
+            "0xDEADBEEF"
+        );
+        // Empty string is the valid empty binary (P19).
+        assert_eq!(grid_hex_literal("b", &json!("")).expect("empty"), "0x");
+        // Null cell -> NULL literal.
+        assert_eq!(grid_hex_literal("b", &json!(null)).expect("null"), "NULL");
+        // Odd length rejected, naming the column.
+        let err = grid_hex_literal("blob", &json!("abc")).expect_err("odd");
+        assert!(err.to_string().contains("even-length hex"), "{err}");
+        assert!(err.to_string().contains("blob"), "{err}");
+        // Non-hex characters rejected — including a pasted "0x" prefix, which
+        // the encoder never emits (the 'x' is not a hex digit).
+        assert!(grid_hex_literal("b", &json!("0xgg")).is_err());
+        assert!(grid_hex_literal("b", &json!("0xdeadbeef")).is_err());
+        assert!(grid_hex_literal("b", &json!("zz")).is_err());
+        // Non-string values rejected — no silent coercion.
+        assert!(grid_hex_literal("b", &json!(42)).is_err());
+        assert!(grid_hex_literal("b", &json!(true)).is_err());
+    }
+
+    #[test]
+    fn require_key_cells_rules() {
+        let key = vec!["id".to_owned()];
+        let ok = vec![("id".to_owned(), json!(1)), ("note".to_owned(), json!("x"))];
+        require_key_cells(&key, &ok, 0).expect("present");
+        // Missing key -> names the column AND the change index.
+        let missing = vec![("note".to_owned(), json!("x"))];
+        let err = require_key_cells(&key, &missing, 3).expect_err("missing");
+        assert!(err.to_string().contains("change #3"), "{err}");
+        assert!(err.to_string().contains("'id'"), "{err}");
+        // No keys -> nothing required (heap targets validate elsewhere).
+        require_key_cells(&[], &missing, 0).expect("no key");
+    }
+
+    #[test]
+    fn grid_save_batch_update_shape() {
+        let catalog = save_catalog();
+        let key = vec!["id".to_owned()];
+        let changes = vec![GridChange::Update {
+            original: vec![
+                ("id".to_owned(), json!(1)),
+                ("note".to_owned(), json!("old")),
+            ],
+            changed: vec![("note".to_owned(), json!("new"))],
+        }];
+        let (sql, params) =
+            grid_save_batch("TestDb", "dbo", "t", &catalog, &key, &changes, false).expect("batch");
+
+        // SET binds the changed value; WHERE is NULL-safe on EVERY original
+        // column (keys included — they are part of the full row).
+        assert!(sql.contains("UPDATE [dbo].[t] SET [note] = @P1"), "{sql}");
+        assert!(
+            sql.contains("([id] = @P2 OR ([id] IS NULL AND @P2 IS NULL))"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("([note] = @P3 OR ([note] IS NULL AND @P3 IS NULL))"),
+            "{sql}"
+        );
+        // Conflict capture references the change's position in the request.
+        assert!(
+            sql.contains("IF @@ROWCOUNT = 0 INSERT INTO @navicator_conflicts VALUES (0);"),
+            "{sql}"
+        );
+        // Transaction envelope: USE prefix, TRY/TRAN, table vars, summary sets,
+        // CATCH with defensive rollback + THROW.
+        assert!(sql.starts_with("USE [TestDb];"), "{sql}");
+        assert!(sql.contains("BEGIN TRY\nBEGIN TRAN;"), "{sql}");
+        assert!(
+            sql.contains("DECLARE @navicator_conflicts TABLE(change_index int PRIMARY KEY);"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("DECLARE @navicator_ids TABLE(change_index int, id numeric(38,0));"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("SELECT @navicator_committed AS navicator_committed;"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("SELECT change_index FROM @navicator_conflicts ORDER BY change_index;"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("SELECT change_index, id FROM @navicator_ids ORDER BY change_index;"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("END TRY\nBEGIN CATCH\nIF @@TRANCOUNT > 0 ROLLBACK TRAN;"),
+            "{sql}"
+        );
+        assert!(sql.ends_with("THROW;\nEND CATCH;"), "{sql}");
+        // No IDENTITY_INSERT window for a plain update.
+        assert!(!sql.contains("IDENTITY_INSERT"), "{sql}");
+        // Parameters in binding order: SET value first, then original row values.
+        assert_eq!(params, vec![json!("new"), json!(1), json!("old")]);
+    }
+
+    #[test]
+    fn grid_save_batch_null_literals() {
+        let catalog = save_catalog();
+        let key = vec!["id".to_owned()];
+        // An update with a NULL original AND a NULL changed value, plus an
+        // insert with a NULL binary cell. Every null must emit the untyped
+        // NULL literal and NEVER bind a parameter (probe N1/N2 — a typed
+        // bigint NULL param on the RPC path raises Msg 8114 against nvarchar
+        // columns holding non-convertible rows).
+        let changes = vec![
+            GridChange::Update {
+                original: vec![
+                    ("id".to_owned(), json!(7)),
+                    ("note".to_owned(), json!(null)),
+                ],
+                changed: vec![("note".to_owned(), json!(null))],
+            },
+            GridChange::Insert {
+                cells: vec![
+                    ("note".to_owned(), json!("n")),
+                    ("blob".to_owned(), json!(null)),
+                ],
+            },
+        ];
+        let (sql, params) =
+            grid_save_batch("TestDb", "dbo", "t", &catalog, &key, &changes, false).expect("batch");
+
+        // NULL changed value -> SET [col] = NULL, not a bound param.
+        assert!(sql.contains("SET [note] = NULL"), "{sql}");
+        // NULL original -> untyped literal in the NULL-safe WHERE: the first
+        // branch is always UNKNOWN and the second handles it — correct.
+        assert!(
+            sql.contains("([note] = NULL OR ([note] IS NULL AND NULL IS NULL))"),
+            "{sql}"
+        );
+        // The non-null key still binds normally, first (SET consumed nothing).
+        assert!(
+            sql.contains("([id] = @P1 OR ([id] IS NULL AND @P1 IS NULL))"),
+            "{sql}"
+        );
+        // Insert VALUES carries the NULL literal for the binary column; the
+        // non-null cell binds as the next contiguous param.
+        assert!(
+            sql.contains("INSERT INTO [dbo].[t] ([note], [blob]) VALUES (@P2, NULL);"),
+            "{sql}"
+        );
+        // Params exclude every null: id=7 then "n", in emission order.
+        assert_eq!(params, vec![json!(7), json!("n")]);
+        // Nothing binds beyond the two non-null values.
+        assert!(!sql.contains("@P3"), "{sql}");
+    }
+
+    #[test]
+    fn grid_save_batch_force_and_heap_paths() {
+        let catalog = save_catalog();
+        let key = vec!["id".to_owned()];
+        let changes = vec![GridChange::Update {
+            original: vec![
+                ("id".to_owned(), json!(1)),
+                ("note".to_owned(), json!("old")),
+            ],
+            changed: vec![("note".to_owned(), json!("new"))],
+        }];
+
+        // force keeps key-only WHERE — the non-key original condition is gone.
+        let (sql, params) =
+            grid_save_batch("TestDb", "dbo", "t", &catalog, &key, &changes, true).expect("batch");
+        assert!(
+            sql.contains("WHERE ([id] = @P2 OR ([id] IS NULL AND @P2 IS NULL))"),
+            "{sql}"
+        );
+        assert!(!sql.contains("[note] = @P3"), "{sql}");
+        // The non-key original value is still bound (declared, unused) — the
+        // server tolerates surplus sp_executesql parameters.
+        assert_eq!(params, vec![json!("new"), json!(1), json!("old")]);
+
+        // Heap (no key): delete uses EVERY comparable column, force is a no-op.
+        let heap_changes = vec![GridChange::Delete {
+            original: vec![("note".to_owned(), json!("x"))],
+        }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &save_catalog(),
+            &[],
+            &heap_changes,
+            true,
+        )
+        .expect("batch");
+        assert!(
+            sql.contains(
+                "DELETE FROM [dbo].[t] WHERE ([note] = @P1 OR ([note] IS NULL AND @P1 IS NULL))"
+            ),
+            "{sql}"
+        );
+        assert_eq!(params, vec![json!("x")]);
+
+        // Heap WITH a key: delete uses the key columns only.
+        let keyed_delete = vec![GridChange::Delete {
+            original: vec![("id".to_owned(), json!(5)), ("note".to_owned(), json!("x"))],
+        }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &save_catalog(),
+            &["id".to_owned()],
+            &keyed_delete,
+            false,
+        )
+        .expect("batch");
+        assert!(
+            sql.contains("DELETE FROM [dbo].[t] WHERE ([id] = @P1 OR"),
+            "{sql}"
+        );
+        assert!(!sql.contains("[note] = @P2"), "{sql}");
+        assert_eq!(params, vec![json!(5)]);
+    }
+
+    #[test]
+    fn grid_save_batch_insert_identity_window() {
+        let catalog = save_catalog();
+        let key = vec!["id".to_owned()];
+        // Insert 1: explicit identity -> opens the IDENTITY_INSERT window.
+        // Insert 2: NULL identity cell -> column OMITTED entirely (P22: an
+        // explicit NULL without ON raises Msg 339), window stays open.
+        let changes = vec![
+            GridChange::Insert {
+                cells: vec![
+                    ("id".to_owned(), json!(99)),
+                    ("note".to_owned(), json!("a")),
+                ],
+            },
+            GridChange::Insert {
+                cells: vec![
+                    ("id".to_owned(), json!(null)),
+                    ("note".to_owned(), json!("b")),
+                ],
+            },
+        ];
+        let (sql, params) =
+            grid_save_batch("TestDb", "dbo", "t", &catalog, &key, &changes, false).expect("batch");
+
+        // One ON before the first explicit-identity insert; OFF after the last
+        // DML in the body AND defensively in the CATCH (idempotent either way).
+        assert_eq!(
+            sql.matches("SET IDENTITY_INSERT [dbo].[t] ON;").count(),
+            1,
+            "{sql}"
+        );
+        assert_eq!(
+            sql.matches("SET IDENTITY_INSERT [dbo].[t] OFF;").count(),
+            2,
+            "{sql}"
+        );
+        let on_pos = sql
+            .find("SET IDENTITY_INSERT [dbo].[t] ON;")
+            .expect("ON emitted");
+        let first_insert = sql.find("INSERT INTO [dbo].[t]").expect("insert emitted");
+        assert!(on_pos < first_insert, "ON must precede the insert: {sql}");
+
+        // The NULL identity cell is absent from the second insert's column list.
+        assert!(
+            sql.contains("INSERT INTO [dbo].[t] ([note]) VALUES (@P3);"),
+            "{sql}"
+        );
+        // Uniform SCOPE_IDENTITY capture after every insert (identity table).
+        assert_eq!(
+            sql.matches("INSERT INTO @navicator_ids SELECT").count(),
+            2,
+            "{sql}"
+        );
+        assert!(
+            sql.contains("INSERT INTO @navicator_ids SELECT 0, SCOPE_IDENTITY();"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("INSERT INTO @navicator_ids SELECT 1, SCOPE_IDENTITY();"),
+            "{sql}"
+        );
+        // Only the provided values bind — the omitted NULL cell binds nothing.
+        assert_eq!(params, vec![json!(99), json!("a"), json!("b")]);
+
+        // Non-identity target: NO SCOPE_IDENTITY capture (a stale session value
+        // must not leak into inserted_ids).
+        let plain = vec![cat_col("note", "nvarchar")];
+        let plain_changes = vec![GridChange::Insert {
+            cells: vec![("note".to_owned(), json!("x"))],
+        }];
+        let (sql, _) = grid_save_batch("TestDb", "dbo", "t", &plain, &[], &plain_changes, false)
+            .expect("batch");
+        assert!(!sql.contains("SCOPE_IDENTITY"), "{sql}");
+
+        // Empty cells -> DEFAULT VALUES (P18b verified with sid capture).
+        let empty_cells = vec![GridChange::Insert { cells: vec![] }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &save_catalog(),
+            &key,
+            &empty_cells,
+            false,
+        )
+        .expect("batch");
+        assert!(
+            sql.contains("INSERT INTO [dbo].[t] DEFAULT VALUES;"),
+            "{sql}"
+        );
+        // Identity table -> capture still emitted for the generated value.
+        assert!(
+            sql.contains("INSERT INTO @navicator_ids SELECT 0, SCOPE_IDENTITY();"),
+            "{sql}"
+        );
+        assert!(params.is_empty(), "{params:?}");
+    }
+
+    #[test]
+    fn grid_save_batch_binary_literals() {
+        // Binary-family cells travel as inline 0x… literals in SET and WHERE
+        // alike — never bound params (P4: nvarchar param vs varbinary = no match).
+        let catalog = vec![cat_col("blob", "varbinary")];
+        let changes = vec![GridChange::Update {
+            original: vec![("blob".to_owned(), json!("deadbeef"))],
+            changed: vec![("blob".to_owned(), json!("cafe"))],
+        }];
+        let (sql, params) =
+            grid_save_batch("TestDb", "dbo", "t", &catalog, &[], &changes, false).expect("batch");
+        assert!(sql.contains("SET [blob] = 0xcafe"), "{sql}");
+        assert!(
+            sql.contains("([blob] = 0xdeadbeef OR ([blob] IS NULL AND 0xdeadbeef IS NULL))"),
+            "{sql}"
+        );
+        assert!(params.is_empty(), "binary values must not bind: {params:?}");
+
+        // A non-string value on a binary column is drift, not silent coercion.
+        let bad = vec![GridChange::Update {
+            original: vec![("blob".to_owned(), json!("deadbeef"))],
+            changed: vec![("blob".to_owned(), json!(42))],
+        }];
+        let err = grid_save_batch("TestDb", "dbo", "t", &catalog, &[], &bad, false)
+            .expect_err("non-string binary");
+        assert!(err.to_string().contains("hex string"), "{err}");
+    }
+
+    #[test]
+    fn grid_save_batch_validation_errors() {
+        let catalog = save_catalog();
+        let key = vec!["id".to_owned()];
+
+        // Unknown column in `changed` -> drift message, not Msg 207.
+        let err = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &catalog,
+            &key,
+            &[GridChange::Update {
+                original: vec![("id".to_owned(), json!(1))],
+                changed: vec![("ghost".to_owned(), json!(1))],
+            }],
+            false,
+        )
+        .expect_err("ghost");
+        assert!(err.to_string().contains("schema drift"), "{err}");
+        assert!(err.to_string().contains("'ghost'"), "{err}");
+
+        // Empty original on update -> cannot build a conflict check.
+        let err = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &catalog,
+            &key,
+            &[GridChange::Update {
+                original: vec![],
+                changed: vec![("note".to_owned(), json!("x"))],
+            }],
+            false,
+        )
+        .expect_err("empty original");
+        assert!(err.to_string().contains("empty original row"), "{err}");
+
+        // Missing key in a delete's original -> named error.
+        let err = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &catalog,
+            &key,
+            &[GridChange::Delete {
+                original: vec![("note".to_owned(), json!("x"))],
+            }],
+            false,
+        )
+        .expect_err("missing key");
+        assert!(err.to_string().contains("'id'"), "{err}");
+
+        // All-unsortable original -> cannot address the row safely. (`text` is
+        // on the denylist; with changed non-empty we reach the WHERE build.)
+        let text_catalog = vec![cat_col("doc", "text")];
+        let err = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &text_catalog,
+            &[],
+            &[GridChange::Update {
+                original: vec![("doc".to_owned(), json!("x"))],
+                changed: vec![("doc".to_owned(), json!("y"))],
+            }],
+            false,
+        )
+        .expect_err("unsortable");
+        assert!(err.to_string().contains("no comparable columns"), "{err}");
+    }
+
+    #[test]
+    fn grid_save_batch_duplicate_cells_last_wins() {
+        // Two cells for the same column in one update: only the LAST occurrence
+        // binds and emits, so Msg 174 ("column specified twice") can never fire.
+        let changes = vec![GridChange::Update {
+            original: vec![("id".to_owned(), json!(1))],
+            changed: vec![
+                ("note".to_owned(), json!("first")),
+                ("note".to_owned(), json!("second")),
+            ],
+        }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &save_catalog(),
+            &["id".to_owned()],
+            &changes,
+            false,
+        )
+        .expect("batch");
+        assert!(sql.contains("SET [note] = @P1"), "{sql}");
+        // The superseded value never reaches the wire at all.
+        assert_eq!(params, vec![json!("second"), json!(1)]);
+    }
+
+    #[test]
+    fn grid_save_batch_computed_columns_skipped() {
+        let catalog = vec![
+            cat_col_flagged("id", "int", false, false),
+            cat_col_flagged("total", "int", false, true), // computed
+        ];
+        // Update whose only changed cell is computed -> statement skipped
+        // entirely (table-var design keeps indices aligned regardless).
+        let changes = vec![GridChange::Update {
+            original: vec![("id".to_owned(), json!(1)), ("total".to_owned(), json!(5))],
+            changed: vec![("total".to_owned(), json!(9))],
+        }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &catalog,
+            &["id".to_owned()],
+            &changes,
+            false,
+        )
+        .expect("batch");
+        assert!(!sql.contains("UPDATE"), "{sql}");
+        assert!(params.is_empty(), "{params:?}");
+
+        // Insert with a computed cell mixed in: the computed column is omitted
+        // from the column list; the real cell binds.
+        let inserts = vec![GridChange::Insert {
+            cells: vec![("total".to_owned(), json!(9)), ("id".to_owned(), json!(3))],
+        }];
+        let (sql, params) = grid_save_batch(
+            "TestDb",
+            "dbo",
+            "t",
+            &catalog,
+            &["id".to_owned()],
+            &inserts,
+            false,
+        )
+        .expect("batch");
+        assert!(
+            sql.contains("INSERT INTO [dbo].[t] ([id]) VALUES (@P1);"),
+            "{sql}"
+        );
+        assert_eq!(params, vec![json!(3)]);
+    }
+
+    #[test]
+    fn parse_save_sets_shapes() {
+        let set = |rows: Vec<Vec<serde_json::Value>>| RowSet {
+            columns: Vec::new(),
+            rows,
+        };
+
+        // Happy path: committed, no conflicts, no ids.
+        let ok = parse_save_sets(vec![set(vec![vec![json!(true)]]), set(vec![]), set(vec![])])
+            .expect("ok");
+        assert_eq!(
+            ok,
+            GridSaveResult {
+                committed: true,
+                conflict_indices: vec![],
+                inserted_ids: vec![],
+            }
+        );
+
+        // Trigger noise: extra sets BEFORE the last three are ignored — the
+        // trailing alignment is what makes the parse trigger-proof.
+        let noisy = parse_save_sets(vec![
+            set(vec![vec![json!("junk")]]),
+            set(vec![vec![json!(1)]]),
+            set(vec![vec![json!(false)]]),
+            set(vec![vec![json!(4)]]),
+            set(vec![]),
+        ])
+        .expect("noisy");
+        assert_eq!(
+            noisy,
+            GridSaveResult {
+                committed: false,
+                conflict_indices: vec![4],
+                inserted_ids: vec![],
+            }
+        );
+
+        // Committed flag parses defensively: nonzero ints count as true.
+        let inty = parse_save_sets(vec![set(vec![vec![json!(1)]]), set(vec![]), set(vec![])])
+            .expect("int");
+        assert!(inty.committed);
+
+        // Inserted ids pair the change index with the generated value.
+        let with_ids = parse_save_sets(vec![
+            set(vec![vec![json!(true)]]),
+            set(vec![]),
+            set(vec![vec![json!(0), json!(42)], vec![json!(1), json!(43)]]),
+        ])
+        .expect("ids");
+        assert_eq!(with_ids.inserted_ids, vec![(0, json!(42)), (1, json!(43))]);
+
+        // Malformed shape is an engine error, never a silent guess.
+        let err = parse_save_sets(vec![set(vec![]), set(vec![])]).expect_err("malformed");
+        assert!(err.to_string().contains("malformed save response"), "{err}");
     }
 }

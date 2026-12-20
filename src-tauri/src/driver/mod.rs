@@ -10,8 +10,8 @@ pub mod types;
 pub use mssql::MssqlDriver;
 pub use types::{
     BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, CompletionItem,
-    ConnectionConfig, GridColumn, GridMeta, GridOpen, GridPage, MssqlAuth, MssqlTls, NodeId,
-    QueryRequest, RowSet, Transport, TreeNode,
+    ConnectionConfig, GridChange, GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult,
+    MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, Transport, TreeNode,
 };
 
 use std::collections::HashMap;
@@ -104,6 +104,23 @@ pub trait Session: Send + Sync {
     /// exactly this impl, so an engine opts in by overriding it alone.
     async fn grid_open(&self, node: NodeId, offset: i64, limit: i64) -> DriverResult<GridOpen> {
         let _ = (node, offset, limit);
+        Err(DriverError::Config(
+            "grid editing is not supported by this engine".into(),
+        ))
+    }
+    /// M4 CRUD grid: apply pending edits to `node`'s target in one transaction
+    /// (M4 Stage B). Any conflict rolls back EVERY change and reports the
+    /// conflicting indices; `force` relaxes the conflict check (engine decides
+    /// what that means — for SQL Server it keeps key-only WHERE conditions).
+    /// Engines without grid support answer [`DriverError::Config`] — same
+    /// default as [`Session::grid_open`], so an engine opts in by overriding.
+    async fn grid_save(
+        &self,
+        node: NodeId,
+        changes: Vec<GridChange>,
+        force: bool,
+    ) -> DriverResult<GridSaveResult> {
+        let _ = (node, changes, force);
         Err(DriverError::Config(
             "grid editing is not supported by this engine".into(),
         ))

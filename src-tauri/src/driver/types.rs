@@ -165,6 +165,54 @@ pub struct GridOpen {
     pub page: GridPage,
 }
 
+/// One pending edit against a grid target (M4 Stage B).
+///
+/// Cells are `(column name, value)` PAIRS, not maps: serde_json here is built
+/// without `preserve_order`, so a `Map` would lose the column order the engine
+/// needs. The engine re-queries its catalog on save and validates every name;
+/// values follow [`serde_json::Value`] scalars (the grid's own conventions:
+/// binary as hex string, numeric as full-precision string).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum GridChange {
+    /// Change an existing row. `original` is the FULL row as loaded (every
+    /// column, in column order) — the engine trusts it for the conflict-check
+    /// WHERE clause; `changed` holds only the cells the user edited.
+    Update {
+        original: Vec<(String, serde_json::Value)>,
+        changed: Vec<(String, serde_json::Value)>,
+    },
+    /// Insert a new row carrying only the cells the user provided; untouched
+    /// columns take their defaults server-side. A `Null` value on an identity
+    /// cell means "not provided" — the engine omits the column entirely.
+    Insert {
+        cells: Vec<(String, serde_json::Value)>,
+    },
+    /// Delete an existing row. `original` is the FULL row as loaded; the
+    /// engine slices its key columns (or every column when there is no key).
+    Delete {
+        original: Vec<(String, serde_json::Value)>,
+    },
+}
+
+/// Result of [`crate::driver::Session::grid_save`] (M4 Stage B).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GridSaveResult {
+    /// True when every change committed. False when at least one conflict
+    /// rolled the WHOLE transaction back — the UI offers reload / retry /
+    /// force from this flag (m4-crud-grid.md task 4).
+    pub committed: bool,
+    /// 0-based indices into the request's changes array whose row vanished or
+    /// changed underneath us. Empty when `committed` is true. The UI renders
+    /// op + row key from its own copy of the request; the engine only reports
+    /// positions.
+    pub conflict_indices: Vec<i64>,
+    /// Identity values generated for inserted rows, paired with the 0-based
+    /// index of that insert in the request's changes array. Empty when no
+    /// identity was reported (no key target, or an engine without one).
+    pub inserted_ids: Vec<(i64, serde_json::Value)>,
+}
+
 // ---------------------------------------------------------------------------
 // Tree types
 // ---------------------------------------------------------------------------
@@ -729,5 +777,75 @@ mod tests {
         assert!(json.contains(r#""key_columns":[]"#), "{json}");
         let back: GridMeta = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, meta);
+    }
+
+    #[test]
+    fn grid_change_wire_shape() {
+        // The exact JSON the frontend sends for `table_save`: internally tagged
+        // enum with a lowercase `op` key; cells are (column, value) PAIRS that
+        // serialize as 2-element arrays — order-preserving, unlike a Map.
+        let update = GridChange::Update {
+            original: vec![("id".to_owned(), serde_json::json!(1))],
+            changed: vec![("note".to_owned(), serde_json::json!("x"))],
+        };
+        let json = serde_json::to_string(&update).expect("serialize");
+        assert_eq!(
+            json,
+            r#"{"op":"update","original":[["id",1]],"changed":[["note","x"]]}"#
+        );
+
+        let insert = GridChange::Insert {
+            cells: vec![("note".to_owned(), serde_json::Value::Null)],
+        };
+        let json = serde_json::to_string(&insert).expect("serialize");
+        assert_eq!(json, r#"{"op":"insert","cells":[["note",null]]}"#);
+
+        let delete = GridChange::Delete {
+            original: vec![("id".to_owned(), serde_json::json!(7))],
+        };
+        let json = serde_json::to_string(&delete).expect("serialize");
+        assert_eq!(json, r#"{"op":"delete","original":[["id",7]]}"#);
+
+        // Round trips preserve pair order and value types exactly.
+        for change in [update, insert, delete] {
+            let json = serde_json::to_string(&change).expect("serialize");
+            let back: GridChange = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(back, change);
+        }
+
+        // An unknown op is rejected — the frontend cannot silently drop a
+        // new variant the backend has not heard of.
+        let bad = r#"{"op":"upsert","original":[],"changed":[]}"#;
+        assert!(serde_json::from_str::<GridChange>(bad).is_err());
+    }
+
+    #[test]
+    fn grid_save_result_wire_shape() {
+        // Bare conflict indices + (index, id) pairs — the UI builds op/key
+        // strings from its own request copy, so the payload stays minimal.
+        let result = GridSaveResult {
+            committed: false,
+            conflict_indices: vec![2],
+            inserted_ids: vec![(0, serde_json::json!(42))],
+        };
+        let json = serde_json::to_string(&result).expect("serialize");
+        assert_eq!(
+            json,
+            r#"{"committed":false,"conflict_indices":[2],"inserted_ids":[[0,42]]}"#
+        );
+        let back: GridSaveResult = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, result);
+
+        // The success shape: everything empty but committed.
+        let ok = GridSaveResult {
+            committed: true,
+            conflict_indices: vec![],
+            inserted_ids: vec![],
+        };
+        let json = serde_json::to_string(&ok).expect("serialize");
+        assert_eq!(
+            json,
+            r#"{"committed":true,"conflict_indices":[],"inserted_ids":[]}"#
+        );
     }
 }

@@ -60,6 +60,7 @@ pub fn run() {
             commands::catalog_browse,
             commands::object_ddl,
             commands::table_open,
+            commands::table_save,
             commands::editor_run,
             commands::editor_cancel,
             commands::query_page,
