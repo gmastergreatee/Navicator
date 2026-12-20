@@ -1,5 +1,6 @@
 param(
   [string]$Action = "where",   # where | elem | atname | click | keys | wheel | shot
+  [string]$Proc = "navicator", # process to drive: navicator, or navicat (reference app)
   [string]$Name = "",          # UIA name substring to locate (atname/click)
   [string]$At = "",            # window-relative "x,y" click point
   [string]$Screen = "",        # absolute screen "x,y" (elem target, or click point)
@@ -31,9 +32,12 @@ public class W32f {
   public struct POINT { public int X,Y; }
 }
 '@
-$proc = Get-Process navicator | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $proc) { Write-Host "NO PROCESS"; exit 1 }
-$hwnd = $proc.MainWindowHandle
+# NOTE: internal name is $p, not $proc — PowerShell variables are case-insensitive,
+# so a $proc local collides with the [string]$Proc parameter and gets coerced to a
+# string (losing MainWindowHandle). Cost an hour of "null handle" debugging.
+$p = Get-Process $Proc | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $p) { Write-Host "NO PROCESS"; exit 1 }
+$hwnd = $p.MainWindowHandle
 function Force-Front {
   $fg = [W32f]::GetForegroundWindow()
   $fgPid = [uint32]0
@@ -165,6 +169,28 @@ switch ($Action) {
       }
       Dump $ae 0
       Write-Host "DUMP DONE nodes=$script:v named=$script:n"
+    }
+  }
+  "dclick" {
+    if ($Screen -ne "") { $xy = $Screen.Split(","); $cx = [int]$xy[0]; $cy = [int]$xy[1] }
+    else { $xy = $At.Split(","); $cx = $r.L + [int]$xy[0]; $cy = $r.T + [int]$xy[1] }
+    Show-Cursor
+    [void][W32f]::SetCursorPos($cx, $cy)
+    Start-Sleep -Milliseconds 60
+    [W32f]::mouse_event(2,0,0,0,0); [W32f]::mouse_event(4,0,0,0,0)
+    Start-Sleep -Milliseconds 70
+    [W32f]::mouse_event(2,0,0,0,0); [W32f]::mouse_event(4,0,0,0,0)
+    Start-Sleep -Milliseconds $WaitMs
+    if ($Out -ne "") {
+      $r = New-Object W32f+RECT
+      [void][W32f]::GetWindowRect($hwnd, [ref]$r)
+      $w = $r.R - $r.L; $ht = $r.B - $r.T
+      $bmp = New-Object System.Drawing.Bitmap $w, $ht
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
+      $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+      $g.Dispose(); $bmp.Dispose()
+      Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
     }
   }
   "keys" {
