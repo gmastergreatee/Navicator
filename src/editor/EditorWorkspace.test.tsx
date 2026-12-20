@@ -16,6 +16,10 @@
  * instance (connection + tab ids), binds exactly the five editor-scoped
  * shortcuts, smart-run routes selection/caret through actions to editor_run,
  * tab switching re-registers under the identity guard, and unmount clears.
+ *
+ * M4 Stage C adds grid-tab hosting: an active grid tab renders CrudGrid (not
+ * Monaco), carries a per-kind tab icon, disables Run, and hides the results
+ * pane; switching back to an editor tab restores both.
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -63,11 +67,12 @@ import EditorWorkspace from "./EditorWorkspace";
 import { getActiveEditor, resetActiveEditor } from "./activeEditor";
 import { KB_CLOSE_TAB, KB_FORMAT_DOCUMENT, KB_RUN_ALL, KB_SAVE, KB_SMART_RUN } from "./shortcuts";
 import { resetRuns } from "./runs";
-import { resetWorkspace, workspace } from "./workspace";
+import { isEditorTab, openGridTab, resetWorkspace, selectTab, workspace } from "./workspace";
+import { resetGridStore } from "./gridStore";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { ConnectionSummary, EditorTab, ResultPage, RunOutcome } from "../api";
+import type { ConnectionSummary, EditorTab, GridOpenResult, ResultPage, RunOutcome } from "../api";
 
 const CONNECTION: ConnectionSummary = {
   id: "conn1",
@@ -195,6 +200,8 @@ let runGate: Promise<RunOutcome> | null = null;
 let runResponse: RunOutcome | null = null;
 let runError: Error | null = null;
 let pageResponse: ResultPage | null = null;
+// Grid-document stub (M4 Stage C): table_open serves CrudGrid's first fetch.
+let gridOpenResponse: GridOpenResult | null = null;
 let handlers: Array<(ev: { payload: Record<string, unknown> }) => void> = [];
 
 function row(overrides: Partial<EditorTab> = {}): EditorTab {
@@ -248,6 +255,11 @@ function installInvoke(): void {
           offset: args.offset,
           limit: args.limit,
           total_rows: 0,
+        };
+      case "table_open":
+        return gridOpenResponse ?? {
+          meta: { columns: [], key_columns: [], read_only_reason: null },
+          page: { columns: [], rows: [], total_rows: 0, warning: null },
         };
       default:
         throw new Error(`unexpected command: ${cmd}`);
@@ -303,6 +315,7 @@ beforeEach(() => {
   runResponse = null;
   runError = null;
   pageResponse = null;
+  gridOpenResponse = null;
   handlers = [];
   listenMock.mockReset();
   listenMock.mockImplementation(
@@ -316,6 +329,7 @@ beforeEach(() => {
   installInvoke();
   resetWorkspace();
   resetRuns();
+  resetGridStore();
   resetActiveEditor();
   resetStore();
 });
@@ -831,5 +845,133 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     expect(getActiveEditor()).not.toBeNull();
     cleanup();
     expect(getActiveEditor()).toBeNull();
+  });
+});
+
+describe("grid tab hosting (M4 Stage C)", () => {
+  /** Open a grid tab for conn1 before mounting — the same store call the Tree
+   *  double-click makes; loadTabs' merge keeps it across the mount. */
+  function seedGridTab(): void {
+    openGridTab("conn1", "table:db_test:dbo:Users", "Users");
+  }
+
+  it("an active grid tab renders the CRUD grid, not Monaco", async () => {
+    seedGridTab();
+    const view = await mount();
+
+    // CrudGrid opened its document on mount (first page, browse pool).
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("table_open", {
+        id: "conn1",
+        node: "table:db_test:dbo:Users",
+        offset: 0,
+        limit: 500,
+      }),
+    );
+    expect(view.container.querySelector(".nv-crud-toolbar")).not.toBeNull();
+
+    // No editor tab is active — Monaco never comes up.
+    expect(mockCreate).not.toHaveBeenCalled();
+    // Run stays disabled on a grid tab (no SQL text to run).
+    const runBtn = view.container.querySelector(".nv-run-btn") as HTMLButtonElement;
+    expect(runBtn.disabled).toBe(true);
+  });
+
+  it("a loaded grid document renders its header and rows", async () => {
+    gridOpenResponse = {
+      meta: {
+        columns: [
+          { name: "id", type_tag: "Int", nullable: false, identity: true, computed: false, default: null },
+          { name: "name", type_tag: "Nvarchar", nullable: true, identity: false, computed: false, default: null },
+        ],
+        key_columns: [0],
+        read_only_reason: null,
+      },
+      page: {
+        columns: [
+          { name: "id", type_tag: "Int" },
+          { name: "name", type_tag: "Nvarchar" },
+        ],
+        rows: [[1, "alice"]],
+        total_rows: 1,
+        warning: null,
+      },
+    };
+    seedGridTab();
+    const view = await mount();
+
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-th")).not.toBeNull());
+    expect(view.container.textContent).toContain("alice");
+    expect(view.container.textContent).toContain("id");
+  });
+
+  it("tab icons follow the tab kind", async () => {
+    tabRows = [row({ id: "a", name: "Query A" })];
+    seedGridTab();
+    openGridTab("conn1", "view:db_test:dbo:v_users", "v_users");
+    const view = await mount();
+
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("table_open", expect.anything()));
+    const icons = [...view.container.querySelectorAll(".nv-tab-icon svg")].map((s) =>
+      s.getAttribute("data-icon"),
+    );
+    expect(icons).toContain("table"); // grid tab — table glyph from the node id
+    expect(icons).toContain("view"); // grid tab — view glyph from the node id
+    expect(icons).toContain("code"); // editor tab
+  });
+
+  it("the results pane hides while a grid tab is active and returns on switch back", async () => {
+    runResponse = {
+      outcomes: [
+        {
+          index: 0,
+          sql: "SELECT 1",
+          status: "ok",
+          error: null,
+          duration_ms: 5,
+          row_count: 1,
+          result_ids: ["r1"],
+          message: null,
+        },
+      ],
+      connection_discarded: false,
+    };
+    pageResponse = {
+      columns: [{ name: "x", type_tag: "Intn" }],
+      rows: [[7]],
+      offset: 0,
+      limit: 500,
+      total_rows: 1,
+    };
+    const view = await mount();
+    fireEvent.click(view.container.querySelector(".nv-new-tab-btn")!);
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    fakeValue = "SELECT 1";
+    act(() => {
+      contentListener?.();
+    });
+    await flush();
+
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("editor_run", expect.anything()));
+    await flush();
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+
+    // Open a grid tab (Tree double-click path) — it becomes active.
+    seedGridTab();
+    await flush();
+    expect(view.container.querySelector(".nv-crud-toolbar")).not.toBeNull();
+    expect(view.container.querySelector(".nv-results-pane")).toBeNull();
+
+    // Switch back to the editor tab — results return, grid goes away.
+    const editorId = Object.values(workspace.getState().tabs).find(isEditorTab)?.id;
+    expect(editorId).toBeDefined();
+    act(() => {
+      selectTab(editorId!);
+    });
+    await flush();
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+    expect(view.container.querySelector(".nv-crud-toolbar")).toBeNull();
   });
 });

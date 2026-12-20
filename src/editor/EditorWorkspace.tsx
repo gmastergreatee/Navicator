@@ -1,11 +1,14 @@
 /**
- * Editor workspace (M3 Stage C4): per-connection SQL editor tabs.
+ * Editor workspace (M3 Stage C4, extended M4 Stage C): per-connection tabs —
+ * SQL editors AND CRUD grid tabs in one tab bar.
  *
- * Tab bar + one Monaco pane for the active tab. All state lives in the pure
- * workspace store (workspace.ts) — this component only renders it and wires
- * Monaco's view-state events into autosave persistence, so switching tabs or
- * reopening the window restores text, cursor, selection and scroll exactly
- * (docs/ui-design.md "Editor core" → Persistence).
+ * Tab bar + one pane for the active tab: an editor tab renders Monaco, a grid
+ * tab renders CrudGrid (which owns its own document store). All state lives in
+ * the pure workspace store (workspace.ts) — this component only renders it and
+ * wires Monaco's view-state events into autosave persistence, so switching tabs
+ * or reopening the window restores text, cursor, selection and scroll exactly
+ * (docs/ui-design.md "Editor core" → Persistence). Grid tabs are ephemeral;
+ * their document state in gridStore.ts survives tab close/reopen.
  *
  * The editor instance is keyed by tab id: each tab gets its own Monaco model
  * lifecycle, and the persisted contract (text + view state) is what survives.
@@ -18,6 +21,7 @@ import { en as t } from "../i18n/en";
 import { currentVariant } from "../theme/engine";
 import { useApp } from "../state/store";
 import SqlEditor from "./SqlEditor";
+import CrudGrid from "./CrudGrid";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
@@ -28,6 +32,7 @@ import {
   closeTab,
   flushAll,
   isEditorTab,
+  isGridTab,
   loadTabs,
   newTab,
   selectTab,
@@ -36,8 +41,16 @@ import {
   tabsFor,
   useEditorWorkspace,
   workspace,
+  type EditorTabState,
 } from "./workspace";
-import { Icon } from "../components/icons";
+import { Icon, kindIcon, type IconName } from "../components/icons";
+
+/** Per-kind tab glyph: grid tabs carry the table/view icon of their node (the
+ * first id segment is the literal kind); editor tabs get a code glyph. */
+function tabIconKind(tab: EditorTabState): IconName {
+  if (isGridTab(tab)) return kindIcon(tab.nodeId.split(":")[0]);
+  return "code";
+}
 
 /** Restore persisted view state and keep it recorded for autosave. */
 function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
@@ -137,6 +150,8 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const loadError = ws.loadError[connection.id] ?? null;
   const rs = runStateFor(connection.id);
   const canRun = active !== null && isEditorTab(active) && active.sqlText.trim().length > 0 && !rs.running;
+  // Grid tabs own their pane entirely — the results pane belongs to editor runs.
+  const gridActive = active !== null && isGridTab(active);
 
   return (
     <div className="nv-editor-workspace">
@@ -152,6 +167,9 @@ export default function EditorWorkspace({ connection }: { connection: Connection
             className={`nv-editor-tab${tab.id === activeId ? " active" : ""}`}
             onClick={() => selectTab(tab.id)}
           >
+            <span className="nv-tab-icon">
+              <Icon name={tabIconKind(tab)} size={14} />
+            </span>
             <span className="nv-tab-name">{tab.name}</span>
             {tab.dirty && (
               <span
@@ -251,6 +269,8 @@ export default function EditorWorkspace({ connection }: { connection: Connection
             });
           }}
         />
+      ) : active !== null && isGridTab(active) ? (
+        <CrudGrid connectionId={connection.id} nodeId={active.nodeId} />
       ) : !loading && tabs.length === 0 ? (
         <div className="nv-editor-empty">
           <h2>{t.editor.emptyTitle}</h2>
@@ -261,7 +281,7 @@ export default function EditorWorkspace({ connection }: { connection: Connection
         </div>
       ) : null}
 
-      {hasRunContent(connection.id) && <ResultsPane connection={connection} />}
+      {hasRunContent(connection.id) && !gridActive && <ResultsPane connection={connection} />}
     </div>
   );
 }
