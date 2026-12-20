@@ -26,6 +26,13 @@ tests + an adversarial pass, committed and pushed.
   action; UPDATE with original-value WHERE (0 rows affected = conflict
   payload), INSERT with untouched columns defaulted + `SCOPE_IDENTITY()`,
   DELETE by PK; `table_save` command; conflict/retry semantics tested.
+  Identity semantics (probed live on SQL Server 2025 Express): updating an
+  identity value via UPDATE is rejected by the server (Msg 8102 "Cannot
+  update identity column", even under `SET IDENTITY_INSERT ON`), so a changed
+  identity cell surfaces that server error verbatim; INSERT with an explicit
+  identity value requires `SET IDENTITY_INSERT [sch].[tbl] ON` … `OFF`
+  (session-scoped, not rolled back — send OFF even when the insert errors;
+  Msg 544 otherwise).
 - **Stage C — frontend store + grid tab** *(tasks 1–2, frontend)*
   api.ts wrappers (`tableOpen`/`tableSave`); dedicated Zustand edit-buffer
   store (dirty cells keyed by (row token, column), per-cell undo); CRUD grid
@@ -36,6 +43,14 @@ tests + an adversarial pass, committed and pushed.
   numeric, explicit null button, NVARCHAR(MAX) dialog); dirty indicators;
   insert/delete rows flagged and struck-through until saved; spreadsheet-like
   focus model.
+  Identity columns (live-verified against Navicat Premium 18): the column
+  header carries a distinct icon and cell values render normally; Navicat
+  allows identity cells to be edited by default and surfaces the server's
+  Msg 8102 verbatim on save. Navicator instead keeps identity cells read-only
+  by default with a silent no-op on edit attempts (no custom wording), plus an
+  "Allow identity editing" toggle (table-tab context menu, persisted per
+  table) that enables editing; when enabled, changed identity values are sent
+  in the UPDATE and server errors surface verbatim.
 - **Stage E — diff review + save flow** *(tasks 3, 6 frontend)*
   Review dialog listing pending changes with per-change toggles, commit or
   discard; conflict surfacing (reload / retry / force); read-only banners for
@@ -66,6 +81,9 @@ Task → stage map: 1→A,C · 2→C,D · 3→E · 4→B,E · 5→D · 6→A,E �
      `SCOPE_IDENTITY()`; new rows flagged visually until saved.
    - Deletes: `DELETE WHERE <pk>`; deleted rows shown struck-through until
      saved.
+   - Identity: a changed identity value in UPDATE draws server Msg 8102
+     verbatim (no IDENTITY_INSERT workaround exists for UPDATE); an explicit
+     identity value in INSERT is wrapped in `SET IDENTITY_INSERT ON/OFF`.
    - All in one transaction per save action.
 5. **Type-aware editors:** date picker for date/time types, boolean toggle
    for bit, numeric input for money/decimal (precision preserved), null via
@@ -81,7 +99,8 @@ Task → stage map: 1→A,C · 2→C,D · 3→E · 4→B,E · 5→D · 6→A,E �
   save, and verify identical data in SSMS/azuredatastudio.
 - Conflict detection: modify a row in another session → save reports the
   conflict instead of silently overwriting.
-- Insert + delete in the same save session works; identity columns handled.
+- Insert + delete in the same save session works; identity columns handled
+  (read-only by default, toggle enables editing, server errors verbatim).
 - No-PK table opens with a warning and full-column WHERE safety.
 
 ## Notes
