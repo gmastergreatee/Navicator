@@ -25,9 +25,9 @@ databases → schemas → objects with lazy loading and per-node refresh/copy
 actions; selecting a node opens the workspace detail pane (catalog metadata +
 lazy DDL viewer).*
 
-Further shots — connection manager, command palette, settings, the light
-theme variant and Minimal mode — are in the [README](../README.md#screenshots)
-and in [`screenshots/`](screenshots/).
+The full set of screenshots — node detail, generated DDL, connection
+manager, command palette, settings, the light theme variant and Minimal mode
+— is in the [screenshot gallery](gallery.md).
 
 ## Design principles
 

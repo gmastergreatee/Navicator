@@ -76,3 +76,8 @@ tabs, formatting, execution plans, pagination, export.
   a parameterized `FETCH` without an `OFFSET` clause fails (error 153).
 - The results grid component is shared with M4's CRUD grid — build it well
   (staged edits + diff-review land in M4; M3 ships read-only + copy/export).
+- **Visual acceptance pass:** stages A–F were gated programmatically only
+  (Rust/vitest/tsc/build). Before M4 close-out the milestone gets a live-app
+  visual pass against the local SQL Express instance: multi-batch run with
+  result tabs + messages, autocomplete against real schema, tab state across
+  window restart, cancel and error UX — plus a screenshot for the gallery.

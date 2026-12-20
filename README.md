@@ -21,43 +21,9 @@ visible. Borderless titlebar with window controls.
 procedures, columns, keys and foreign keys, with per-node refresh and copy
 actions. System objects are hidden by default (Settings → Schema).
 
-<img src="docs/screenshots/m2-node-detail.png" alt="Node detail pane" width="760">
-
-**Node detail** — selecting a table shows its catalog metadata (qualified
-name and columns with type, nullability, identity flags) and a lazy DDL
-viewer.
-
-<img src="docs/screenshots/m2-ddl.png" alt="Generated DDL" width="760">
-
-**Generated DDL** — `CREATE TABLE` composed in the driver from live
-introspection: exact types, defaults and PK/unique/FK constraints; copyable
-with one click.
-
-<img src="docs/screenshots/connection-manager.png" alt="Connection manager" width="760">
-
-**Connection manager** — one form for every connection setting: engine,
-host/instance/database, SQL or Windows authentication, encryption, transport
-(TCP / named pipe), query timeout and application name.
-
-<img src="docs/screenshots/command-palette.png" alt="Command palette" width="760">
-
-**Command palette** (`Ctrl+K`) — connections, modes, themes and actions are
-all searchable from one place.
-
-<img src="docs/screenshots/settings.png" alt="Settings panel" width="760">
-
-**Settings** — base themes, dark/light/system variant, density, motion level
-(Off / Normal / Extra Cool / Party time), saved layouts and per-window color
-overrides.
-
-<img src="docs/screenshots/light-theme.png" alt="Light theme variant" width="760">
-
-**Light variant** — the same layout rendered with the light theme variant.
-
-<img src="docs/screenshots/minimal-mode.png" alt="Minimal mode" width="760">
-
-**Minimal mode** — the sidebar collapses by default while the connection list
-stays one click away and the status bar remains visible.
+The full set — node detail, generated DDL, connection manager, command
+palette, settings, the light variant and Minimal mode — lives in the
+[screenshot gallery](docs/gallery.md).
 
 ## Why Navicator?
 
@@ -104,6 +70,7 @@ See [docs/architecture.md](docs/architecture.md) and
 | [docs/features/v1-scope.md](docs/features/v1-scope.md) | v1 scope with implementation approach per feature |
 | [docs/architecture.md](docs/architecture.md) | System design, commands, storage, security |
 | [docs/ui-design.md](docs/ui-design.md) | Design language, theming & customization |
+| [docs/gallery.md](docs/gallery.md) | Full screenshot gallery |
 
 ## Development
 

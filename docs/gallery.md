@@ -1,0 +1,60 @@
+# Screenshot Gallery
+
+All Navicator screenshots in one place, captured live on Windows against a
+real SQL Server instance. The [README](../README.md) keeps only the two hero
+shots; everything else lives here. Shots are refreshed as milestones land —
+see the [roadmap](roadmap.md) for what each milestone adds.
+
+## Shell & theming
+
+<img src="screenshots/main-window.png" alt="Navicator main window" width="720">
+
+**Main window** — Advanced mode: the connection list lives in the sidebar,
+selecting a connection shows its details, and the status bar is always
+visible. Borderless titlebar with window controls.
+
+<img src="screenshots/connection-manager.png" alt="Connection manager" width="720">
+
+**Connection manager** — one form for every connection setting: engine,
+host/instance/database, SQL or Windows authentication, encryption, transport
+(TCP / named pipe), query timeout and application name.
+
+<img src="screenshots/command-palette.png" alt="Command palette" width="720">
+
+**Command palette** (`Ctrl+K`) — connections, modes, themes and actions are
+all searchable from one place.
+
+<img src="screenshots/settings.png" alt="Settings panel" width="720">
+
+**Settings** — base themes, dark/light/system variant, density, motion level
+(Off / Normal / Extra Cool / Party time), saved layouts and per-window color
+overrides.
+
+<img src="screenshots/light-theme.png" alt="Light theme variant" width="720">
+
+**Light variant** — the same layout rendered with the light theme variant.
+
+<img src="screenshots/minimal-mode.png" alt="Minimal mode" width="720">
+
+**Minimal mode** — the sidebar collapses by default while the connection list
+stays one click away and the status bar remains visible.
+
+## Schema browser (M2)
+
+<img src="screenshots/m2-schema-tree.png" alt="Schema browser tree" width="720">
+
+**Schema browser** — lazy-loaded tree: databases, schemas, tables, views,
+procedures, columns, keys and foreign keys, with per-node refresh and copy
+actions. System objects are hidden by default (Settings → Schema).
+
+<img src="screenshots/m2-node-detail.png" alt="Node detail pane" width="720">
+
+**Node detail** — selecting a table shows its catalog metadata (qualified
+name and columns with type, nullability, identity flags) and a lazy DDL
+viewer.
+
+<img src="screenshots/m2-ddl.png" alt="Generated DDL" width="720">
+
+**Generated DDL** — `CREATE TABLE` composed in the driver from live
+introspection: exact types, defaults and PK/unique/FK constraints; copyable
+with one click.
