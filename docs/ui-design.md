@@ -45,8 +45,11 @@ manager, command palette, settings, the light theme variant and Minimal mode
 5. **Dark-first, light fully supported.** Dark, light, and system-follow modes,
    each with multiple base color themes; per-tab and per-window color and font
    overrides.
-6. **No modal storms.** Side panels, inline editors, and the command palette
-   replace nested dialogs wherever possible.
+6. **Deliberate chrome.** Side panels, inline editors, and the command palette
+   replace nested dialogs wherever possible — with one deliberate exception
+   (user directive, 2026-12-20): the connection manager (new/edit connection)
+   and Settings open as a large centered modal popup, Navicat-style, never a
+   side drawer. The rule against modal storms still governs everything else.
 7. **Nothing platform-specific in the UI.** Same layout and shortcuts on
    Windows and Linux (v1 targets); modifier keys resolve per platform.
 
@@ -98,7 +101,8 @@ Everything visible for heavy daily use.
   (right, collapsible) + persistent **status bar** (connection, timer, rows).
 - Editor toolbar with visible execution controls, format button, and result-set
   navigation.
-- Query history, snippets, and connection list accessible without the palette.
+- Query history, snippets, query log, and connection list accessible without
+  the palette.
 - Density: comfortable; all panels pinned and resizable.
 - Extra diagnostics available: execution plan, server messages, timing breakdown.
 
@@ -202,10 +206,18 @@ Light/dark and all custom themes are just different token values:
 
 - **Window → workspace.** One window can hold multiple **tabs**, each a
   document (SQL editor, table data grid, ER diagram — all tabs are documents).
-- **Panes** are collapsible and resizable; in Advanced mode panels can be
-  detached into separate windows (drag out), re-attached by dragging back.
+- **Every surface is a dockable window (M9, user directive 2026-12-20).**
+  Blender-style: each window carries an editor-type dropdown at its top-left —
+  picking a type turns that window into it (*Query Editor* hosts all query
+  tabs and its splits/tab-groups hold query editors only; *Connections* hosts
+  the connection list with name filtering). Dragging a window's edge or corner
+  outward splits it, so duplicate views are one gesture away. Only the menu bar
+  and status bar are fixed chrome. Panels stay collapsible and resizable
+  throughout — see [roadmap/m9-panel-docking.md](roadmap/m9-panel-docking.md).
 - **Tab bar**: compact, overflow scrolls; pinned tabs supported; each tab has
-  an unsaved-dot and an optional per-tab theme dot.
+  an unsaved-dot and an optional per-tab theme dot. Tab headers are SQUARE with
+  a polished Navicat-style look (user directive, 2026-12-20) — no rounded
+  corners; colors stay on-theme through the token system.
 - **Command palette** (Ctrl/⌘+K): fuzzy search over connections, schemas,
   tables, saved queries, history, modes, themes, and every command. The single
   most important navigation surface in Minimal mode.

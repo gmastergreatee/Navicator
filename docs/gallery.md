@@ -1,9 +1,12 @@
 # Screenshot Gallery
 
 All Navicator screenshots in one place, captured live on Windows against a
-real SQL Server instance. The [README](../README.md) keeps only the two hero
-shots; everything else lives here. Shots are refreshed as milestones land —
-see the [roadmap](roadmap.md) for what each milestone adds.
+real SQL Server instance. The [README](../README.md) keeps only the hero
+shots; everything else lives here. **Living policy:** every completed feature
+gets its screenshot here under its milestone section as it lands, and each
+milestone close-out adds/refreshes its section — so a new user can see exactly
+what Navicator does from these pages alone. See the [roadmap](roadmap.md) for
+what each milestone adds.
 
 ## Shell & theming
 

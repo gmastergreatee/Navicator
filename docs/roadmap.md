@@ -12,8 +12,9 @@ scope, implementation notes, and acceptance criteria.
 | M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | 🚧 in progress | — | by Dec 22, 2026 |
 | M5 | [ER diagrams](roadmap/m5-er-diagrams.md) | ⬜ planned | — | by Dec 24, 2026 |
 | M6 | [Import & export](roadmap/m6-import-export.md) | ⬜ planned | — | by Dec 27, 2026 |
-| M7 | [History & snippets](roadmap/m7-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
+| M7 | [History, snippets & query log](roadmap/m7-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
 | M8 | [Packaging & v1.0 release](roadmap/m8-release.md) | ⬜ planned | — | by Jan 4, 2027 |
+| M9 | [Panel docking & modular UI](roadmap/m9-panel-docking.md) | ⬜ planned | — | re-baseline (proposed before the v1.0 tag) |
 
 Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · ❌ not planned
 

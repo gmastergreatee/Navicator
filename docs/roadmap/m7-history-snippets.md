@@ -1,11 +1,16 @@
-# M7 — History & snippets
+# M7 — History, snippets & query log
 
-**Status:** ⬜ planned · **Depends on:** M1 (storage), M3 (execution hook) · **Blocks:** —
+**Status:** ⬜ planned · **Depends on:** M1 (storage), M3 (execution hook),
+M4 (grid save hooks) · **Blocks:** —
 
 ## Goal
 
 Query history that survives restarts and is searchable; a personal snippet
-library.
+library; and — user directive, 2026-12-20 — a **query log** showing EVERY
+statement Navicator sends: user-run scripts *and* app-internal queries, in a
+collapsible, categorized panel. Each logged statement also keeps a small
+**result snapshot** (size-capped preview; huge results keep only the snapshot)
+rendered in the UI's results-grid style.
 
 ## Tasks
 
@@ -21,7 +26,19 @@ library.
    into the active editor; tag filtering; search.
 4. **Snippet import/export:** JSON file (no secrets involved).
 5. **Privacy:** everything local; no history leaves the machine; settings to
-   disable history entirely or per-connection.
+   disable history entirely or per-connection. The query log is memory-only —
+   it never touches disk and clears on exit.
+6. **Query log recording:** an in-memory ring buffer capturing EVERY statement
+   the process sends — editor batches, grid CRUD saves, internal catalog /
+   completion / connection queries — each with timestamp, connection, database,
+   source category (`editor` / `grid` / `internal`), duration and outcome.
+7. **Result snapshots:** every log entry keeps a size-capped preview of its
+   result (first N rows within M bytes; cap configurable). Huge results store
+   only the snapshot, never the full payload. Snapshots render through the
+   existing results-grid component so a logged query is inspectable at a glance.
+8. **Query log UI:** collapsible panel — shown or hidden at the user's
+   discretion — grouped by source category, searchable, with a per-entry detail
+   view (SQL + result snapshot).
 
 ## Acceptance criteria
 
@@ -30,6 +47,10 @@ library.
 - Snippet CRUD + insert-at-cursor works; JSON export/import round-trips.
 - Prune setting honored (verified with a forced overflow test).
 - History-off setting records nothing.
+- Query log lists user-run AND internal statements under the right categories;
+  each entry's result snapshot renders in the grid UI; a forced huge-result
+  query stores only the capped snapshot (adversarial size test included).
+- Log panel hides/shows on demand and clears correctly.
 
 ## Notes
 

@@ -137,6 +137,7 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 | `diagram_graph(session, db)` | Tables + FK edges for the diagram (M6) |
 | `history_save/list/search/delete` | Query history (SQLite) (M3) |
 | `snippets_list/save/delete` | Snippet library (SQLite) (M4) |
+| `query_log_list/clear` | In-memory ring buffer of EVERY statement the process sends — editor batches, grid CRUD, internal catalog/completion/connection queries — each with timestamp, connection, database, source category (`editor`/`grid`/`internal`), duration and outcome, plus a size-capped **result snapshot** (preview rows only; huge results never store full payloads) that renders in the grid UI. Streamed via `query-log` events (M7) |
 | `modes_list/save/delete` | UI modes (Minimal/Advanced/custom) (SQLite) — **done (M1)** |
 | `settings_get/set/delete/list` | Theme, schemes, layout, fonts, prefs (SQLite) — **done (M1)** |
 | keyring | Password storage behind the `SecretStore` trait: `KeyringSecretStore` (OS credential store, probed at startup) with `FallbackSecretStore` over the file backend (M1; `os-keyring` feature marker until the crate is fetchable — retry log #5) |

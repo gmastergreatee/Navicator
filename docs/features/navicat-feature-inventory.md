@@ -65,7 +65,7 @@ have an explicit decision about it.
 | Code profiler (statement timing) | 🔜 v1.x | Client-side timing first |
 | Query builder (visual drag-and-drop) | ❌ | High effort, low daily value for us |
 | Code snippets | ✅ v1 | Local library, user-editable |
-| Query history | ✅ v1 | Stored locally, searchable |
+| Query history | ✅ v1 | Stored locally, searchable; plus a live query log of every statement Navicator sends, with capped result snapshots (beyond Navicat) |
 | Formatting SQL | 🔜 v1.x | `sqlformat-rs` or similar |
 | Auto-reconnect / session keepalive | ✅ v1 | Simple retry with user consent |
 
@@ -172,7 +172,7 @@ have an explicit decision about it.
 | Light mode | ✅ v1 | |
 | Customizable accent color / theme | ✅ v1 | Beyond Navicat (it offers fixed themes only) |
 | Customizable density (compact/comfortable) | ✅ v1 | |
-| Rearrangeable layout (panel positions) | ✅ v1 | Distinct from Navicat's fixed layout |
+| Rearrangeable layout (panel positions) | ✅ v1 | VS/Blender-style docking (M9): typed windows, edge-split duplicates, modes = fixed arrangements, last-layout restore |
 | Tabbed interface | ✅ v1 | |
 | Keyboard shortcuts | ✅ v1 | Sensible defaults; editable later |
 | Multi-language UI | 🔜 v1.x | i18n-ready strings from day one |

@@ -12,8 +12,9 @@ Start here. Everything is split into small, focused files.
   - [M4 — CRUD data grid](roadmap/m4-crud-grid.md)
   - [M5 — ER diagrams](roadmap/m5-er-diagrams.md)
   - [M6 — Import & export](roadmap/m6-import-export.md)
-  - [M7 — History & snippets](roadmap/m7-history-snippets.md)
+  - [M7 — History, snippets & query log](roadmap/m7-history-snippets.md)
   - [M8 — Packaging & release](roadmap/m8-release.md)
+  - [M9 — Panel docking & modular UI](roadmap/m9-panel-docking.md)
 - [Feature inventory](features/navicat-feature-inventory.md) — every known
   Navicat feature, mapped to v1 / v1.x / out of scope
 - [v1 scope](features/v1-scope.md) — implementation approach per v1 feature

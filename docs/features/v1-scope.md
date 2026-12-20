@@ -122,9 +122,10 @@ match the database; interactive navigation works.
 **Acceptance:** round-trip 1M-row CSV export/import within a few minutes;
 mixed types and quoted fields survive.
 
-## 7. Query history & snippets
+## 7. Query history, snippets & query log
 
-**Goal:** remember what I ran; save reusable queries.
+**Goal:** remember what I ran; save reusable queries; see everything the app
+sends to the server.
 
 **Approach:**
 - History: every execution recorded `{ connection, db, sql, started, duration,
@@ -132,10 +133,19 @@ mixed types and quoted fields survive.
   cap + prune setting.
 - Snippets: user library `{ title, sql, tags }`, CRUD UI, insert-at-cursor.
   Import/export snippets as JSON.
+- Query log (user directive, 2026-12-20): an in-memory ring buffer of EVERY
+  statement Navicator sends — user-run scripts AND app-internal queries —
+  categorized by source (`editor`/`grid`/`internal`) with timestamp,
+  connection, database, duration and outcome, plus a size-capped **result
+  snapshot** (preview rows only; huge results never store full payloads)
+  rendered through the results-grid component. Collapsible panel shown/hidden
+  at the user's discretion; memory-only — it never touches disk.
 - Nothing leaves the machine.
 
 **Acceptance:** history survives restart, searchable, re-run works; snippet
-CRUD works; both stored in the app SQLite DB.
+CRUD works; both stored in the app SQLite DB. Query log lists user-run AND
+internal statements under the right categories; each entry shows a capped
+result snapshot; a forced huge-result query stores only the snapshot.
 
 ## 8. Customizable UI (cross-cutting)
 
