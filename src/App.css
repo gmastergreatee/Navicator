@@ -2233,3 +2233,94 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   font-size: var(--nv-editor-size);
   white-space: pre;
 }
+
+/* --- M4 CRUD grid ---------------------------------------------------------- */
+
+/* Per-kind tab icon (grid tabs carry a table/view glyph). */
+.nv-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--nv-text-muted);
+}
+
+.nv-editor-tab.active .nv-tab-icon {
+  color: var(--nv-accent);
+}
+
+/* Grid toolbar: banners left, actions right. */
+.nv-crud-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--nv-border);
+  background: var(--nv-bg-raised);
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+
+.nv-crud-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nv-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-crud-banner.warn {
+  color: var(--nv-warning);
+}
+
+.nv-crud-spacer {
+  flex: 1 1 auto;
+}
+
+/* Key-column header glyph. */
+.nv-grid-th-key {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  color: var(--nv-accent);
+}
+
+/* Cell states (M4 Stage C): selected / dirty / deleted row / insert row. */
+.nv-grid-td.selected {
+  outline: 1px solid var(--nv-accent);
+  outline-offset: -1px;
+}
+
+.nv-grid-td.dirty {
+  background: color-mix(in srgb, var(--nv-accent) 18%, transparent);
+  font-weight: 600;
+}
+
+.nv-grid-row.deleted .nv-grid-td {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.nv-grid-row.insert .nv-grid-td {
+  background: color-mix(in srgb, var(--nv-accent) 8%, transparent);
+}
+
+/* Inline cell editor overlay (fills the cell). */
+.nv-grid-cell-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  border: 1px solid var(--nv-accent);
+  border-radius: 0;
+  background: var(--nv-editor-bg);
+  color: var(--nv-text);
+  font: inherit;
+  outline: none;
+}
+
+.nv-grid-td {
+  position: relative; /* anchor for the cell editor overlay */
+}
