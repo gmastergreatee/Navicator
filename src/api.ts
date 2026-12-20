@@ -282,6 +282,66 @@ export interface ResultPage {
   total_rows: number;
 }
 
+// --- M4: CRUD grid wire types (mirrors driver/types.rs) ----------------------
+
+/** Edit metadata for one column of a grid target. */
+export interface GridColumn {
+  name: string;
+  /** Engine-native type name, display only. */
+  type_tag: string;
+  nullable: boolean;
+  /** Engine generates the value on insert (identity/autoincrement). */
+  identity: boolean;
+  /** Derived from other columns — cannot be written directly. */
+  computed: boolean;
+  /** Engine default expression verbatim, or null when none. UI hint only. */
+  default: string | null;
+}
+
+export interface GridMeta {
+  /** Columns in engine order — the same order SELECT * returns. */
+  columns: GridColumn[];
+  /** Indices into `columns` forming the row key, in key order. Empty when no
+   *  key exists (rows are not addressable by a subset of columns). */
+  key_columns: number[];
+  /** Engine-provided reason the target cannot be edited as-is; null when
+   *  editing is allowed subject to per-column flags. */
+  read_only_reason: string | null;
+}
+
+/** One page of grid rows plus what the UI needs to render it honestly. */
+export interface GridPageData {
+  columns: ColumnMeta[];
+  /** Rows of JSON values, one inner array per row, in column order. */
+  rows: unknown[][];
+  /** Total row count when known; null = unknown (UI hides the count). */
+  total_rows: number | null;
+  /** Display-only caveat for this page; null when nothing to warn about. */
+  warning: string | null;
+}
+
+export interface GridOpenResult {
+  meta: GridMeta;
+  page: GridPageData;
+}
+
+/** Cell pairs are `[name, value]` arrays (serde_json has no preserve_order —
+ *  order lives in the array). Values follow serde_json scalars: binary as hex
+ *  string, numeric as full-precision string. */
+export type GridChange =
+  | { op: "update"; original: [string, unknown][]; changed: [string, unknown][] }
+  | { op: "insert"; cells: [string, unknown][] }
+  | { op: "delete"; original: [string, unknown][] };
+
+export interface GridSaveResult {
+  /** True when every change committed; false = a conflict rolled back ALL. */
+  committed: boolean;
+  /** 0-based indices into the request's changes array that conflicted. */
+  conflict_indices: number[];
+  /** Identity values for inserted rows, paired with their change index. */
+  inserted_ids: [number, unknown][];
+}
+
 // --- M3 Stage C: editor tab persistence (mirrors storage/db.rs) ------------
 
 /** Monaco cursor position. Lines/columns are 1-based; stored verbatim. */
@@ -389,4 +449,29 @@ export async function editorTabSave(request: SaveEditorTabRequest): Promise<Edit
 /** Delete one tab. Idempotent — unknown ids are a no-op. */
 export async function editorTabDelete(id: string): Promise<void> {
   await invoke<void>("editor_tab_delete", { id });
+}
+
+// --- M4 commands -------------------------------------------------------------
+
+/** Open (or reuse) the pooled session for `id` and return edit metadata plus
+ *  one page of rows for a table/view node. Runs on the BROWSE pool. */
+export async function tableOpen(
+  id: string,
+  node: string,
+  offset: number,
+  limit: number,
+): Promise<GridOpenResult> {
+  return invoke<GridOpenResult>("table_open", { id, node, offset, limit });
+}
+
+/** Apply pending grid edits in ONE transaction. Any conflict rolls back every
+ *  change; the result reports bare change indices (UI offers reload/retry/
+ *  force). `force` relaxes the conflict check to key-only WHERE conditions. */
+export async function tableSave(
+  id: string,
+  node: string,
+  changes: GridChange[],
+  force?: boolean,
+): Promise<GridSaveResult> {
+  return invoke<GridSaveResult>("table_save", { id, node, changes, force });
 }
