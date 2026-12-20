@@ -20,7 +20,8 @@ be retyped, split (mirrored), merged into composites, moved, or floated at will.
 ## Tasks
 
 1. **Docking engine:** panel registry (id, title, component), dock zones
-   (left / right / bottom / center) with tab-grouping, drag-and-drop re-dock,
+   (top / bottom / left / right / center — all four edges plus the central
+   well) with tab-grouping, drag-and-drop re-dock,
    undock → floating panel inside the app window, re-dock by dragging back.
    Drop targets (user directive 2026-12-20): a CENTER drop merges both panels
    into one tabbed composite — tabs named after the window types ("Connections",
@@ -72,12 +73,12 @@ be retyped, split (mirrored), merged into composites, moved, or floated at will.
 
 ## Acceptance criteria
 
-- Drag the Connections panel left → right → center → top and back; retype it via
-  its dropdown; split a panel from its corner into a mirror with independent
-  view state; merge two panels by center-drop into a composite whose temporary
-  type appears in every panel's dropdown and disappears when its last reference
-  closes; the arrangement survives restart exactly as left (mode-based OR custom,
-  saved or unsaved).
+- Drag the Connections panel to every edge zone (top / bottom / left / right)
+  and the center, then back; retype it via its dropdown; split a panel from its
+  corner into a mirror with independent view state; merge two panels by
+  center-drop into a composite whose temporary type appears in every panel's
+  dropdown and disappears when its last reference closes; the arrangement
+  survives restart exactly as left (mode-based OR custom, saved or unsaved).
 - Only the menu bar + status bar stay fixed in every mode/arrangement.
 - Selecting each mode rebuilds its fixed placement+type arrangement; editing it
   yields an unsaved custom layout that a "save to mode" flow can persist.
