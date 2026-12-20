@@ -58,7 +58,7 @@ are fixed with regression tests that pin the exact SQL:
 Both fixes are covered by an env-gated live round-trip test
 (`live_browse_and_ddl_round_trip`, `NAVIGATOR_LIVE_HOST` required) that
 walks root → schemas → objects → children → DDL against a real engine; it
-passed against TestDb over named pipes with Windows auth.
+passed against a user database over named pipes with Windows auth.
 
 Acceptance criteria:
 
