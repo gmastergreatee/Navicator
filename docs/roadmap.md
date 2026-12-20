@@ -10,11 +10,11 @@ scope, implementation notes, and acceptance criteria.
 | M2 | [Schema browser](roadmap/m2-schema-browser.md) | ✅ done | 2026-12-18 | Jan 2027 |
 | M3 | [SQL editor & results grid](roadmap/m3-sql-editor.md) | ✅ done | 2026-12-20 | Feb 2027 |
 | M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | 🚧 in progress | — | by Dec 22, 2026 |
-| M5 | [ER diagrams](roadmap/m5-er-diagrams.md) | ⬜ planned | — | by Dec 24, 2026 |
-| M6 | [Import & export](roadmap/m6-import-export.md) | ⬜ planned | — | by Dec 27, 2026 |
-| M7 | [History, snippets & query log](roadmap/m7-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
-| M8 | [Packaging & v1.0 release](roadmap/m8-release.md) | ⬜ planned | — | by Jan 4, 2027 |
-| M9 | [Panel docking & modular UI](roadmap/m9-panel-docking.md) | ⬜ planned | — | re-baseline (proposed before the v1.0 tag) |
+| M5 | [Panel docking & modular UI](roadmap/m5-panel-docking.md) | ⬜ planned | — | by Dec 24, 2026 |
+| M6 | [ER diagrams](roadmap/m6-er-diagrams.md) | ⬜ planned | — | by Dec 24, 2026 |
+| M7 | [Import & export](roadmap/m7-import-export.md) | ⬜ planned | — | by Dec 27, 2026 |
+| M8 | [History, snippets & query log](roadmap/m8-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
+| M9 | [Packaging & v1.0 release](roadmap/m9-release.md) | ⬜ planned | — | by Jan 4, 2027 |
 
 Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · ❌ not planned
 
@@ -22,7 +22,7 @@ Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · 
 > per month; actual pace has been about one per day — M0–M3 all shipped Dec 17–20
 > with every gate green, and even the largest milestone (M3, six stages) took two
 > days. Targets above are day-level, set at observed velocity: two days for large
-> milestones, one for smaller ones, plus slack for live-verification passes. M8
+> milestones, one for smaller ones, plus slack for live-verification passes. M9
 > keeps the most slack because release work depends on clean-machine performance
 > re-verification and Linux artifacts built through CI (no unix host locally),
 > which do not compress as well as feature work. Best-effort, not commitments.
@@ -34,10 +34,10 @@ Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · 
    pivot before building UI on top of it.
 2. **M1–M3** deliver the core loop: connect → browse → query. This is 80% of
    daily value.
-3. **M4–M5** are the "beat Navicat" features: painless grid editing and a fast
-   ER viewer.
-4. **M6–M7** round out workflows (data movement, saved work).
-5. **M8** ships it.
+3. **M4–M6** are the "beat Navicat" stretch: painless grid editing (M4),
+   Blender/VS-style docking (M5), and a fast ER viewer (M6).
+4. **M7–M8** round out workflows (data movement, saved work).
+5. **M9** ships it.
 
 ## v1.1+ (after v1.0)
 

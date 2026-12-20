@@ -132,12 +132,12 @@ Typed Tauri commands; everything serializable, no leaked driver types:
 | `completion_context(connection, database?)` | Autocomplete metadata: databases when no database is given, otherwise schemas + objects + table/view columns; runs on the pooled browse session (opened on demand), timeout discards it per M0 policy — **done (M3)** |
 | `table_open(session, node, page)` | Grid data + edit metadata (PK, nullability, defaults) (M4) |
 | `table_save(session, changes)` | Transactional diff-save with conflict check (M4) |
-| `csv_export(rows, opts, path)` | Streaming CSV writer (M5) |
-| `csv_import(session, node, path, mapping)` | Chunked insert with progress events (M5) |
+| `csv_export(rows, opts, path)` | Streaming CSV writer (M7) |
+| `csv_import(session, node, path, mapping)` | Chunked insert with progress events (M7) |
 | `diagram_graph(session, db)` | Tables + FK edges for the diagram (M6) |
 | `history_save/list/search/delete` | Query history (SQLite) (M3) |
 | `snippets_list/save/delete` | Snippet library (SQLite) (M4) |
-| `query_log_list/clear` | In-memory ring buffer of EVERY statement the process sends — editor batches, grid CRUD, internal catalog/completion/connection queries — each with timestamp, connection, database, source category (`editor`/`grid`/`internal`), duration and outcome, plus a size-capped **result snapshot** (preview rows only; huge results never store full payloads) that renders in the grid UI. Streamed via `query-log` events (M7) |
+| `query_log_list/clear` | In-memory ring buffer of EVERY statement the process sends — editor batches, grid CRUD, internal catalog/completion/connection queries — each with timestamp, connection, database, source category (`editor`/`grid`/`internal`), duration and outcome, plus a size-capped **result snapshot** (preview rows only; huge results never store full payloads) that renders in the grid UI. Streamed via `query-log` events (M8) |
 | `modes_list/save/delete` | UI modes (Minimal/Advanced/custom) (SQLite) — **done (M1)** |
 | `settings_get/set/delete/list` | Theme, schemes, layout, fonts, prefs (SQLite) — **done (M1)** |
 | keyring | Password storage behind the `SecretStore` trait: `KeyringSecretStore` (OS credential store, probed at startup) with `FallbackSecretStore` over the file backend (M1; `os-keyring` feature marker until the crate is fetchable — retry log #5) |

@@ -1,6 +1,6 @@
 # M2 — Schema browser
 
-**Status:** ✅ done · **Depends on:** M1 · **Blocks:** M3–M5
+**Status:** ✅ done · **Depends on:** M1 · **Blocks:** M3–M4, M6–M7
 
 ## Implementation notes (2026-12-18)
 
@@ -107,5 +107,5 @@ keys, and FKs in a lazy-loaded tree.
 
 ## Notes
 
-- This milestone produces the metadata that M4 (CRUD grid) and M5 (ER
+- This milestone produces the metadata that M4 (CRUD grid) and M6 (ER
   diagrams) consume — design the `TreeNode`/metadata shapes with them in mind.

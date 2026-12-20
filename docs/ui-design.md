@@ -206,7 +206,7 @@ Light/dark and all custom themes are just different token values:
 
 - **Window → workspace.** One window can hold multiple **tabs**, each a
   document (SQL editor, table data grid, ER diagram — all tabs are documents).
-- **Every surface is a dockable window (M9, user directive 2026-12-20).** Each
+- **Every surface is a dockable window (M5, user directive 2026-12-20).** Each
   window type (Connections, Query Editors, Results, …) is a distinct kind of
   window. Every panel carries a Blender-style type dropdown at its top-left
   listing all window types; picking a type converts that panel in place.
@@ -216,7 +216,7 @@ Light/dark and all custom themes are just different token values:
   drop performs a directional split instead. Composite panels register a
   temporary custom type in the dropdown collection, removed when its last
   reference closes. Only the menu bar and status bar are fixed chrome — see
-  [roadmap/m9-panel-docking.md](roadmap/m9-panel-docking.md). Panels stay
+  [roadmap/m5-panel-docking.md](roadmap/m5-panel-docking.md). Panels stay
   collapsible and resizable throughout.
 - **Tab bar**: compact, overflow scrolls; pinned tabs supported; each tab has
   an unsaved-dot and an optional per-tab theme dot. Tab headers are SQUARE with
@@ -270,7 +270,7 @@ DataGrip/TablePlus-grade intelligence, in a Tauri webview.
 - **Persistence**: every tab auto-saves its text, cursor, selection, and
   scroll position (debounced) into the SQLite store; restoring a window
   reopens tabs exactly.
-- **History**: per-connection query history (M7) with re-run, copy, and
+- **History**: per-connection query history (M8) with re-run, copy, and
   "open in new tab"; statement-level history extracted by splitting on
   batch separators.
 
@@ -288,7 +288,7 @@ DataGrip/TablePlus-grade intelligence, in a Tauri webview.
   color-coded (numbers right-aligned, dates, GUIDs, booleans with toggles).
 - **Copy** selection as CSV / TSV / JSON / Markdown table / SQL INSERT;
   **paste** from clipboard into the grid.
-- **Export** result set to CSV/JSON/SQL file (M6) and **import** via the
+- **Export** result set to CSV/JSON/SQL file (M7) and **import** via the
   native bulk-copy path (M0 verifies `bulk_insert` throughput).
 - Aggregation bar: sum/avg/min/max/count over selected cells (status area).
 - Row details: click a row → side panel with all columns, editable (the
@@ -320,13 +320,13 @@ then `> OK` / `> Query Time`. Navicator keeps the same information architecture
 (GO batches, not per-statement editor tabs) and visual language — see
 "Legal separation from Navicat (trade dress)".
 
-Planned beyond Stage D (M4/M6): column resize/reorder/sort/hide/pin, staged
+Planned beyond Stage D (M4/M7): column resize/reorder/sort/hide/pin, staged
 cell editing with diff review, copy-as formats, aggregation bar, row-details
 sidebar, Summary tab.
 
 ### Editor quality-of-life
 
-- SQL snippets with `${cursor}` placeholders (M7); snippet library per
+- SQL snippets with `${cursor}` placeholders (M8); snippet library per
   connection and global.
 - Comment toggling, line duplication, case-toggle for keywords (settings).
 - "Copy as" for any selection: as SQL, as CSV, as JSON, as Markdown.

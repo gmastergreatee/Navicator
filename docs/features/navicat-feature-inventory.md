@@ -172,7 +172,7 @@ have an explicit decision about it.
 | Light mode | ✅ v1 | |
 | Customizable accent color / theme | ✅ v1 | Beyond Navicat (it offers fixed themes only) |
 | Customizable density (compact/comfortable) | ✅ v1 | |
-| Rearrangeable layout (panel positions) | ✅ v1 | VS/Blender-style docking (M9): typed windows, edge-split duplicates, modes = fixed arrangements, last-layout restore |
+| Rearrangeable layout (panel positions) | ✅ v1 | VS/Blender-style docking (M5): typed windows, edge-split duplicates, modes = fixed arrangements, last-layout restore |
 | Tabbed interface | ✅ v1 | |
 | Keyboard shortcuts | ✅ v1 | Sensible defaults; editable later |
 | Multi-language UI | 🔜 v1.x | i18n-ready strings from day one |

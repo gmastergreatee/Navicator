@@ -111,7 +111,7 @@ Performance targets vs. measurement (architecture.md):
    toggle (SSMS-parity) wired to these options.
 
 10. **Bulk copy is 10.4x faster than chunked parameterized inserts**
-    (63k vs. 6k rows/s here). M4/M6 should use `bulk_insert` (BulkLoad) for
+    (63k vs. 6k rows/s here). M4/M7 should use `bulk_insert` (BulkLoad) for
     large imports; keep chunked parameterized inserts only for small edits.
 
 11. **Named pipes work and are the local workaround.** `--pipe` derives
@@ -141,7 +141,7 @@ Unit tests: 39/39 pass. `cargo clippy --example spike -- -D warnings`: clean.
   credentials exist. Acceptance criterion allows "documented as unavailable
   with workaround" (integrated auth is the primary local path).
 - **Linux** build/test not run (environment constraint); no platform-specific
-  code paths in core logic. Verify in CI or on a Linux box before M8.
+  code paths in core logic. Verify in CI or on a Linux box before M9.
 - **Pagination WARN** (~355ms avg vs 300ms target) is a debug-build artifact
   under OS memory pressure with a 512 MB server-memory cap; re-measure in
   release builds during M3.

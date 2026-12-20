@@ -1,6 +1,6 @@
 # M0 — Driver spike (tiberius)
 
-**Status:** ✅ complete (PASS, 12/12 checks — see [`docs/spike-results.md`](../spike-results.md)) · **Depends on:** nothing · **Blocks:** M1–M8
+**Status:** ✅ complete (PASS, 12/12 checks — see [`docs/spike-results.md`](../spike-results.md)) · **Depends on:** nothing · **Blocks:** M1–M4, M6–M9
 
 ## Goal
 

@@ -1,4 +1,4 @@
-# M7 — History, snippets & query log
+# M8 — History, snippets & query log
 
 **Status:** ⬜ planned · **Depends on:** M1 (storage), M3 (execution hook),
 M4 (grid save hooks) · **Blocks:** —

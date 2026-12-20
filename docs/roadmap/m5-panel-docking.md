@@ -1,6 +1,6 @@
-# M9 — Panel docking & modular windows
+# M5 — Panel docking & modular windows
 
-**Status:** ⬜ planned · **Depends on:** M1 (shell), M4–M7 panels exist to dock
+**Status:** ⬜ planned · **Depends on:** M1 (shell), M2–M4 panels (tree, editor, results, grid) exist to dock
 · **Blocks:** —
 
 > User directives (2026-12-20, clarified same day): every window-like surface is
@@ -68,7 +68,7 @@ be retyped, split (mirrored), merged into composites, moved, or floated at will.
 6. **Session restore:** persist the live arrangement on exit (and periodically
    as a safety net); startup restores EXACTLY the last-used layout — whether it
    came from one of the three modes or a custom saved/unsaved arrangement.
-7. **Query log panel** (built in M7) docks like any other window — bottom by
+7. **Query log panel** (built in M8) docks like any other window — bottom by
    default, collapsible/hidden/shown at the user's discretion.
 
 ## Acceptance criteria

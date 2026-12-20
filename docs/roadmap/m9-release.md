@@ -1,6 +1,6 @@
-# M8 — Packaging & v1.0 release
+# M9 — Packaging & v1.0 release
 
-**Status:** ⬜ planned · **Depends on:** M1–M7 · **Blocks:** —
+**Status:** ⬜ planned · **Depends on:** M1–M8 · **Blocks:** —
 
 ## Goal
 

@@ -1,4 +1,4 @@
-# M5 — ER diagrams
+# M6 — ER diagrams
 
 **Status:** ⬜ planned · **Depends on:** M2 (FK/column metadata) · **Blocks:** —
 

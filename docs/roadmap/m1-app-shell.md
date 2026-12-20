@@ -1,6 +1,6 @@
 # M1 — App shell & connection manager
 
-**Status:** ✅ complete (accepted 2026-12-18) · **Depends on:** M0 · **Blocks:** M2–M7
+**Status:** ✅ complete (accepted 2026-12-18) · **Depends on:** M0 · **Blocks:** M2–M9
 
 ## Close-out (2026-12-18)
 
