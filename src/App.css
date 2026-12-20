@@ -723,7 +723,8 @@ html[data-motion="off"] *::after {
   max-width: 180px;
   border: 1px solid var(--nv-border);
   border-bottom: none;
-  border-radius: 6px 6px 0 0;
+  /* Square tab headers — Navicat-style polish (user directive, 2026-12-20). */
+  border-radius: 0;
   background: var(--nv-bg-sunken);
   color: var(--nv-text-muted);
   font-size: 12px;
@@ -1456,6 +1457,32 @@ html[data-motion="off"] *::after {
   padding-top: 12vh;
 }
 
+/* Centered modal popups (user directive, 2026-12-20): the connection manager
+   and Settings open as a large centered card — Navicat-style — never a side
+   drawer. The "no modal storms" principle still governs every other surface. */
+
+.nv-modal-overlay {
+  align-items: center;
+  justify-content: center;
+}
+
+.nv-modal-card {
+  width: 760px;
+  max-width: 94vw;
+  max-height: 86vh;
+  background: var(--nv-bg-raised);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 18px 54px color-mix(in srgb, var(--nv-bg-sunken) 62%, transparent);
+  animation: nv-pop-in var(--nv-motion-slow) var(--nv-motion-ease);
+}
+
+.nv-modal-card.wide {
+  width: 980px;
+}
+
 /* About dialog: centered small modal. No exit phase in M1 (the three main
    overlays carry the two-phase close machinery). */
 
@@ -1950,6 +1977,10 @@ html[data-density="comfortable"] {
   animation-name: nv-spring-in;
 }
 
+.nv-modal-card[data-enter="party"] {
+  animation-name: nv-pop-spring;
+}
+
 .nv-palette[data-enter="party"] {
   animation-name: nv-pop-spring;
 }
@@ -1983,7 +2014,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
    party section, so the exit rules win every tie against entrance and
    party rules. Specificity is stacked the same way: `.nv-overlay[...]`
    (0,2,0) beats the base entrance (0,1,0); `.nv-overlay[data-closing]
-   .nv-slide-over` (0,3,0) beats the party swap (0,2,0).
+   .nv-slide-over` / `.nv-modal-card` (0,3,0) beat the party swap (0,2,0).
 
    The overlay root carries the scrim fade-out; its OWN animationend is
    what unmounts the element (components/overlay-motion.ts, target check),
@@ -2024,6 +2055,17 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   }
 }
 
+@keyframes nv-modal-out {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+}
+
 .nv-overlay[data-closing] {
   animation: nv-fade-out var(--nv-motion-duration) ease-in forwards;
   pointer-events: none;
@@ -2035,6 +2077,10 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 
 .nv-overlay[data-closing] .nv-palette {
   animation: nv-palette-out var(--nv-motion-duration) var(--nv-motion-ease) forwards;
+}
+
+.nv-overlay[data-closing] .nv-modal-card {
+  animation: nv-modal-out var(--nv-motion-duration) var(--nv-motion-ease) forwards;
 }
 
 /* --- M2: schema tree ------------------------------------------------------ */

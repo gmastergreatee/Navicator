@@ -1,6 +1,9 @@
 /**
- * Connection manager: a slide-over panel (no modal storms) holding the full
- * engine form. M1 ships the SQL Server form end to end — host/port/instance,
+ * Connection manager: a large centered modal popup (user directive,
+ * 2026-12-20) holding the full engine form. Dialogs for Settings and
+ * connection management are deliberate; the no-modal-storms principle still
+ * governs every other surface. M1 ships the SQL Server form end to end —
+ * host/port/instance,
  * auth mode, TLS group, transport, timeouts, color tag, note — plus Test
  * (unsaved config), Save, and Delete-with-confirm.
  */
@@ -203,13 +206,13 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
 
   return (
     <div
-      className="nv-overlay"
+      className="nv-overlay nv-modal-overlay"
       data-closing={state.managerClosing ? "" : undefined}
       onClick={requestClose}
       onAnimationEnd={onAnimationEnd}
     >
       <div
-        className="nv-slide-over"
+        className="nv-modal-card"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"

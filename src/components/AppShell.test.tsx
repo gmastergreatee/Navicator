@@ -389,15 +389,15 @@ describe("AppShell overlays", () => {
   it("overlays mount only while their open flag is true, and unmount when cleared", () => {
     resetStore({ managerOpen: true, paletteOpen: true, settingsOpen: true, aboutOpen: true });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-slide-over:not(.wide)")).not.toBeNull(); // manager
+    expect(view.container.querySelector(".nv-modal-card:not(.wide)")).not.toBeNull(); // manager
     expect(view.container.querySelector(".palette-overlay")).not.toBeNull();
-    expect(view.container.querySelector(".nv-slide-over.wide")).not.toBeNull(); // settings
+    expect(view.container.querySelector(".nv-modal-card.wide")).not.toBeNull(); // settings
     expect(view.container.querySelector(".about-overlay")).not.toBeNull();
 
     act(() => {
       store.set({ managerOpen: false, paletteOpen: false, settingsOpen: false, aboutOpen: false });
     });
-    expect(view.container.querySelector(".nv-slide-over")).toBeNull();
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull();
     expect(view.container.querySelector(".palette-overlay")).toBeNull();
     expect(view.container.querySelector(".about-overlay")).toBeNull();
   });
@@ -406,7 +406,7 @@ describe("AppShell overlays", () => {
     resetStore({ aboutOpen: true, managerOpen: true, managerClosing: true });
     const view = render(<AppShell />);
     // managerOpen stays true while closing — the element must NOT unmount.
-    expect(view.container.querySelector(".nv-slide-over:not(.wide)")).not.toBeNull();
+    expect(view.container.querySelector(".nv-modal-card:not(.wide)")).not.toBeNull();
   });
 });
 
@@ -533,7 +533,7 @@ describe("AppShell titlebar adversarial cases", () => {
     });
     expect(store.getState().managerOpen).toBe(true);
     expect(store.getState().paletteOpen).toBe(true);
-    expect(view.container.querySelector(".nv-slide-over:not(.wide)")).not.toBeNull();
+    expect(view.container.querySelector(".nv-modal-card:not(.wide)")).not.toBeNull();
   });
 
   it("resize events flip the maximize control live without a remount", async () => {

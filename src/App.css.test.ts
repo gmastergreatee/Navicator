@@ -32,7 +32,7 @@ const ENTRANCE_KEYFRAMES = [
   "nv-spring-in",
   "nv-pop-spring",
 ];
-const EXIT_KEYFRAMES = ["nv-fade-out", "nv-slide-out", "nv-palette-out"];
+const EXIT_KEYFRAMES = ["nv-fade-out", "nv-slide-out", "nv-palette-out", "nv-modal-out"];
 const SPRING_EASE = "cubic-bezier\\(0\\.34,\\s*1\\.56,\\s*0\\.64,\\s*1\\)";
 
 /**
@@ -158,7 +158,7 @@ describe("App.css: motion levels", () => {
 });
 
 describe("App.css: keyframes and shorthands", () => {
-  it("the keyframe set is exactly ten entrances plus three exits, no duplicates", () => {
+  it("the keyframe set is exactly ten entrances plus four exits, no duplicates", () => {
     const names = [...stripped.matchAll(/@keyframes\s+([\w-]+)\s*\{/g)].map((m) => m[1]);
     expect(names).toHaveLength(ENTRANCE_KEYFRAMES.length + EXIT_KEYFRAMES.length);
     expect(new Set(names)).toEqual(new Set([...ENTRANCE_KEYFRAMES, ...EXIT_KEYFRAMES]));
@@ -169,7 +169,9 @@ describe("App.css: keyframes and shorthands", () => {
     const declarations = [...stripped.matchAll(/(?<![-\w])animation:\s*([^;}]+);/g)].map(
       (m) => m[1].trim(),
     );
-    expect(declarations).toHaveLength(15);
+    // Entrance/exit shorthands across every overlay surface, including the
+    // modal popup pair (card entrance + card exit).
+    expect(declarations).toHaveLength(17);
     for (const declaration of declarations) {
       const [name, duration] = declaration.split(/\s+/);
       expect([...ENTRANCE_KEYFRAMES, ...EXIT_KEYFRAMES]).toContain(name);
@@ -205,19 +207,29 @@ describe("App.css: keyframes and shorthands", () => {
     expect(ruleBlock(stripped, "\n.nv-slide-over {")).toMatch(
       /animation:\s*nv-slide-in\s+var\(--nv-motion-slow\)/,
     );
+    expect(ruleBlock(stripped, "\n.nv-modal-card {")).toMatch(
+      /animation:\s*nv-pop-in\s+var\(--nv-motion-slow\)/,
+    );
     expect(ruleBlock(stripped, "\n.nv-palette {")).toMatch(
       /animation:\s*nv-palette-in\s+var\(--nv-motion-slow\)/,
     );
   });
+
+  it("modal popups center their card instead of docking to a side", () => {
+    const overlay = ruleBlock(stripped, "\n.nv-modal-overlay {");
+    expect(overlay).toMatch(/align-items:\s*center;/);
+    expect(overlay).toMatch(/justify-content:\s*center;/);
+  });
 });
 
 describe("App.css: party swaps and exit phase", () => {
-  it("exactly four animation-name overrides exist, all gated on data-enter=\"party\"", () => {
+  it("exactly five animation-name overrides exist, all gated on data-enter=\"party\"", () => {
     const rules = [...stripped.matchAll(/([^{}]+)\{\s*animation-name:\s*([\w-]+);\s*\}/g)];
-    expect(rules).toHaveLength(4);
+    expect(rules).toHaveLength(5);
     const swaps = rules.map((m) => [m[1].trim().replace(/\s+/g, " "), m[2]]);
     expect(swaps).toEqual([
       ['.nv-slide-over[data-enter="party"]', "nv-spring-in"],
+      ['.nv-modal-card[data-enter="party"]', "nv-pop-spring"],
       ['.nv-palette[data-enter="party"]', "nv-pop-spring"],
       ['.nv-about-card[data-enter="party"]', "nv-pop-spring"],
       ['.nv-welcome[data-enter="party"] > *', "nv-pop-spring"],
@@ -236,12 +248,15 @@ describe("App.css: party swaps and exit phase", () => {
     );
   });
 
-  it("slide-over and palette exit with their own keyframes, forwards", () => {
+  it("slide-over, palette and modal-card exit with their own keyframes, forwards", () => {
     expect(stripped).toMatch(
       /\.nv-overlay\[data-closing\]\s+\.nv-slide-over\s*\{\s*animation:\s*nv-slide-out\s+var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\)\s+forwards;\s*\}/,
     );
     expect(stripped).toMatch(
       /\.nv-overlay\[data-closing\]\s+\.nv-palette\s*\{\s*animation:\s*nv-palette-out\s+var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\)\s+forwards;\s*\}/,
+    );
+    expect(stripped).toMatch(
+      /\.nv-overlay\[data-closing\]\s+\.nv-modal-card\s*\{\s*animation:\s*nv-modal-out\s+var\(--nv-motion-duration\)\s+var\(--nv-motion-ease\)\s+forwards;\s*\}/,
     );
   });
 

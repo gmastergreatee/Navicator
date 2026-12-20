@@ -56,13 +56,13 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="nv-overlay"
+      className="nv-overlay nv-modal-overlay"
       data-closing={state.settingsClosing ? "" : undefined}
       onClick={requestClose}
       onAnimationEnd={onAnimationEnd}
     >
       <div
-        className="nv-slide-over wide"
+        className="nv-modal-card wide"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
