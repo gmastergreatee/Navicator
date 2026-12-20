@@ -5,8 +5,9 @@
  * - ARIA: flat `<ul role="tree">` of `<li role="treeitem">` rows with
  *   aria-level / aria-expanded (container kinds only) / aria-selected;
  *   loading and error surfaces are NON-treeitem pseudo-rows.
- * - Mouse: row click selects; double-click toggles; the caret toggles AND
- *   selects; action buttons stop propagation (they never select).
+ * - Mouse: row click selects; double-click opens a table/view's grid tab or
+ *   toggles other containers; the caret toggles AND selects; action buttons
+ *   stop propagation (they never select).
  * - Keyboard: ↑/↓ move focus, → expand-or-first-child, ← collapse-or-parent,
  *   Enter selects, Space toggles-if-children-else-selects.
  * - Roving tabindex: the selected row owns tabIndex 0, otherwise the first
@@ -19,9 +20,10 @@
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Tree from "./Tree";
 import { store, type AppState } from "../state/store";
+import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary, TreeNode } from "../api";
@@ -173,6 +175,10 @@ async function flush(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
 }
+
+beforeEach(() => {
+  resetWorkspace();
+});
 
 afterEach(() => {
   cleanup();
@@ -360,6 +366,101 @@ describe("Tree — mouse interaction", () => {
       fireEvent.doubleClick(row);
     });
     expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(false);
+  });
+
+  // --- double-click opens grid tabs (M4 Stage C) -------------------------------
+
+  /** DB expanded with a table and a view underneath; TABLE pre-selected. */
+  function seedExpanded(): void {
+    seedRoot([DB], {
+      selectedNode: TABLE,
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [TABLE, VIEW] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+  }
+
+  it("double-clicking a table opens its grid tab and switches to the workspace", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "Users"));
+    });
+
+    // selectConnection cleared the node selection (NodeDetail → workspace).
+    expect(store.getState().selectedNode).toBeNull();
+    expect(store.getState().selectedConnectionId).toBe("c1");
+
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    const tab = tabs[0];
+    expect(isGridTab(tab)).toBe(true);
+    if (!isGridTab(tab)) return;
+    expect(tab.connectionId).toBe("c1");
+    expect(tab.nodeId).toBe("table:db_test:dbo:Users");
+    expect(tab.name).toBe("Users");
+    expect(workspace.getState().activeByConnection["c1"]).toBe(tab.id);
+  });
+
+  it("double-clicking a view opens its grid tab too", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "v_users"));
+    });
+
+    expect(store.getState().selectedNode).toBeNull();
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    const tab = tabs[0];
+    expect(isGridTab(tab)).toBe(true);
+    if (!isGridTab(tab)) return;
+    expect(tab.nodeId).toBe("view:db_test:dbo:v_users");
+    expect(tab.name).toBe("v_users");
+  });
+
+  it("re-opening the same node activates the existing tab instead of duplicating", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "Users"));
+    });
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "Users"));
+    });
+
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1);
+  });
+
+  it("double-clicking a table does NOT toggle its expansion", () => {
+    seedExpanded(); // TABLE has children (columns) but is collapsed.
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "Users"));
+    });
+
+    expect(store.getState().trees["c1"].expanded["table:db_test:dbo:Users"]).toBeUndefined();
+  });
+
+  it("double-clicking the database node still toggles and opens no grid tab", () => {
+    seedRoot(); // DB only, collapsed.
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(rowByLabel(view.container, "db_test"));
+    });
+
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(0);
   });
 
   it("action buttons stop propagation — they never select the row", () => {

@@ -6,7 +6,9 @@
  *
  * Keyboard contract: ↑/↓ move focus, → expand-or-first-child, ←
  * collapse-or-parent, Enter selects, Space toggles-if-children-else-selects.
- * Mouse: click selects, double-click toggles, the caret toggles AND selects.
+ * Mouse: click selects, double-click opens a table/view's grid tab (and
+ * switches to the workspace) or toggles other containers, the caret toggles
+ * AND selects.
  *
  * Pseudo-rows (non-treeitem `<li>`s) surface per-parent loading and
  * error+retry WITHOUT evicting cached children: a failed refresh keeps the
@@ -19,10 +21,12 @@ import { en as t } from "../i18n/en";
 import {
   refreshConnection,
   refreshNode,
+  selectConnection,
   selectNode,
   toggleNode,
   useApp,
 } from "../state/store";
+import { openGridTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
 import { Icon, kindIcon } from "./icons";
 
@@ -206,7 +210,15 @@ export default function Tree({ connId }: { connId: string }) {
             style={{ paddingLeft: `${(row.level - 1) * 16}px` }}
             onClick={() => selectNode(node)}
             onDoubleClick={() => {
-              if (node.has_children) toggleNode(connId, node);
+              if (node.kind === "table" || node.kind === "view") {
+                // Open the target's grid tab and switch to it. selectConnection
+                // clears selectedNode so AppShell renders the workspace, which
+                // hosts grid tabs. Re-opening the same node just activates.
+                selectConnection(connId);
+                openGridTab(connId, node.id, node.label);
+              } else if (node.has_children) {
+                toggleNode(connId, node);
+              }
             }}
             onKeyDown={(e) => onRowKeyDown(e, row, rows.indexOf(row))}
           >
