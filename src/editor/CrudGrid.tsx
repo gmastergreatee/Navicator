@@ -1,0 +1,610 @@
+/**
+ * CRUD data grid (M4 Stage C, docs/roadmap/m4-crud-grid.md).
+ *
+ * Virtualized editable grid over gridStore documents: windowed rendering
+ * reuses ResultGrid's math (ROW_HEIGHT / visibleRange / cellDisplay), pages
+ * are fetched on demand through the store (generation-aware dedupe), and the
+ * edit buffer lives in gridStore.ts so closing/reopening the tab preserves
+ * unsaved edits.
+ *
+ * Stage C interaction model (Stage D adds type-aware editors + the identity
+ * toggle; Stage E adds diff review + conflict UI):
+ * - Click selects a cell; double-click (or Enter/F2) starts an inline edit.
+ * - Enter commits, Escape cancels, clicking away commits via blur.
+ * - Ctrl+Z undoes the focused cell's last edit (stack semantics live in the store).
+ * - Delete marks/unmarks the focused row for deletion (struck-through until
+ *   saved); on an insert row it removes the row instead.
+ * - Read-only gating: meta.read_only_reason, computed columns and identity
+ *   columns are not editable (the identity toggle lands in Stage D).
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type UIEvent,
+} from "react";
+import type { GridColumn, GridMeta } from "../api";
+import { en as t } from "../i18n/en";
+import { Icon } from "../components/icons";
+import { HEADER_HEIGHT, ROW_HEIGHT, cellDisplay, visibleRange } from "./ResultGrid";
+import {
+  addInsertRow,
+  cellValue,
+  coerceForColumn,
+  docKey,
+  ensurePage,
+  gridStore,
+  GRID_PAGE_SIZE,
+  hasPendingChanges,
+  isDirtyCell,
+  openDoc,
+  reloadDoc,
+  removeInsertRow,
+  rowToken,
+  saveDoc,
+  setCellEdit,
+  setDocUiState,
+  setInsertCell,
+  toggleRowDeleted,
+  undoCellEdit,
+  useGridStore,
+  type GridDoc,
+} from "./gridStore";
+
+/** Fallback viewport height before the container is measured (jsdom: 0). */
+const FALLBACK_VIEWPORT = 320;
+
+/** Selection-token prefix for insert rows (they are not loaded rows). */
+export const INSERT_TOKEN_PREFIX = "insert:";
+
+/** One entry of the keyboard navigation order: loaded rows in page order,
+ *  then insert rows. `rowIndex` is the absolute render index (used to keep a
+ *  moved selection inside the viewport). */
+interface NavEntry {
+  token: string;
+  kind: "existing" | "insert";
+  rowIndex: number;
+}
+
+/** Current value of one existing cell: top of the edit stack, else loaded. */
+function currentValue(doc: GridDoc, token: string, colIndex: number): unknown {
+  if (doc.meta === null) return null;
+  for (const [offset, rows] of doc.pages) {
+    for (let ri = 0; ri < rows.length; ri += 1) {
+      if (rowToken(doc.meta, offset, ri, rows[ri]) !== token) continue;
+      const edit = doc.edits.get(token)?.get(colIndex);
+      return cellValue(rows[ri][colIndex] ?? null, edit);
+    }
+  }
+  return null;
+}
+
+/** Keyboard navigation order: every loaded row (page order), then inserts.
+ *  `loadedEnd` is the absolute index just past the last loaded row — insert
+ *  rows render after it. */
+function navEntries(doc: GridDoc, loadedEnd: number): NavEntry[] {
+  const entries: NavEntry[] = [];
+  if (doc.meta !== null) {
+    for (const offset of [...doc.pages.keys()].sort((a, b) => a - b)) {
+      const rows = doc.pages.get(offset);
+      if (rows === undefined) continue;
+      for (let ri = 0; ri < rows.length; ri += 1) {
+        entries.push({ token: rowToken(doc.meta, offset, ri, rows[ri]), kind: "existing", rowIndex: offset + ri });
+      }
+    }
+  }
+  for (let i = 0; i < doc.inserts.length; i += 1) {
+    entries.push({ token: `${INSERT_TOKEN_PREFIX}${i}`, kind: "insert", rowIndex: loadedEnd + i });
+  }
+  return entries;
+}
+
+/** Absolute index just past the last loaded row. Prefers the server count;
+ *  degrades to the deepest covered page window when totalRows is null. */
+function loadedEndFor(doc: GridDoc): number {
+  if (doc.totalRows !== null) return doc.totalRows;
+  let end = 0;
+  for (const [offset, rows] of doc.pages) end = Math.max(end, offset + rows.length);
+  return end;
+}
+
+/** Fresh doc read — event handlers never trust a stale render closure. */
+function docAt(key: string): GridDoc | undefined {
+  return gridStore.getState().docs[key];
+}
+
+/** Is this column editable in the current document? Read-only targets,
+ *  computed columns and identity columns are not (the identity toggle lands
+ *  in Stage D). Unknown indices (schema drift) are never editable. */
+function columnEditable(meta: GridMeta, colIndex: number): boolean {
+  if (meta.read_only_reason !== null) return false;
+  const col = meta.columns[colIndex];
+  if (col === undefined) return false;
+  return !col.computed && !col.identity;
+}
+
+/** Draft text for one cell: the current value without the NULL ghost. */
+function draftFor(doc: GridDoc, token: string | null, colIndex: number): string {
+  if (token === null) return "";
+  let value: unknown = null;
+  if (token.startsWith(INSERT_TOKEN_PREFIX)) {
+    const index = Number(token.slice(INSERT_TOKEN_PREFIX.length));
+    value = doc.inserts[index]?.[colIndex];
+  } else {
+    value = currentValue(doc, token, colIndex);
+  }
+  if (value === null || value === undefined) return "";
+  return cellDisplay(value).text;
+}
+
+/** Resolve the slice to render for one absolute row index. `token: null` /
+ *  `row: null` mark a window that has not been fetched yet — empty cells,
+ *  never fake NULLs (same contract as ResultGrid). */
+type RowSlice =
+  | { kind: "existing"; token: string | null; row: unknown[] | null }
+  | { kind: "insert"; index: number };
+
+function resolveRow(doc: GridDoc, rowIndex: number, loadedEnd: number): RowSlice {
+  if (rowIndex >= loadedEnd) return { kind: "insert", index: rowIndex - loadedEnd };
+  const meta = doc.meta;
+  if (meta === null) return { kind: "existing", token: null, row: null };
+  const off = Math.floor(rowIndex / GRID_PAGE_SIZE) * GRID_PAGE_SIZE;
+  const rows = doc.pages.get(off);
+  if (rows === undefined) return { kind: "existing", token: null, row: null };
+  const ri = rowIndex - off;
+  const row = rows[ri];
+  if (row === undefined) return { kind: "existing", token: null, row: null };
+  return { kind: "existing", token: rowToken(meta, off, ri, row), row };
+}
+
+/** Map a committed draft string to the wire value for one column. Empty text
+ *  on a nullable column means NULL (spreadsheet convention); bit columns get
+ *  their boolean coercion; everything else passes through verbatim — the
+ *  backend binds via type precedence (Stage B probe-verified). */
+function commitValue(raw: string, col: GridColumn): unknown {
+  const coerced = coerceForColumn(raw, col.type_tag);
+  if (coerced === "" && col.nullable) return null;
+  return coerced;
+}
+
+// --- component -------------------------------------------------------------------
+
+export interface CrudGridProps {
+  connectionId: string;
+  nodeId: string;
+}
+
+/** CRUD grid tab content. Persistent state (rows, edits, selection, draft)
+ *  lives in gridStore keyed by connection+node — closing and reopening the
+ *  tab keeps unsaved work. Scroll position is component-local. */
+export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
+  const store = useGridStore();
+  const doc = store.docs[docKey(connectionId, nodeId)];
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
+  useEffect(() => {
+    void openDoc(connectionId, nodeId);
+  }, [connectionId, nodeId]);
+
+  // Measure the real viewport once rows exist (jsdom keeps it at 0; the
+  // fallback stands in until the first scroll refines it — ResultGrid pattern).
+  const hasMeta = doc !== undefined && doc.meta !== null;
+  useEffect(() => {
+    if (!hasMeta) return;
+    const el = scrollRef.current;
+    if (el !== null && el.clientHeight > HEADER_HEIGHT) {
+      setViewportHeight(el.clientHeight - HEADER_HEIGHT);
+    }
+  }, [hasMeta]);
+
+  // --- edit lifecycle --------------------------------------------------------------
+
+  const selectCell = useCallback(
+    (rowToken: string, colIndex: number): void => {
+      setDocUiState(connectionId, nodeId, { selectedCell: { rowToken, colIndex } });
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Start editing one cell: select it and seed the draft from its current
+   *  value. Gated by column editability (read-only targets, computed and
+   *  identity columns). Setting the selection here is required — the overlay
+   *  renders only for the selected cell. */
+  const startEdit = useCallback(
+    (rowToken: string, colIndex: number): void => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      if (!columnEditable(fresh.meta, colIndex)) return;
+      setDocUiState(connectionId, nodeId, {
+        selectedCell: { rowToken, colIndex },
+        draftText: draftFor(fresh, rowToken, colIndex),
+      });
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Commit the draft to the selected cell. Race-free: reads FRESH state and
+   *  no-ops when the draft is already gone (Enter→commit→unmount→blur chain). */
+  const commitDraft = useCallback((): void => {
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined || fresh.meta === null || fresh.draftText === null) return;
+    const sel = fresh.selectedCell;
+    if (sel === null) {
+      setDocUiState(connectionId, nodeId, { draftText: null });
+      return;
+    }
+    const col = fresh.meta.columns[sel.colIndex];
+    if (col === undefined || !columnEditable(fresh.meta, sel.colIndex)) {
+      setDocUiState(connectionId, nodeId, { draftText: null });
+      return;
+    }
+    const value = commitValue(fresh.draftText, col);
+    if (sel.rowToken.startsWith(INSERT_TOKEN_PREFIX)) {
+      setInsertCell(
+        connectionId,
+        nodeId,
+        Number(sel.rowToken.slice(INSERT_TOKEN_PREFIX.length)),
+        sel.colIndex,
+        value,
+      );
+    } else {
+      setCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex, value);
+    }
+    setDocUiState(connectionId, nodeId, { draftText: null });
+  }, [connectionId, nodeId]);
+
+  /** Cancel the draft (Escape). The subsequent blur sees a null draft and no-ops. */
+  const cancelDraft = useCallback((): void => {
+    setDocUiState(connectionId, nodeId, { draftText: null });
+  }, [connectionId, nodeId]);
+
+  // --- toolbar actions --------------------------------------------------------------
+
+  const onSave = useCallback((): void => {
+    void saveDoc(connectionId, nodeId);
+  }, [connectionId, nodeId]);
+
+  const onReload = useCallback((): void => {
+    void reloadDoc(connectionId, nodeId);
+  }, [connectionId, nodeId]);
+
+  /** Append an insert row, scroll to it and select its first editable column. */
+  const onAddRow = useCallback((): void => {
+    const index = addInsertRow(connectionId, nodeId);
+    if (index === null) return;
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined || fresh.meta === null) return;
+    let col = 0;
+    for (let ci = 0; ci < fresh.meta.columns.length; ci += 1) {
+      if (columnEditable(fresh.meta, ci)) {
+        col = ci;
+        break;
+      }
+    }
+    setDocUiState(connectionId, nodeId, {
+      selectedCell: { rowToken: `${INSERT_TOKEN_PREFIX}${index}`, colIndex: col },
+    });
+    const el = scrollRef.current;
+    if (el !== null) {
+      // Scroll to the bottom so the new row is visible (the browser clamps).
+      el.scrollTop = (loadedEndFor(fresh) + fresh.inserts.length) * ROW_HEIGHT;
+      setScrollTop(el.scrollTop);
+    }
+  }, [connectionId, nodeId]);
+
+  // --- scroll -----------------------------------------------------------------------
+
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>): void => {
+      const el = e.currentTarget;
+      setScrollTop(el.scrollTop);
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      const totalRendered = loadedEndFor(fresh) + fresh.inserts.length;
+      if (totalRendered === 0) return;
+      const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
+      const { start, end } = visibleRange(el.scrollTop, viewport, totalRendered);
+      // Fetch every missing PAGE_SIZE window covering the visible range. The
+      // store dedupes cached/in-flight windows and drops stale generations.
+      for (
+        let off = Math.floor(start / GRID_PAGE_SIZE) * GRID_PAGE_SIZE;
+        off < end;
+        off += GRID_PAGE_SIZE
+      ) {
+        if (!fresh.pages.has(off)) void ensurePage(connectionId, nodeId, off);
+      }
+    },
+    [connectionId, nodeId],
+  );
+
+  // --- keyboard -----------------------------------------------------------------------
+
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>): void => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      // While editing the input owns the keys (it stops propagation); this is
+      // a belt-and-braces guard so container keys never fight the draft.
+      if (fresh.draftText !== null) return;
+      const meta = fresh.meta;
+      if (meta.columns.length === 0) return;
+      const entries = navEntries(fresh, loadedEndFor(fresh));
+      if (entries.length === 0) return;
+
+      const sel = fresh.selectedCell;
+      const idx = sel === null ? -1 : entries.findIndex((en) => en.token === sel.rowToken);
+      const curIdx = idx === -1 ? 0 : idx;
+      const curCol = idx !== -1 && sel !== null ? sel.colIndex : 0;
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        const next = entries[Math.min(entries.length - 1, Math.max(0, curIdx + delta))];
+        // Spreadsheet convention: vertical moves keep the column (clamped for
+        // schema drift); horizontal moves stay on this row.
+        const col = Math.min(meta.columns.length - 1, Math.max(0, curCol));
+        setDocUiState(connectionId, nodeId, { selectedCell: { rowToken: next.token, colIndex: col } });
+        return;
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const delta = e.key === "ArrowRight" ? 1 : -1;
+        const col = Math.min(meta.columns.length - 1, Math.max(0, curCol + delta));
+        setDocUiState(connectionId, nodeId, { selectedCell: { rowToken: entries[curIdx].token, colIndex: col } });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "F2") {
+        e.preventDefault();
+        selectCell(entries[curIdx].token, curCol);
+        startEdit(entries[curIdx].token, curCol);
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        if (sel === null) return;
+        if (sel.rowToken.startsWith(INSERT_TOKEN_PREFIX)) {
+          removeInsertRow(connectionId, nodeId, Number(sel.rowToken.slice(INSERT_TOKEN_PREFIX.length)));
+          setDocUiState(connectionId, nodeId, { selectedCell: null });
+        } else {
+          toggleRowDeleted(connectionId, nodeId, sel.rowToken);
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        if (sel === null) return;
+        undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
+      }
+    },
+    [connectionId, nodeId, selectCell, startEdit],
+  );
+
+  // --- render -------------------------------------------------------------------------
+
+  if (doc === undefined || (doc.meta === null && doc.loadError === null)) {
+    return <div className="nv-grid-note">{t.grid.loadingRows}</div>;
+  }
+  if (doc.meta === null) {
+    // loadError is set here — surface it with a retry (openDoc re-attempts).
+    return (
+      <div className="nv-grid-error">
+        <Icon name="alert" size={12} /> {doc.loadError}{" "}
+        <button type="button" className="nv-btn sm" onClick={() => void openDoc(connectionId, nodeId)}>
+          {t.grid.retry}
+        </button>
+      </div>
+    );
+  }
+
+  const meta = doc.meta;
+  const loadedEnd = loadedEndFor(doc);
+  const totalRendered = loadedEnd + doc.inserts.length;
+  const { start, end } = visibleRange(scrollTop, viewportHeight, totalRendered);
+  const template = `repeat(${Math.max(1, meta.columns.length)}, minmax(120px, 1fr))`;
+  const keySet = new Set(meta.key_columns);
+  const editable = meta.read_only_reason === null;
+  const pending = hasPendingChanges(doc);
+  const sel = doc.selectedCell;
+
+  /** Click selects; clicking the already-selected cell starts editing. Reads
+   *  FRESH state (the closure's `sel` can be stale) and ignores clicks inside
+   *  its own overlay — those bubble up from the input and must not re-seed the
+   *  draft mid-edit. */
+  const handleCellClick = (token: string, ci: number): void => {
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined) return;
+    const selFresh = fresh.selectedCell;
+    const same = selFresh !== null && selFresh.rowToken === token && selFresh.colIndex === ci;
+    if (same && fresh.draftText !== null) return; // click inside the live overlay
+    selectCell(token, ci);
+    if (same) startEdit(token, ci);
+  };
+
+  /** The inline editor overlay for the cell being edited. Enter commits,
+   *  Escape cancels, blur commits — all race-free via fresh-state reads. */
+  const draftInput = (): ReactNode => (
+    <input
+      className="nv-grid-cell-input"
+      autoFocus
+      value={doc.draftText ?? ""}
+      onChange={(ev) => setDocUiState(connectionId, nodeId, { draftText: ev.target.value })}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          commitDraft();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          cancelDraft();
+        }
+      }}
+      onBlur={() => commitDraft()}
+    />
+  );
+
+  /** One cell of an existing row: NULL ghost, numeric alignment, dirty and
+   *  selected states, or the edit overlay. */
+  const existingCell = (token: string, row: unknown[], ci: number): ReactNode => {
+    const col = meta.columns[ci];
+    if (col === undefined) return <div key={ci} className="nv-grid-td" />; // schema drift
+    const edit = doc.edits.get(token)?.get(ci);
+    const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
+    const editing = selected && doc.draftText !== null;
+    // Show the CURRENT value (top of the edit stack), not the stale loaded one.
+    const display = cellDisplay(cellValue(row[ci] ?? null, edit));
+    const cls = `nv-grid-td${selected ? " selected" : ""}${isDirtyCell(edit) ? " dirty" : ""}`;
+    return (
+      <div
+        key={ci}
+        className={`${cls}${display.numeric && !editing ? " num" : ""}`}
+        title={col.name}
+        onClick={() => handleCellClick(token, ci)}
+        onDoubleClick={() => startEdit(token, ci)}
+      >
+        {editing
+          ? draftInput()
+          : display.isNull
+            ? <span className="nv-null">{t.editor.nullValue}</span>
+            : display.text}
+      </div>
+    );
+  };
+
+  /** One cell of an insert row: untouched cells are empty (they take their
+   *  defaults on save), edited ones show their value. */
+  const insertCell = (index: number, ci: number): ReactNode => {
+    const col = meta.columns[ci];
+    if (col === undefined) return <div key={ci} className="nv-grid-td" />; // schema drift
+    const token = `${INSERT_TOKEN_PREFIX}${index}`;
+    const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
+    const editing = selected && doc.draftText !== null;
+    const value = doc.inserts[index]?.[ci];
+    const display =
+      value === undefined ? { text: "", isNull: false, numeric: false } : cellDisplay(value);
+    const cls = `nv-grid-td${selected ? " selected" : ""}`;
+    return (
+      <div
+        key={ci}
+        className={`${cls}${display.numeric && !editing ? " num" : ""}`}
+        title={col.name}
+        onClick={() => handleCellClick(token, ci)}
+        onDoubleClick={() => startEdit(token, ci)}
+      >
+        {editing ? draftInput() : display.text}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="nv-crud-toolbar">
+        {meta.read_only_reason !== null && (
+          <span className="nv-crud-banner">
+            {t.grid.readOnly.replace("{reason}", meta.read_only_reason)}
+          </span>
+        )}
+        {doc.warning !== null && <span className="nv-crud-banner warn">{doc.warning}</span>}
+        {doc.saveError !== null && <span className="nv-crud-banner warn">{doc.saveError}</span>}
+        {doc.lastResult !== null && !doc.lastResult.committed && (
+          <span className="nv-crud-banner warn">
+            {t.grid.conflicts.replace("{n}", String(doc.lastResult.conflict_indices.length))}
+          </span>
+        )}
+        <span className="nv-crud-spacer" />
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.saveTitle}
+          disabled={!pending || doc.saving}
+          onClick={onSave}
+        >
+          {t.grid.save}
+        </button>
+        <button type="button" className="nv-btn sm" title={t.grid.reloadTitle} onClick={onReload}>
+          {t.grid.reload}
+        </button>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.addRowTitle}
+          disabled={!editable || doc.saving}
+          onClick={onAddRow}
+        >
+          {t.grid.addRow}
+        </button>
+      </div>
+      <div className="nv-result-grid" ref={scrollRef} onScroll={onScroll} onKeyDown={onKeyDown}>
+        <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
+          {meta.columns.map((col, ci) => (
+            <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
+              {keySet.has(ci) && (
+                <span className="nv-grid-th-key">
+                  <Icon name="key" size={12} />
+                </span>
+              )}
+              {col.name}
+            </div>
+          ))}
+        </div>
+        {totalRendered === 0 ? (
+          <div className="nv-grid-note">{t.editor.noRows}</div>
+        ) : (
+          <div className="nv-grid-canvas" style={{ height: totalRendered * ROW_HEIGHT }}>
+            {Array.from({ length: Math.max(0, end - start) }, (_, i) => {
+              const rowIndex = start + i;
+              const slice = resolveRow(doc, rowIndex, loadedEnd);
+              if (slice.kind === "insert") {
+                return (
+                  <div
+                    key={rowIndex}
+                    className="nv-grid-row insert"
+                    title={t.grid.removeInsertHint}
+                    style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                  >
+                    {meta.columns.map((_col, ci) => insertCell(slice.index, ci))}
+                  </div>
+                );
+              }
+              if (slice.row === null || slice.token === null) {
+                // Unfetched window — empty cells, never fake NULLs.
+                return (
+                  <div
+                    key={rowIndex}
+                    className="nv-grid-row"
+                    style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                  >
+                    {meta.columns.map((col) => (
+                      <div key={col.name} className="nv-grid-td" />
+                    ))}
+                  </div>
+                );
+              }
+              const deleted = doc.deleted.has(slice.token);
+              // Destructure before the closure: property narrowings do not
+              // survive into callbacks, const locals do.
+              const token = slice.token;
+              const row = slice.row;
+              return (
+                <div
+                  key={rowIndex}
+                  className={`nv-grid-row${deleted ? " deleted" : ""}`}
+                  title={t.grid.deleteRowHint}
+                  style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                >
+                  {meta.columns.map((_col, ci) => existingCell(token, row, ci))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
