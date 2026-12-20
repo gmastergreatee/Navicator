@@ -206,14 +206,18 @@ Light/dark and all custom themes are just different token values:
 
 - **Window → workspace.** One window can hold multiple **tabs**, each a
   document (SQL editor, table data grid, ER diagram — all tabs are documents).
-- **Every surface is a dockable window (M9, user directive 2026-12-20).**
-  Blender-style: each window carries an editor-type dropdown at its top-left —
-  picking a type turns that window into it (*Query Editor* hosts all query
-  tabs and its splits/tab-groups hold query editors only; *Connections* hosts
-  the connection list with name filtering). Dragging a window's edge or corner
-  outward splits it, so duplicate views are one gesture away. Only the menu bar
-  and status bar are fixed chrome. Panels stay collapsible and resizable
-  throughout — see [roadmap/m9-panel-docking.md](roadmap/m9-panel-docking.md).
+- **Every surface is a dockable window (M9, user directive 2026-12-20).** Each
+  window type (Connections, Query Editors, Results, …) is a distinct kind of
+  window. Every panel carries a Blender-style type dropdown at its top-left
+  listing all window types; picking a type converts that panel in place.
+  Splitting a panel's edge/corner mirrors the same live window with independent
+  per-viewport view state (Blender-style); dropping a window on another panel's
+  center merges both into one tabbed composite panel (VS-style), and an edge
+  drop performs a directional split instead. Composite panels register a
+  temporary custom type in the dropdown collection, removed when its last
+  reference closes. Only the menu bar and status bar are fixed chrome — see
+  [roadmap/m9-panel-docking.md](roadmap/m9-panel-docking.md). Panels stay
+  collapsible and resizable throughout.
 - **Tab bar**: compact, overflow scrolls; pinned tabs supported; each tab has
   an unsaved-dot and an optional per-tab theme dot. Tab headers are SQUARE with
   a polished Navicat-style look (user directive, 2026-12-20) — no rounded

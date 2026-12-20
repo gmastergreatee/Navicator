@@ -3,45 +3,61 @@
 **Status:** ⬜ planned · **Depends on:** M1 (shell), M4–M7 panels exist to dock
 · **Blocks:** —
 
-> User directives (2026-12-20): every window-like surface in Navicator is a
-> panel, Visual-Studio/Blender-style — draggable anywhere, dockable into zones,
-> floatable, splittable. Only the menu bar and status bar are fixed chrome.
-> Each window carries a Blender-style type dropdown at its top-left; dragging a
-> window's edge/corner outward splits it (duplicate views). Placement and types
-> are FIXED per mode (Minimal / Normal / Advanced); user edits create a custom
-> layout they may or may not save. Startup restores the LAST-used arrangement —
-> mode-based or custom, saved or unsaved.
+> User directives (2026-12-20, clarified same day): every window-like surface is
+> a panel; each type (Connections, Query Editors, Results, …) is a distinct kind
+> of window. Only the menu bar and status bar are fixed chrome. Placement AND
+> types are FIXED per mode (Minimal / Normal / Advanced); user edits create
+> custom layouts they may or may not save. Startup restores the LAST-used
+> arrangement — mode-based or custom, saved or unsaved. Goal: the best of both
+> worlds — Blender-style splits plus Visual-Studio-style tabbed panels.
 
 ## Goal
 
 Replace the fixed-pane layout with a docking system: users arrange the app the
-way they think, every mode is a persisted fixed arrangement, and any window can
-be retyped, split, duplicated, moved, or floated at will.
+way they think, every mode is a persisted fixed arrangement, and any panel can
+be retyped, split (mirrored), merged into composites, moved, or floated at will.
 
 ## Tasks
 
 1. **Docking engine:** panel registry (id, title, component), dock zones
    (left / right / bottom / center) with tab-grouping, drag-and-drop re-dock,
    undock → floating panel inside the app window, re-dock by dragging back.
-   Layout state is a pure reducer over (panel id → zone / tab group / float +
-   order), unit-tested without a DOM.
+   Drop targets (user directive 2026-12-20): a CENTER drop merges both panels
+   into one tabbed composite — tabs named after the window types ("Connections",
+   "Query Editor"), each tab keeping its content intact (a Query Editor tab
+   still holds its query tabs inside). An EDGE drop (not center) performs a
+   directional split instead, VS-style: dropping "Query Editor" on the lower
+   edge of "Connections" yields Connections top / Query Editor bottom. CORNER
+   drops split like Blender. Layout state is a pure reducer over (panel id →
+   zone / tab group / float + order), unit-tested without a DOM.
 2. **Fixed chrome:** menu bar + status bar only (plus the borderless titlebar
    caption buttons, which are frame chrome, not a UI bar). Every toolbar/pane
    becomes a registered panel; nothing else is pinned.
-3. **Window types + Blender-style dropdown:** every window header carries a
-   type dropdown at its top-left; selecting a type converts that window in
-   place. Initial types:
-   - **Query Editor** — hosts ALL query tabs; vertical/horizontal splits and
-     tab groups inside a Query Editor window hold query editors only.
-   - **Connections** — the connection list plus name filtering (Navicat-style).
-   - Schema tree, node inspector, query log, and future panels register as
-     types too; Settings and the connection manager stay modal popups
-     (dialogs, not windows — user directive).
-4. **Edge/corner split → duplicate views:** dragging a window's edge or corner
-   outward splits it into two adjacent windows (the Blender gesture); each half
-   gets its own type dropdown and can be re-docked, merged, or floated. Opening
-   a second view of the same data (e.g. two grids on different tables) is a
-   first-class operation.
+3. **Window types + panel dropdown (Blender converter):** every panel carries a
+   type dropdown at its top-left listing ALL window types — a fixed collection
+   of Navicator's window kinds; selecting a type converts that panel in place.
+   Initial types:
+    - **Query Editor** — hosts query tabs; splits/tab groups inside hold query
+      editors only.
+    - **Connections** — connection list plus name filtering (Navicat-style).
+    - Results, schema tree, node inspector, query log, and future panels
+      register as types too; Settings and the connection manager stay modal
+      popups (dialogs, not windows — user directive).
+   Composite custom types: a panel hosting multiple windows tabbed together is
+   a composite; it registers a temporary custom type named after its tabs (e.g.
+   "Connections, Query Editor") into the global collection, so another panel can
+   convert to it and create a mirror of the composite. Lifecycle (user directive
+   2026-12-20): while any panel references the composite type it stays in the
+   collection; when the last reference is closed/removed, the composite type is
+   simply dropped from the collection.
+4. **Split → mirror of the same live window:** dragging a panel's edge or corner
+   outward splits it (the Blender gesture); the new adjacent panel is a MIRROR
+   of the same live window, but view state is independent per viewport —
+   mirrored Results panels scroll and select different cells independently; a
+   mirrored Query Editor with the same query tab open behaves like VSCode's
+   split (editing the document reflects in both places). Each half keeps its own
+   type dropdown and can be re-docked, merged, or floated.
+
 5. **Modes = fixed arrangements:** Minimal / Normal / Advanced store placement
    AND window types; selecting a mode builds exactly that arrangement. Any user
    change produces a custom layout — unsaved by default; the user decides
@@ -56,18 +72,23 @@ be retyped, split, duplicated, moved, or floated at will.
 
 ## Acceptance criteria
 
-- Drag the Connections window left → right → center → top and back; retype it
-  via its dropdown; split a window from its corner into two duplicates; the
-  arrangement survives restart exactly as left (mode-based OR custom, saved or
-  unsaved).
+- Drag the Connections panel left → right → center → top and back; retype it via
+  its dropdown; split a panel from its corner into a mirror with independent
+  view state; merge two panels by center-drop into a composite whose temporary
+  type appears in every panel's dropdown and disappears when its last reference
+  closes; the arrangement survives restart exactly as left (mode-based OR custom,
+  saved or unsaved).
 - Only the menu bar + status bar stay fixed in every mode/arrangement.
 - Selecting each mode rebuilds its fixed placement+type arrangement; editing it
   yields an unsaved custom layout that a "save to mode" flow can persist.
-- A Query Editor window splits only into Query Editors; mixing types requires
-  re-docking, not in-window splitting.
+- A Query Editor window splits only into mirrors of itself (same live window);
+  mixing types requires drag-and-drop, not in-window splitting.
+- Center-drop merges into a tabbed composite; edge-drop performs a directional
+  split; the two gestures are visually distinct during the drag.
 - Dock-reducer tests cover: drop-on-self, empty zones, duplicate ids, mode
-  switch mid-drag, float→dock round trip, split-merge round trip (adversarial
-  pass included).
+  switch mid-drag, float→dock round trip, split-mirror round trip, composite
+  type lifecycle (registered on merge, dropped when last reference closes) —
+  adversarial pass included.
 - OS-level detached windows are NOT required for v1 (in-app floating panels);
   revisit for v1.x.
 
