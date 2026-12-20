@@ -58,3 +58,11 @@ viewer.
 **Generated DDL** — `CREATE TABLE` composed in the driver from live
 introspection: exact types, defaults and PK/unique/FK constraints; copyable
 with one click.
+
+## SQL editor (M3)
+
+<img src="screenshots/m3-sql-editor.png" alt="SQL editor with results" width="720">
+
+**SQL editor & results** — multi-batch T-SQL execution: per-statement result
+tabs, a messages transcript with per-batch outcomes, live progress and cancel,
+keyset-paged result grid and CSV export.

@@ -81,3 +81,12 @@ tabs, formatting, execution plans, pagination, export.
   visual pass against the local SQL Express instance: multi-batch run with
   result tabs + messages, autocomplete against real schema, tab state across
   window restart, cancel and error UX — plus a screenshot for the gallery.
+- **Visual acceptance results (2026-12-20):** pass completed live. Multi-batch
+  run-all produced per-statement result tabs and a messages transcript with
+  per-batch row counts; execution continued past a failing batch (error 208);
+  cancel flipped Run↔Cancel mid-run and marked the in-flight batch "Cancelled"
+  in Messages; the status bar summarized batches/rows/duration; autocomplete
+  completed against live schema metadata; CSV export wrote via the native save
+  dialog. Editor tab and document content survived an app restart (persistence
+  verified). Screenshot: [m3-sql-editor.png](../screenshots/m3-sql-editor.png),
+  also the third README hero shot.

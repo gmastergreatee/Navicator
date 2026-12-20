@@ -21,6 +21,11 @@ visible. Borderless titlebar with window controls.
 procedures, columns, keys and foreign keys, with per-node refresh and copy
 actions. System objects are hidden by default (Settings → Schema).
 
+<img src="docs/screenshots/m3-sql-editor.png" alt="SQL editor with results" width="760">
+
+**SQL editor & results** — multi-batch T-SQL execution with per-statement
+result tabs, a messages transcript, live progress and cancel, and CSV export.
+
 The full set — node detail, generated DDL, connection manager, command
 palette, settings, the light variant and Minimal mode — lives in the
 [screenshot gallery](docs/gallery.md).
