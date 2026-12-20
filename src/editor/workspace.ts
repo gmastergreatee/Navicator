@@ -1,13 +1,17 @@
 /**
  * Editor tab workspace state (M3 Stage C4, docs/ui-design.md "Editor core"
- * persistence contract).
+ * persistence contract; M4 Stage C extends it with ephemeral grid tabs).
+ *
+ * Tabs are a discriminated union on `kind`: "editor" (SQL tabs, persisted
+ * through api.editorTabSave/editorTabsList/editorTabDelete with debounced
+ * autosave of text + cursor + selection + scroll) and "grid" (CRUD grid
+ * tabs — ephemeral, never persisted; document state lives in gridStore.ts).
+ * Narrow with isEditorTab/isGridTab before touching kind-specific fields.
  *
  * Observable container in the same style as src/state/store.ts: a private
- * state object, listener set, and exported action functions. Tabs persist
- * through api.editorTabSave/editorTabsList/editorTabDelete; every tab
- * auto-saves text + cursor + selection + scroll, debounced per tab.
+ * state object, listener set, and exported action functions.
  *
- * Id reconciliation: a brand-new tab carries a local id ("new-N") and
+ * Id reconciliation: a brand-new SQL tab carries a local id ("new-N") and
  * `persistedId: null`. The first autosave sends `id: null`, the backend
  * generates the uuid, and the response's id becomes `persistedId` — the
  * local id (the React key) never changes, so the editor instance survives.
@@ -17,24 +21,69 @@ import { useSyncExternalStore } from "react";
 import type { EditorCursor, EditorSelection } from "../api";
 import { editorTabDelete, editorTabSave, editorTabsList } from "../api";
 
-/** Local per-tab state. `id` is stable for the UI; `persistedId` tracks the
- *  backend row (null until the first successful autosave). */
-export interface EditorTabState {
+/** Fields shared by every tab kind. `id` is stable for the UI; `persistedId`
+ *  tracks the backend row (null until the first successful autosave — and
+ *  always null for grid tabs, which never persist). */
+interface BaseTabState {
   id: string;
   connectionId: string;
   name: string;
-  sqlText: string;
   /** True when local edits are not yet durably saved. */
   dirty: boolean;
   saving: boolean;
   saveError: string | null;
   persistedId: string | null;
-  /** Bumped on every edit; saves only clear `dirty` if it didn't change
-   *  while their request was in flight (edit-during-save race). */
+}
+
+/** SQL editor tab (M3 Stage C contract). `version` is bumped on every edit;
+ *  saves only clear `dirty` if it didn't change while their request was in
+ *  flight (edit-during-save race). */
+export interface SqlTabState extends BaseTabState {
+  kind: "editor";
+  sqlText: string;
+  /** Bumped on every edit; see the comment above. */
   version: number;
   cursor: EditorCursor | null;
   selection: EditorSelection | null;
   scrollTop: number | null;
+}
+
+/** CRUD grid tab (M4 Stage C). Ephemeral — never persisted to the backend,
+ *  matching Navicat. The document state lives in gridStore.ts keyed by
+ *  connection + node, so closing the tab KEEPS unsaved edits and reopening
+ *  restores them (avoids a data-loss surprise). */
+export interface GridTabState extends BaseTabState {
+  kind: "grid";
+  /** Opaque tree node id of the table/view being edited. */
+  nodeId: string;
+}
+
+export type EditorTabState = SqlTabState | GridTabState;
+
+/** Flat patch shape accepted by WorkspaceStore.patchTab — a union of two
+ *  intersections collapses to `never` (kind: "editor" & kind: "grid"), so the
+ *  patch type lists every field explicitly instead. */
+export interface TabPatch {
+  name?: string;
+  dirty?: boolean;
+  saving?: boolean;
+  saveError?: string | null;
+  persistedId?: string | null;
+  sqlText?: string;
+  version?: number;
+  cursor?: EditorCursor | null;
+  selection?: EditorSelection | null;
+  scrollTop?: number | null;
+  nodeId?: string;
+}
+
+/** Type guards for the tab union (use these to narrow before touching
+ *  kind-specific fields). */
+export function isEditorTab(tab: EditorTabState): tab is SqlTabState {
+  return tab.kind === "editor";
+}
+export function isGridTab(tab: EditorTabState): tab is GridTabState {
+  return tab.kind === "grid";
 }
 
 export interface WorkspaceState {
@@ -70,11 +119,11 @@ class WorkspaceStore {
     for (const fn of this.listeners) fn();
   }
 
-  /** Patch one tab immutably. */
-  patchTab(id: string, patch: Partial<EditorTabState>): void {
+  /** Patch one tab immutably (any subset of either variant's fields). */
+  patchTab(id: string, patch: TabPatch): void {
     const tab = this.state.tabs[id];
     if (!tab) return;
-    this.set({ tabs: { ...this.state.tabs, [id]: { ...tab, ...patch } } });
+    this.set({ tabs: { ...this.state.tabs, [id]: { ...tab, ...patch } as EditorTabState } });
   }
 
   replaceAll(state: WorkspaceState): void {
@@ -99,6 +148,7 @@ const timers: Record<string, ReturnType<typeof setTimeout>> = {};
 /** Serialized save chains per tab id — saves never interleave for one tab. */
 const chains: Record<string, Promise<void>> = {};
 let newCounter = 0;
+let gridCounter = 0;
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -144,7 +194,7 @@ function enqueueSave(id: string): Promise<void> {
 
 async function performSave(id: string): Promise<void> {
   const tab = workspace.getState().tabs[id];
-  if (!tab) return;
+  if (!tab || !isEditorTab(tab)) return; // grid tabs never autosave
   const versionAtStart = tab.version;
   workspace.patchTab(id, { saving: true, saveError: null });
   try {
@@ -158,7 +208,7 @@ async function performSave(id: string): Promise<void> {
       scroll_top: tab.scrollTop,
     });
     const current = workspace.getState().tabs[id];
-    if (!current) return; // closed mid-save
+    if (!current || !isEditorTab(current)) return; // closed mid-save, or became a grid tab
     const editedDuringSave = current.version !== versionAtStart;
     workspace.patchTab(id, {
       saving: false,
@@ -190,6 +240,7 @@ export async function loadTabs(connectionId: string): Promise<void> {
       // Drop stale copies of tabs already open locally (same persisted id).
       if (Object.values(tabs).some((t) => t.persistedId === row.id)) continue;
       tabs[row.id] = {
+        kind: "editor",
         id: row.id,
         connectionId: row.connection_id,
         name: row.name,
@@ -231,10 +282,11 @@ export async function loadTabs(connectionId: string): Promise<void> {
   }
 }
 
-/** Create an unsaved tab and make it active. */
-export function newTab(connectionId: string): EditorTabState {
+/** Create an unsaved SQL editor tab and make it active. */
+export function newTab(connectionId: string): SqlTabState {
   const id = `new-${++newCounter}`;
-  const tab: EditorTabState = {
+  const tab: SqlTabState = {
+    kind: "editor",
     id,
     connectionId,
     name: nextQueryName(connectionId),
@@ -266,7 +318,43 @@ export function selectTab(id: string): void {
   });
 }
 
-/** Close a tab: cancels its autosave and deletes the persisted row. */
+/** Open (or activate an existing) grid tab for a table/view node and make it
+ *  active. One tab per connection + node pair — re-opening the same node
+ *  never duplicates tabs; the document state in gridStore.ts survives tab
+ *  close, so unsaved edits are preserved across close/reopen. */
+export function openGridTab(connectionId: string, nodeId: string, name: string): GridTabState {
+  const existing = Object.values(workspace.getState().tabs).find(
+    (t) => isGridTab(t) && t.connectionId === connectionId && t.nodeId === nodeId,
+  );
+  if (existing !== undefined && isGridTab(existing)) {
+    selectTab(existing.id);
+    return existing;
+  }
+  const id = `grid-${++gridCounter}`;
+  const tab: GridTabState = {
+    kind: "grid",
+    id,
+    connectionId,
+    nodeId,
+    name,
+    dirty: false,
+    saving: false,
+    saveError: null,
+    persistedId: null,
+  };
+  workspace.set({
+    tabs: { ...workspace.getState().tabs, [id]: tab },
+    activeByConnection: {
+      ...workspace.getState().activeByConnection,
+      [connectionId]: id,
+    },
+  });
+  return tab;
+}
+
+/** Close a tab: cancels its autosave and deletes the persisted row. Grid
+ *  tabs are ephemeral — no backend delete; the edit buffer in gridStore.ts
+ *  is KEPT so reopening the same node restores unsaved edits. */
 export async function closeTab(id: string): Promise<void> {
   const tab = workspace.getState().tabs[id];
   if (!tab) return;
@@ -276,7 +364,7 @@ export async function closeTab(id: string): Promise<void> {
   await chains[id];
   const current = workspace.getState().tabs[id];
   if (!current) return; // closed concurrently
-  const persistedId = current.persistedId;
+  const persistedId = isEditorTab(current) ? current.persistedId : null;
   const remaining = tabsFor(current.connectionId).filter((t) => t.id !== id);
   const wasActive = workspace.getState().activeByConnection[tab.connectionId] === id;
   const tabs = { ...workspace.getState().tabs };
@@ -301,7 +389,7 @@ export async function closeTab(id: string): Promise<void> {
 /** Apply typed text: marks dirty and schedules the debounced autosave. */
 export function setText(id: string, sqlText: string): void {
   const tab = workspace.getState().tabs[id];
-  if (!tab || tab.sqlText === sqlText) return;
+  if (!tab || !isEditorTab(tab) || tab.sqlText === sqlText) return;
   workspace.patchTab(id, { sqlText, dirty: true, version: tab.version + 1 });
   scheduleAutosave(id);
 }
@@ -313,7 +401,9 @@ export function setViewState(
   id: string,
   view: { cursor?: EditorCursor | null; selection?: EditorSelection | null; scrollTop?: number | null },
 ): void {
-  const patch: Partial<EditorTabState> = {};
+  const tab = workspace.getState().tabs[id];
+  if (!tab || !isEditorTab(tab)) return; // grid tabs have no persisted view state
+  const patch: TabPatch = {};
   if (view.cursor !== undefined) patch.cursor = view.cursor;
   if (view.selection !== undefined) patch.selection = view.selection;
   if (view.scrollTop !== undefined) patch.scrollTop = view.scrollTop;
@@ -325,27 +415,30 @@ export function setViewState(
 /** Rename a tab and persist the new name through the autosave path. */
 export function renameTab(id: string, name: string): void {
   const tab = workspace.getState().tabs[id];
-  if (!tab || tab.name === name) return;
+  if (!tab || !isEditorTab(tab) || tab.name === name) return;
   workspace.patchTab(id, { name, dirty: true, version: tab.version + 1 });
   scheduleAutosave(id);
 }
 
 /** Immediate save (Ctrl+S): cancels the debounce and saves now. */
 export function saveNow(id: string): Promise<void> {
+  const tab = workspace.getState().tabs[id];
+  if (!tab || !isEditorTab(tab)) return Promise.resolve(); // grid tabs: no-op
   cancelTimer(id);
   return enqueueSave(id);
 }
 
 /** Flush every pending autosave — used on window close / unmount so tabs
- *  restore exactly (docs/ui-design.md persistence contract). */
+ *  restore exactly (docs/ui-design.md persistence contract). Grid tabs are
+ *  ephemeral and hold nothing to flush. */
 export async function flushAll(): Promise<void> {
   const state = workspace.getState();
   for (const tab of Object.values(state.tabs)) {
-    if (tab.dirty) cancelTimer(tab.id);
+    if (isEditorTab(tab) && tab.dirty) cancelTimer(tab.id);
   }
   await Promise.all(
     Object.values(state.tabs).map((t) =>
-      t.dirty ? enqueueSave(t.id) : chains[t.id] ?? Promise.resolve(),
+      isEditorTab(t) && t.dirty ? enqueueSave(t.id) : chains[t.id] ?? Promise.resolve(),
     ),
   );
 }
@@ -355,5 +448,6 @@ export function resetWorkspace(): void {
   for (const id of Object.keys(timers)) cancelTimer(id);
   for (const key of Object.keys(chains)) delete chains[key];
   newCounter = 0;
+  gridCounter = 0;
   workspace.replaceAll(structuredClone(initialState));
 }

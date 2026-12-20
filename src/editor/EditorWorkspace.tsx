@@ -27,6 +27,7 @@ import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab } from 
 import {
   closeTab,
   flushAll,
+  isEditorTab,
   loadTabs,
   newTab,
   selectTab,
@@ -41,10 +42,11 @@ import { Icon } from "../components/icons";
 /** Restore persisted view state and keep it recorded for autosave. */
 function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
   const tab = workspace.getState().tabs[id];
-  if (tab?.cursor) {
+  if (!tab || !isEditorTab(tab)) return; // grid tabs carry no view state
+  if (tab.cursor) {
     instance.setPosition({ lineNumber: tab.cursor.line, column: tab.cursor.col });
   }
-  if (tab?.selection) {
+  if (tab.selection) {
     instance.setSelection({
       startLineNumber: tab.selection.start_line,
       startColumn: tab.selection.start_col,
@@ -52,7 +54,7 @@ function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
       endColumn: tab.selection.end_col,
     });
   }
-  if (tab?.scrollTop !== null && tab?.scrollTop !== undefined) {
+  if (tab.scrollTop !== null && tab.scrollTop !== undefined) {
     instance.setScrollTop(tab.scrollTop);
   }
 
@@ -134,7 +136,7 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const loading = ws.loading[connection.id] === true;
   const loadError = ws.loadError[connection.id] ?? null;
   const rs = runStateFor(connection.id);
-  const canRun = active !== null && active.sqlText.trim().length > 0 && !rs.running;
+  const canRun = active !== null && isEditorTab(active) && active.sqlText.trim().length > 0 && !rs.running;
 
   return (
     <div className="nv-editor-workspace">
@@ -211,7 +213,7 @@ export default function EditorWorkspace({ connection }: { connection: Connection
               aria-label={t.editor.run}
               disabled={!canRun}
               onClick={() => {
-                if (active === null) return;
+                if (active === null || !isEditorTab(active)) return;
                 void runScript(connection.id, active.sqlText, connection.config.database ?? null);
               }}
             >
@@ -228,7 +230,7 @@ export default function EditorWorkspace({ connection }: { connection: Connection
         </div>
       )}
 
-      {active !== null ? (
+      {active !== null && isEditorTab(active) ? (
         <SqlEditor
           key={active.id}
           value={active.sqlText}
