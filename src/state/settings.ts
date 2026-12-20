@@ -42,6 +42,11 @@ export interface UiSettings {
    * `information_schema`, `is_ms_shipped`). Default off — matches the
    * backend `BrowseOptions` default. */
   showSystemObjects: boolean;
+  /** Per-table opt-in for editing identity columns (M4 Stage D), keyed by
+   * node id (`table:<db>:<schema>:<name>`). Absent key = identity cells are
+   * read-only (the Navicat-style default with a silent no-op on edit
+   * attempts). The table-tab context menu toggles this. */
+  gridIdentityEditing: Record<string, boolean>;
 }
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -57,6 +62,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   motion: "normal",
   sidebarCollapsed: {},
   showSystemObjects: false,
+  gridIdentityEditing: {},
 };
 
 const MOTION_LEVELS = new Set<string>(["off", "normal", "extra", "party"]);
@@ -127,6 +133,18 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
+  // Per-table identity-editing opt-ins (M4 Stage D): same defensive merge as
+  // above — only non-empty keys with boolean values survive, so a corrupt
+  // record degrades to "identity read-only" instead of throwing.
+  const gridIdentityEditing: Record<string, boolean> = {};
+  if (typeof raw.gridIdentityEditing === "object" && raw.gridIdentityEditing !== null) {
+    for (const [nodeId, value] of Object.entries(raw.gridIdentityEditing as Record<string, unknown>)) {
+      if (nodeId.length > 0 && typeof value === "boolean") {
+        gridIdentityEditing[nodeId] = value;
+      }
+    }
+  }
+
   return {
     mode,
     theme: { base, variant, schemes, overrides },
@@ -142,6 +160,7 @@ export function mergeSettings(stored: unknown): UiSettings {
     // (off), so a corrupt stored value degrades safely.
     showSystemObjects:
       typeof raw.showSystemObjects === "boolean" ? raw.showSystemObjects : d.showSystemObjects,
+    gridIdentityEditing,
   };
 }
 

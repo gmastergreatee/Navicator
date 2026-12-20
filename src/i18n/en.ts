@@ -241,6 +241,8 @@ export const en = {
     conflicts: "{n} conflicting change(s) — nothing was saved",
     deleteRowHint: "Delete marks the row for deletion on save",
     removeInsertHint: "Removes this new row",
+    allowIdentityEditing: "Allow identity editing",
+    identityColumn: "Identity (auto-increment) column",
   },
   menu: {
     file: "File",

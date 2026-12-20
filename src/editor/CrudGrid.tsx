@@ -15,7 +15,10 @@
  * - Delete marks/unmarks the focused row for deletion (struck-through until
  *   saved); on an insert row it removes the row instead.
  * - Read-only gating: meta.read_only_reason, computed columns and identity
- *   columns are not editable (the identity toggle lands in Stage D).
+ *   columns are not editable — EXCEPT identity cells when the per-table
+ *   "Allow identity editing" toggle is on (table-tab context menu, persisted
+ *   in settings.gridIdentityEditing). Edit attempts on a gated cell are a
+ *   silent no-op (no custom wording), matching Navicat's feedback model.
  */
 
 import {
@@ -24,12 +27,14 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type UIEvent,
 } from "react";
 import type { GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
+import { setGridIdentityEditing, useApp } from "../state/store";
 import { HEADER_HEIGHT, ROW_HEIGHT, cellDisplay, visibleRange } from "./ResultGrid";
 import {
   addInsertRow,
@@ -117,14 +122,17 @@ function docAt(key: string): GridDoc | undefined {
   return gridStore.getState().docs[key];
 }
 
-/** Is this column editable in the current document? Read-only targets,
- *  computed columns and identity columns are not (the identity toggle lands
- *  in Stage D). Unknown indices (schema drift) are never editable. */
-function columnEditable(meta: GridMeta, colIndex: number): boolean {
+/** Is this column editable in the current document? Read-only targets and
+ *  computed columns never are; identity columns are only editable when the
+ *  per-table toggle is on (Stage D). Unknown indices (schema drift) are
+ *  never editable. */
+function columnEditable(meta: GridMeta, colIndex: number, identityAllowed: boolean): boolean {
   if (meta.read_only_reason !== null) return false;
   const col = meta.columns[colIndex];
   if (col === undefined) return false;
-  return !col.computed && !col.identity;
+  if (col.computed) return false;
+  if (col.identity && !identityAllowed) return false;
+  return true;
 }
 
 /** Draft text for one cell: the current value without the NULL ghost. */
@@ -184,8 +192,16 @@ export interface CrudGridProps {
 export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const store = useGridStore();
   const doc = store.docs[docKey(connectionId, nodeId)];
+  const app = useApp();
+  // Per-table identity opt-in (Stage D): absent/false keeps identity cells
+  // read-only with a silent no-op; true lets changed values ride the UPDATE
+  // and server errors surface verbatim.
+  const identityAllowed = app.settings.gridIdentityEditing[nodeId] === true;
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT);
+  // Table-tab context menu (Stage D): null = closed. Only offered when the
+  // target has identity columns and is not read-only — nothing else to toggle.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
@@ -214,20 +230,20 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   );
 
   /** Start editing one cell: select it and seed the draft from its current
-   *  value. Gated by column editability (read-only targets, computed and
-   *  identity columns). Setting the selection here is required — the overlay
-   *  renders only for the selected cell. */
+   *  value. Gated by column editability (read-only targets, computed columns
+   *  and — unless the toggle is on — identity columns). Setting the selection
+   *  here is required — the overlay renders only for the selected cell. */
   const startEdit = useCallback(
     (rowToken: string, colIndex: number): void => {
       const fresh = docAt(docKey(connectionId, nodeId));
       if (fresh === undefined || fresh.meta === null) return;
-      if (!columnEditable(fresh.meta, colIndex)) return;
+      if (!columnEditable(fresh.meta, colIndex, identityAllowed)) return;
       setDocUiState(connectionId, nodeId, {
         selectedCell: { rowToken, colIndex },
         draftText: draftFor(fresh, rowToken, colIndex),
       });
     },
-    [connectionId, nodeId],
+    [connectionId, nodeId, identityAllowed],
   );
 
   /** Commit the draft to the selected cell. Race-free: reads FRESH state and
@@ -241,7 +257,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       return;
     }
     const col = fresh.meta.columns[sel.colIndex];
-    if (col === undefined || !columnEditable(fresh.meta, sel.colIndex)) {
+    if (col === undefined || !columnEditable(fresh.meta, sel.colIndex, identityAllowed)) {
       setDocUiState(connectionId, nodeId, { draftText: null });
       return;
     }
@@ -258,7 +274,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       setCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex, value);
     }
     setDocUiState(connectionId, nodeId, { draftText: null });
-  }, [connectionId, nodeId]);
+  }, [connectionId, nodeId, identityAllowed]);
 
   /** Cancel the draft (Escape). The subsequent blur sees a null draft and no-ops. */
   const cancelDraft = useCallback((): void => {
@@ -283,7 +299,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     if (fresh === undefined || fresh.meta === null) return;
     let col = 0;
     for (let ci = 0; ci < fresh.meta.columns.length; ci += 1) {
-      if (columnEditable(fresh.meta, ci)) {
+      if (columnEditable(fresh.meta, ci, identityAllowed)) {
         col = ci;
         break;
       }
@@ -297,7 +313,31 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       el.scrollTop = (loadedEndFor(fresh) + fresh.inserts.length) * ROW_HEIGHT;
       setScrollTop(el.scrollTop);
     }
-  }, [connectionId, nodeId]);
+  }, [connectionId, nodeId, identityAllowed]);
+
+  // --- context menu (Stage D identity toggle) --------------------------------------
+
+  /** Right-click over the grid: offer the per-table "Allow identity editing"
+   *  toggle when the target has identity columns and is editable at all.
+   *  Otherwise fall through to the native menu (nothing to toggle here). */
+  const onContextMenu = useCallback(
+    (e: MouseEvent<HTMLDivElement>): void => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      const hasIdentity = fresh.meta.columns.some((c) => c.identity);
+      if (!hasIdentity || fresh.meta.read_only_reason !== null) return;
+      e.preventDefault();
+      setCtxMenu({ x: e.clientX, y: e.clientY });
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Flip the toggle for this table and close the menu. Persistence goes
+   *  through settings.gridIdentityEditing (SQLite-backed, per node id). */
+  const onToggleIdentity = useCallback((): void => {
+    void setGridIdentityEditing(nodeId, !identityAllowed);
+    setCtxMenu(null);
+  }, [nodeId, identityAllowed]);
 
   // --- scroll -----------------------------------------------------------------------
 
@@ -328,6 +368,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>): void => {
+      // The open context menu owns the keyboard while it is up.
+      if (ctxMenu !== null) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setCtxMenu(null);
+        }
+        return;
+      }
       const fresh = docAt(docKey(connectionId, nodeId));
       if (fresh === undefined || fresh.meta === null) return;
       // While editing the input owns the keys (it stops propagation); this is
@@ -383,7 +431,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
       }
     },
-    [connectionId, nodeId, selectCell, startEdit],
+    [connectionId, nodeId, selectCell, startEdit, ctxMenu],
   );
 
   // --- render -------------------------------------------------------------------------
@@ -540,13 +588,24 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           {t.grid.addRow}
         </button>
       </div>
-      <div className="nv-result-grid" ref={scrollRef} onScroll={onScroll} onKeyDown={onKeyDown}>
+      <div
+        className="nv-result-grid"
+        ref={scrollRef}
+        onScroll={onScroll}
+        onKeyDown={onKeyDown}
+        onContextMenu={onContextMenu}
+      >
         <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
           {meta.columns.map((col, ci) => (
             <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
               {keySet.has(ci) && (
                 <span className="nv-grid-th-key">
                   <Icon name="key" size={12} />
+                </span>
+              )}
+              {col.identity && (
+                <span className="nv-grid-th-identity" title={t.grid.identityColumn}>
+                  <Icon name="identity" size={12} />
                 </span>
               )}
               {col.name}
@@ -605,6 +664,24 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           </div>
         )}
       </div>
+      {ctxMenu !== null && (
+        <>
+          {/* Full-screen scrim: any click outside the menu closes it. */}
+          <div className="nv-ctx-backdrop" onClick={() => setCtxMenu(null)} />
+          <div className="nv-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu">
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitemcheckbox"
+              aria-checked={identityAllowed}
+              onClick={onToggleIdentity}
+            >
+              <span className="nv-ctx-check">{identityAllowed ? <Icon name="check" size={12} /> : null}</span>
+              {t.grid.allowIdentityEditing}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }

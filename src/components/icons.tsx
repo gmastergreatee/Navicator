@@ -42,7 +42,9 @@ export type IconName =
   | "folder"
   | "refresh"
   | "copy"
-  | "code";
+  | "code"
+  // M4 Stage D: identity (auto-increment) column marker
+  | "identity";
 
 /** Lucide-style 24x24 stroke geometry. */
 const PATHS: Record<IconName, ReactNode> = {
@@ -227,6 +229,16 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <polyline points="16 18 22 12 16 6" />
       <polyline points="8 6 2 12 8 18" />
+    </>
+  ),
+  // M4 Stage D: identity (auto-increment) column marker — hash glyph, distinct
+  // from the key glyph so PK and identity columns never look alike.
+  identity: (
+    <>
+      <line x1="4" x2="20" y1="9" y2="9" />
+      <line x1="4" x2="20" y1="15" y2="15" />
+      <line x1="10" x2="8" y1="3" y2="21" />
+      <line x1="16" x2="14" y1="3" y2="21" />
     </>
   ),
 };

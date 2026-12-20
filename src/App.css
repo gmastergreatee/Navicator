@@ -2324,3 +2324,55 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-grid-td {
   position: relative; /* anchor for the cell editor overlay */
 }
+
+/* Identity-column header glyph (M4 Stage D) — hash marker, distinct from the
+   key glyph so PK and identity columns never look alike. */
+.nv-grid-th-identity {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  color: var(--nv-text-muted);
+}
+
+/* Table-tab context menu (M4 Stage D): full-screen scrim + fixed menu card. */
+.nv-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.nv-ctx-menu {
+  position: fixed;
+  z-index: 61;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--nv-bg-raised);
+  border: 1px solid var(--nv-border);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.nv-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--nv-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nv-ctx-item:hover {
+  background: color-mix(in srgb, var(--nv-accent) 22%, transparent);
+}
+
+.nv-ctx-check {
+  display: inline-flex;
+  width: 12px;
+  color: var(--nv-accent);
+}

@@ -196,3 +196,51 @@ describe("mergeSettings — showSystemObjects (M2)", () => {
     expect(m.motion).toBe(DEFAULT_SETTINGS.motion);
   });
 });
+
+describe("mergeSettings — gridIdentityEditing (M4 Stage D)", () => {
+  it("the default is empty (every table starts identity-read-only)", () => {
+    expect(DEFAULT_SETTINGS.gridIdentityEditing).toEqual({});
+    expect(mergeSettings(null).gridIdentityEditing).toEqual({});
+    expect(mergeSettings({}).gridIdentityEditing).toEqual({});
+  });
+
+  it("boolean opt-ins round-trip per node id", () => {
+    const m = mergeSettings({
+      gridIdentityEditing: { "table:db:dbo:Users": true, "table:db:dbo:Orders": false },
+    });
+    expect(m.gridIdentityEditing["table:db:dbo:Users"]).toBe(true);
+    expect(m.gridIdentityEditing["table:db:dbo:Orders"]).toBe(false);
+  });
+
+  it("non-boolean values and empty keys are dropped, valid ones kept", () => {
+    const m = mergeSettings({
+      gridIdentityEditing: {
+        "table:db:dbo:Users": true,
+        "table:db:dbo:Bad1": "yes",
+        "table:db:dbo:Bad2": 1,
+        "table:db:dbo:Bad3": null,
+        "": true,
+      },
+    });
+    expect(m.gridIdentityEditing).toEqual({ "table:db:dbo:Users": true });
+  });
+
+  it("a corrupt record degrades to the empty default (never throws)", () => {
+    for (const bad of ["nope", 42, null, [], true]) {
+      expect(mergeSettings({ gridIdentityEditing: bad }).gridIdentityEditing).toEqual({});
+    }
+  });
+
+  it("the result is a fresh object (no aliasing with DEFAULT_SETTINGS)", () => {
+    const m = mergeSettings({ gridIdentityEditing: { "table:db:dbo:Users": true } });
+    expect(m.gridIdentityEditing).not.toBe(DEFAULT_SETTINGS.gridIdentityEditing);
+    expect(DEFAULT_SETTINGS.gridIdentityEditing).toEqual({});
+  });
+
+  it("it does not disturb the other fields of a partially valid document", () => {
+    const m = mergeSettings({ mode: "advanced", gridIdentityEditing: { t: true } });
+    expect(m.mode).toBe("advanced");
+    expect(m.gridIdentityEditing).toEqual({ t: true });
+    expect(m.showSystemObjects).toBe(false);
+  });
+});

@@ -59,6 +59,7 @@ import {
   selectConnection,
   selectNode,
   selectSidebarCollapsed,
+  setGridIdentityEditing,
   setMode,
   setMotion,
   setShowSystemObjects,
@@ -1443,5 +1444,60 @@ describe("M2 setShowSystemObjects", () => {
       parent: "",
       includeSystem: false,
     });
+  });
+});
+
+describe("M4 Stage D setGridIdentityEditing", () => {
+  beforeEach(resetStore);
+
+  it("turning on records the node id and persists it", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setGridIdentityEditing("table:db_test:dbo:Users", true);
+
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Users"]).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({
+        gridIdentityEditing: { "table:db_test:dbo:Users": true },
+      }),
+    });
+  });
+
+  it("turning off removes the entry entirely (absent = read-only default)", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setGridIdentityEditing("table:db_test:dbo:Users", true);
+    await setGridIdentityEditing("table:db_test:dbo:Orders", true);
+
+    await setGridIdentityEditing("table:db_test:dbo:Users", false);
+
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Users"]).toBeUndefined();
+    // The other table keeps its opt-in — toggles are per-table.
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Orders"]).toBe(true);
+  });
+
+  it("turning off an absent node is a harmless no-op", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setGridIdentityEditing("table:db_test:dbo:Ghost", false);
+
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Ghost"]).toBeUndefined();
+  });
+
+  it("keeps the local value even when persistence fails", async () => {
+    invokeMock.mockRejectedValue(new Error("save boom"));
+
+    await setGridIdentityEditing("table:db_test:dbo:Users", true);
+
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Users"]).toBe(true);
+  });
+
+  it("other settings fields survive the toggle untouched", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setShowSystemObjects(true);
+
+    await setGridIdentityEditing("table:db_test:dbo:Users", true);
+
+    expect(store.getState().settings.showSystemObjects).toBe(true);
   });
 });

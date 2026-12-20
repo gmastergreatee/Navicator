@@ -762,4 +762,14 @@ export async function setShowSystemObjects(show: boolean): Promise<void> {
   await persistSettings({ ...s.settings, showSystemObjects: show });
 }
 
+/** Toggle identity-cell editing for one table (M4 Stage D). Keyed by node id;
+ *  `false` removes the entry so absent means "read-only" (the default). */
+export async function setGridIdentityEditing(nodeId: string, allow: boolean): Promise<void> {
+  const s = store.getState();
+  const next = { ...s.settings.gridIdentityEditing };
+  if (allow) next[nodeId] = true;
+  else delete next[nodeId];
+  await persistSettings({ ...s.settings, gridIdentityEditing: next });
+}
+
 export type { ConnectTest, SaveConnectionRequest };

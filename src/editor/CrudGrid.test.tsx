@@ -12,7 +12,10 @@
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { store } from "../state/store";
 
 const { mockOpen, mockSave } = vi.hoisted(() => ({
   mockOpen: vi.fn(),
@@ -23,6 +26,9 @@ vi.mock("../api", () => ({
   tableOpen: (...args: unknown[]) => mockOpen(...args),
   tableSave: (...args: unknown[]) => mockSave(...args),
   queryPage: vi.fn(),
+  // M4 Stage D: the identity toggle persists through settingsSet; the real
+  // store's persistSettings swallows failures, but we assert on it.
+  settingsSet: vi.fn().mockResolvedValue(undefined),
 }));
 
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
@@ -604,5 +610,142 @@ describe("paging", () => {
 
     expect(mockOpen).toHaveBeenCalledTimes(1);
     expect(docState().pages.has(GRID_PAGE_SIZE)).toBe(false);
+  });
+});
+
+// --- M4 Stage D: identity toggle ----------------------------------------------------
+
+describe("identity toggle (M4 Stage D)", () => {
+  beforeEach(() => {
+    // The app store is module-level and shared across tests — clear any
+    // opt-in leaked by a previous test in this block.
+    act(() => {
+      store.set({ settings: { ...store.getState().settings, gridIdentityEditing: {} } });
+    });
+  });
+
+  it("marks identity columns with a distinct header glyph", async () => {
+    const view = await renderLoaded();
+    const ths = Array.from(view.container.querySelectorAll(".nv-grid-th"));
+    expect(ths).toHaveLength(2);
+    // id is PK *and* identity — both glyphs, visually distinct markers.
+    expect(ths[0].querySelector(".nv-grid-th-key")).not.toBeNull();
+    expect(ths[0].querySelector(".nv-grid-th-identity")).not.toBeNull();
+    expect(ths[1].querySelector(".nv-grid-th-identity")).toBeNull();
+  });
+
+  it("no identity glyph on tables without identity columns", async () => {
+    const view = await renderLoaded(ROWS, meta({ columns: [column("id"), column("name")] }));
+    expect(view.container.querySelectorAll(".nv-grid-th-identity")).toHaveLength(0);
+  });
+
+  it("right-click opens the context menu with the toggle unchecked", async () => {
+    const view = await renderLoaded();
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    const item = buttonsByLabel(view, t.grid.allowIdentityEditing)[0];
+    expect(item).toBeDefined();
+    expect(item?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("no context menu on tables without identity columns", async () => {
+    const view = await renderLoaded(ROWS, meta({ columns: [column("id"), column("name")] }));
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("no context menu on read-only targets (nothing to toggle)", async () => {
+    const view = await renderLoaded(ROWS, meta({ read_only_reason: "views are read-only" }));
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("toggling on persists the opt-in and makes identity cells editable", async () => {
+    const view = await renderLoaded();
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    fireEvent.click(buttonsByLabel(view, t.grid.allowIdentityEditing)[0]);
+
+    // Persisted per node id (the setter's store update is synchronous).
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBe(true);
+    // The menu closed on selection.
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+
+    // Identity cells now edit: double-click opens the overlay, commit marks dirty.
+    fireEvent.doubleClick(cellAt(view, 0, 0));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: "9" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(cellAt(view, 0, 0).classList.contains("dirty")).toBe(true);
+    expect(docState().edits.get(tokenOf(1))?.get(0)).toBeDefined();
+  });
+
+  it("toggling off removes the entry and restores the silent no-op", async () => {
+    const view = await renderLoaded();
+    // Turn on…
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    fireEvent.click(buttonsByLabel(view, t.grid.allowIdentityEditing)[0]);
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBe(true);
+
+    // …then off: the menu shows the checked state before the flip.
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    const item = buttonsByLabel(view, t.grid.allowIdentityEditing)[0];
+    expect(item?.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(item);
+
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBeUndefined();
+    // Identity cells are gated again — double-click is a silent no-op.
+    fireEvent.doubleClick(cellAt(view, 0, 0));
+    expect(view.container.querySelector(".nv-grid-cell-input")).toBeNull();
+  });
+
+  it("the toggle is per-table: another node keeps its own state", async () => {
+    act(() => {
+      store.set({
+        settings: { ...store.getState().settings, gridIdentityEditing: { other: true } },
+      });
+    });
+    const view = await renderLoaded(); // nodeId "n1" — not in the map
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    const item = buttonsByLabel(view, t.grid.allowIdentityEditing)[0];
+    expect(item?.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(item);
+    expect(store.getState().settings.gridIdentityEditing["other"]).toBe(true);
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBe(true);
+  });
+
+  it("Escape and backdrop clicks close the menu without toggling", async () => {
+    const view = await renderLoaded();
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+
+    // Escape closes via the container key handler.
+    fireEvent.keyDown(view.container.querySelector(".nv-result-grid") as HTMLElement, {
+      key: "Escape",
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+
+    // Backdrop click closes too, and neither path touched settings.
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBeUndefined();
+  });
+
+  it("keyboard navigation is suppressed while the menu is open", async () => {
+    const view = await renderLoaded();
+    // Select a cell first so arrow movement is observable.
+    fireEvent.click(cellAt(view, 0, 1));
+    expect(docState().selectedCell?.colIndex).toBe(1);
+
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    fireEvent.keyDown(view.container.querySelector(".nv-result-grid") as HTMLElement, {
+      key: "ArrowDown",
+    });
+    // Selection unchanged while the menu owns the keyboard.
+    expect(docState().selectedCell?.rowToken).toBe(tokenOf(1));
   });
 });
