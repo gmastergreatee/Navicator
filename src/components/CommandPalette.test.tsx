@@ -36,6 +36,8 @@ import CommandPalette from "./CommandPalette";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
+import { gridStore, resetGridStore } from "../editor/gridStore";
+import type { GridDoc } from "../editor/gridStore";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary } from "../api";
 
@@ -129,6 +131,7 @@ const fakeInstance = {} as editor.IStandaloneCodeEditor;
 beforeEach(() => {
   vi.clearAllMocks();
   resetActiveEditor();
+  resetGridStore();
   resetStore();
 });
 
@@ -231,5 +234,48 @@ describe("fuzzy filtering", () => {
 
     expect(itemButtons(view)).toHaveLength(0);
     expect(view.container.querySelector(".nv-palette-empty")?.textContent).toBe(t.palette.noResults);
+  });
+});
+
+describe("grid navigation entries (M4 Stage F)", () => {
+  /** hasGridDoc() counts doc keys — a stub doc is enough for the gate. */
+  function addStubGridDoc(): void {
+    gridStore.set({ docs: { stub: {} as GridDoc } });
+  }
+
+  it("absent while no grid doc exists", () => {
+    const view = mount();
+    const texts = itemButtons(view).map((b) => b.textContent);
+    expect(texts).not.toContain(t.palette.goToRow);
+    expect(texts).not.toContain(t.palette.filterGrid);
+  });
+
+  it("both entries appear while a grid doc exists", () => {
+    addStubGridDoc();
+    const view = mount();
+    expect(findByLabel(view, t.palette.goToRow)).toBeDefined();
+    expect(findByLabel(view, t.palette.filterGrid)).toBeDefined();
+  });
+
+  it("running an entry dispatches its window event and requests close", () => {
+    addStubGridDoc();
+    const view = mount();
+    const dispatched: string[] = [];
+    const spy = vi
+      .spyOn(window, "dispatchEvent")
+      .mockImplementation((ev) => {
+        dispatched.push((ev as CustomEvent).type);
+        return true;
+      });
+
+    fireEvent.click(findByLabel(view, t.palette.goToRow));
+    expect(dispatched).toContain("nv-grid-goto-row");
+    expect(store.getState().paletteClosing).toBe(true);
+
+    dispatched.length = 0;
+    fireEvent.click(findByLabel(view, t.palette.filterGrid));
+    expect(dispatched).toContain("nv-grid-filter");
+
+    spy.mockRestore();
   });
 });

@@ -24,6 +24,7 @@ import { fuzzyMatch } from "../util/fuzzy";
 import { Icon, type IconName } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 import { useActiveEditor } from "../editor/activeEditor";
+import { useGridStore } from "../editor/gridStore";
 import {
   closeActiveTab,
   formatDocument,
@@ -48,6 +49,8 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const state = useApp();
   // Editor commands appear only while a query tab is mounted (Stage F).
   const editorActive = useActiveEditor();
+  // M4 Stage F: grid navigation entries appear only while a grid doc exists.
+  const gridActive = Object.keys(useGridStore().docs).length > 0;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -108,6 +111,27 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       );
     }
 
+    if (gridActive) {
+      // M4 Stage F grid navigation — dispatch the events the mounted grid
+      // listens for (focus its jump-to-row / filter field).
+      list.push(
+        {
+          key: "cmd-grid-goto",
+          section: "commands",
+          label: t.palette.goToRow,
+          icon: "search",
+          run: () => window.dispatchEvent(new CustomEvent("nv-grid-goto-row")),
+        },
+        {
+          key: "cmd-grid-filter",
+          section: "commands",
+          label: t.palette.filterGrid,
+          icon: "search",
+          run: () => window.dispatchEvent(new CustomEvent("nv-grid-filter")),
+        },
+      );
+    }
+
     for (const c of state.connections) {
       list.push({
         key: `conn-${c.id}`,
@@ -140,9 +164,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     }
 
     return list;
-    // editorActive: editor entries join/leave with the registry (Stage F).
+    // editorActive/gridActive: entries join/leave with the registries (Stage F).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, editorActive]);
+  }, [state, editorActive, gridActive]);
 
   const filtered = useMemo(() => {
     if (query.trim() === "") return items;

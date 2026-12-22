@@ -30,8 +30,8 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
     BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, GridChange,
-    GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult, MssqlAuth, NodeId, QueryRequest,
-    RowSet, Transport, TreeNode,
+    GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult, GridSort, MssqlAuth, NodeId,
+    QueryRequest, RowSet, SortDirection, Transport, TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -570,7 +570,16 @@ impl Session for MssqlSession {
     /// M4 Stage A: open a table or view for editing — edit metadata plus one
     /// page of rows. `offset`/`limit` are clamped to >= 0 (a negative is a
     /// caller mistake, not an error). Any other node kind is a Config error.
-    async fn grid_open(&self, node: NodeId, offset: i64, limit: i64) -> DriverResult<GridOpen> {
+    /// `sort` (M4 Stage F) overrides the ORDER BY for the row query; an
+    /// unknown/unsortable column is a Config error resolved against the
+    /// engine's own catalog.
+    async fn grid_open(
+        &self,
+        node: NodeId,
+        offset: i64,
+        limit: i64,
+        sort: Option<GridSort>,
+    ) -> DriverResult<GridOpen> {
         let raw = split_id(node.as_str());
         if raw.is_empty() {
             return Err(DriverError::Config(
@@ -587,6 +596,7 @@ impl Session for MssqlSession {
                     raw[0] == KIND_VIEW,
                     offset.max(0),
                     limit.max(0),
+                    sort,
                 )
                 .await
             }
@@ -1182,6 +1192,7 @@ impl MssqlSession {
         is_view: bool,
         offset: i64,
         limit: i64,
+        sort: Option<GridSort>,
     ) -> DriverResult<GridOpen> {
         if db.is_empty() || schema.is_empty() || name.is_empty() {
             return Err(DriverError::Config("empty name segment in node id".into()));
@@ -1219,12 +1230,20 @@ impl MssqlSession {
         };
 
         // -- the row page --------------------------------------------------------
-        let order_cols = grid_order_columns(&key_names, &catalog);
-        let order_clause = if order_cols.is_empty() {
-            // Every column unsortable (or no columns at all): still paginate.
-            "ORDER BY (SELECT NULL)".to_owned()
-        } else {
-            format!("ORDER BY {}", quote_ident_list(&order_cols))
+        // M4 Stage F: a client-requested sort wins; otherwise key columns win
+        // verbatim (deterministic), else every sortable column, else the
+        // unordered-scan fallback. All branches still paginate.
+        let order_clause = match &sort {
+            Some(s) => format!("ORDER BY {}", resolve_grid_sort(s, &catalog)?),
+            None => {
+                let order_cols = grid_order_columns(&key_names, &catalog);
+                if order_cols.is_empty() {
+                    // Every column unsortable (or no columns at all): paginate.
+                    "ORDER BY (SELECT NULL)".to_owned()
+                } else {
+                    format!("ORDER BY {}", quote_ident_list(&order_cols))
+                }
+            }
         };
         let row_sql = format!(
             "{} SELECT * FROM {}.{} {} OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY",
@@ -1469,6 +1488,40 @@ const GRID_UNSORTABLE_TYPES: &[&str] = &[
     "json",
     "vector",
 ];
+
+/// M4 Stage F: resolve a client-requested sort against the engine's column
+/// catalog. Matching is case-insensitive (the catalog is authoritative — the
+/// client may send any casing); an unknown column or an unsortable type
+/// (`GRID_UNSORTABLE_TYPES`, probed Msg 306/305/13636/…) is a Config error the
+/// UI surfaces verbatim. Returns the full ORDER BY expression, e.g. `[Id] ASC`.
+fn resolve_grid_sort(
+    sort: &GridSort,
+    catalog: &[GridCatalogColumn],
+) -> Result<String, DriverError> {
+    let col = catalog
+        .iter()
+        .find(|c| !c.name.is_empty() && c.name.eq_ignore_ascii_case(&sort.column));
+    let col = match col {
+        Some(c) => c,
+        None => {
+            return Err(DriverError::Config(format!(
+                "cannot sort by '{}': no such column",
+                sort.column
+            )))
+        }
+    };
+    if GRID_UNSORTABLE_TYPES.contains(&col.type_name.to_ascii_lowercase().as_str()) {
+        return Err(DriverError::Config(format!(
+            "cannot sort by '{}': type {} is not sortable",
+            col.name, col.type_name
+        )));
+    }
+    let dir = match sort.direction {
+        SortDirection::Asc => "ASC",
+        SortDirection::Desc => "DESC",
+    };
+    Ok(format!("{} {}", quote_ident(&col.name), dir))
+}
 
 /// One row of the grid column-catalog query (see [`MssqlSession::grid_open_for`]).
 struct GridCatalogColumn {
@@ -4477,7 +4530,7 @@ mod tests {
 
         // -- PK table: metadata alignment, key indices, types, defaults -------
         let pk = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 0, 2)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 0, 2, None)
             .await
             .expect("grid open pk");
         assert_eq!(pk.meta.columns.len(), pk.page.columns.len());
@@ -4521,15 +4574,59 @@ mod tests {
 
         // -- pagination past the first page ------------------------------------
         let page2 = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 2, 5)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), 2, 5, None)
             .await
             .expect("grid open pk page 2");
         assert_eq!(page2.page.rows.len(), 1);
         assert_eq!(page2.page.rows[0][0].as_i64(), Some(3));
 
+        // -- M4 Stage F: server-side sort override -----------------------------
+        // Case-insensitive column match, DESC order: "c" sorts first.
+        let sorted = session
+            .grid_open(
+                NodeId::new(format!("table:{db}:dbo:GLivePk")),
+                0,
+                10,
+                Some(GridSort {
+                    column: "V".to_owned(),
+                    direction: SortDirection::Desc,
+                }),
+            )
+            .await
+            .expect("grid open sorted");
+        assert_eq!(sorted.page.rows[0][1].as_str(), Some("c"));
+        // Unsortable type (the heap's `text` column): Config error.
+        let bad = session
+            .grid_open(
+                NodeId::new(format!("table:{db}:dbo:GLiveHeap")),
+                0,
+                10,
+                Some(GridSort {
+                    column: "t".to_owned(),
+                    direction: SortDirection::Asc,
+                }),
+            )
+            .await
+            .expect_err("text column unsortable");
+        assert!(bad.to_string().contains("cannot sort"), "{bad}");
+        // Unknown column: Config error naming it.
+        let bad2 = session
+            .grid_open(
+                NodeId::new(format!("table:{db}:dbo:GLivePk")),
+                0,
+                10,
+                Some(GridSort {
+                    column: "zz".to_owned(),
+                    direction: SortDirection::Asc,
+                }),
+            )
+            .await
+            .expect_err("unknown sort column");
+        assert!(bad2.to_string().contains("zz"), "{bad2}");
+
         // -- negative offset/limit clamp to 0, never an error ------------------
         let clamped = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), -5, -5)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLivePk")), -5, -5, None)
             .await
             .expect("negative offset/limit");
         assert!(clamped.page.rows.is_empty());
@@ -4537,20 +4634,20 @@ mod tests {
 
         // -- empty table: Some(0) count; past-the-end is an empty page --------
         let empty = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 0, 10)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 0, 10, None)
             .await
             .expect("grid open empty");
         assert_eq!(empty.page.total_rows, Some(0));
         assert!(empty.page.rows.is_empty());
         let past_end = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 50, 10)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveEmpty")), 50, 10, None)
             .await
             .expect("grid open past end");
         assert!(past_end.page.rows.is_empty());
 
         // -- all-unsortable table: ORDER BY (SELECT NULL) fallback pages ------
         let lob = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveLob")), 0, 10)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveLob")), 0, 10, None)
             .await
             .expect("grid open lob-only");
         assert!(lob.meta.key_columns.is_empty());
@@ -4559,7 +4656,7 @@ mod tests {
 
         // -- heap: no PK -> warning; text column stays out of ORDER BY ---------
         let heap = session
-            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveHeap")), 0, 10)
+            .grid_open(NodeId::new(format!("table:{db}:dbo:GLiveHeap")), 0, 10, None)
             .await
             .expect("grid open heap");
         assert!(heap.meta.key_columns.is_empty());
@@ -4585,7 +4682,7 @@ mod tests {
 
         // -- view: read-only, NULL count ---------------------------------------
         let view = session
-            .grid_open(NodeId::new(format!("view:{db}:dbo:vGLive")), 0, 10)
+            .grid_open(NodeId::new(format!("view:{db}:dbo:vGLive")), 0, 10, None)
             .await
             .expect("grid open view");
         assert!(view.meta.read_only_reason.is_some());
@@ -4678,7 +4775,7 @@ mod tests {
         // are pinned together. The PK table orders by its key; the heap falls
         // back to catalog-column order — both deterministic.
         async fn pk_rows(session: &dyn Session, node: NodeId) -> Vec<(i64, String)> {
-            let open = session.grid_open(node, 0, 100).await.expect("pk readback");
+            let open = session.grid_open(node, 0, 100, None).await.expect("pk readback");
             open.page
                 .rows
                 .iter()
@@ -4692,7 +4789,7 @@ mod tests {
         }
         async fn heap_rows(session: &dyn Session, node: NodeId) -> Vec<(i64, Option<String>)> {
             let open = session
-                .grid_open(node, 0, 100)
+                .grid_open(node, 0, 100, None)
                 .await
                 .expect("heap readback");
             open.page
@@ -5280,19 +5377,19 @@ mod tests {
         };
         // Root node.
         let err = session
-            .grid_open(NodeId::root(), 0, 10)
+            .grid_open(NodeId::root(), 0, 10, None)
             .await
             .expect_err("root");
         assert!(err.to_string().contains("tree root"), "unexpected: {err}");
         // Non-table/view kind.
         let err = session
-            .grid_open(NodeId::new("db:master"), 0, 10)
+            .grid_open(NodeId::new("db:master"), 0, 10, None)
             .await
             .expect_err("db kind");
         assert!(err.to_string().contains("no grid"), "unexpected: {err}");
         // Wrong segment count.
         let err = session
-            .grid_open(NodeId::new("table:short"), 0, 10)
+            .grid_open(NodeId::new("table:short"), 0, 10, None)
             .await
             .expect_err("short");
         assert!(
@@ -5301,13 +5398,62 @@ mod tests {
         );
         // Empty db segment (fires before `USE [];`).
         let err = session
-            .grid_open(NodeId::new("table::dbo:t"), 0, 10)
+            .grid_open(NodeId::new("table::dbo:t"), 0, 10, None)
             .await
             .expect_err("empty segment");
         assert!(
             err.to_string().contains("empty name segment"),
             "unexpected: {err}"
         );
+    }
+
+    // -- M4 Stage F: sort resolution (pure, adversarial) -------------------------
+
+    #[test]
+    fn grid_sort_resolution() {
+        let catalog = vec![
+            cat_col("Id", "int"),
+            cat_col("Note", "nvarchar"),
+            cat_col("Blob", "image"),
+        ];
+        // Case-insensitive match resolves to the catalog's exact casing.
+        let s = GridSort {
+            column: "id".to_owned(),
+            direction: SortDirection::Asc,
+        };
+        assert_eq!(resolve_grid_sort(&s, &catalog).unwrap(), "[Id] ASC");
+        let s = GridSort {
+            column: "NOTE".to_owned(),
+            direction: SortDirection::Desc,
+        };
+        assert_eq!(resolve_grid_sort(&s, &catalog).unwrap(), "[Note] DESC");
+        // Unknown column: Config error naming the requested column.
+        let s = GridSort {
+            column: "nope".to_owned(),
+            direction: SortDirection::Asc,
+        };
+        let err = resolve_grid_sort(&s, &catalog).expect_err("unknown");
+        assert!(err.to_string().contains("nope"), "{err}");
+        // Unsortable type: Config error naming the column and its type.
+        let s = GridSort {
+            column: "blob".to_owned(),
+            direction: SortDirection::Asc,
+        };
+        let err = resolve_grid_sort(&s, &catalog).expect_err("image");
+        assert!(err.to_string().contains("Blob"), "{err}");
+        // Bracket in the name is escaped for the identifier.
+        let weird = vec![cat_col("a]b", "int")];
+        let s = GridSort {
+            column: "a]b".to_owned(),
+            direction: SortDirection::Asc,
+        };
+        assert_eq!(resolve_grid_sort(&s, &weird).unwrap(), "[a]]b] ASC");
+        // Empty catalog: everything is unknown.
+        let s = GridSort {
+            column: "x".to_owned(),
+            direction: SortDirection::Asc,
+        };
+        assert!(resolve_grid_sort(&s, &[]).is_err());
     }
 
     // -- adversarial: numeric extremes in parameters ------------------------

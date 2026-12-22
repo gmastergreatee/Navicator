@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use crate::driver::{
     BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DriverError, DriverRegistry,
-    GridChange, GridOpen, GridSaveResult, MssqlAuth, NodeId, QueryRequest, SessionPool, TreeNode,
+    GridChange, GridOpen, GridSaveResult, GridSort, MssqlAuth, NodeId, QueryRequest, SessionPool,
+    TreeNode,
 };
 use crate::editor::{
     EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress, RunRegistry,
@@ -428,6 +429,8 @@ pub async fn completion_context(
 /// session (opened on demand): edit metadata plus one page of rows. Runs on
 /// the BROWSE pool — grid reads are short; a timed-out read discards only the
 /// browse session per the M0 policy. Frontend sends camelCase `offset`/`limit`.
+/// `sort` (M4 Stage F) is an optional `{column, direction}` ORDER BY override;
+/// `null` keeps the engine's default ordering.
 #[tauri::command]
 pub async fn table_open(
     storage: State<'_, Storage>,
@@ -437,6 +440,7 @@ pub async fn table_open(
     node: String,
     offset: i64,
     limit: i64,
+    sort: Option<GridSort>,
 ) -> Result<GridOpen, String> {
     // Config (with password re-injected) is fetched under the storage lock,
     // then the guard is dropped before any await (same discipline as
@@ -450,7 +454,7 @@ pub async fn table_open(
         .open(driver, &id, &config)
         .await
         .map_err(crate::editor::err)?;
-    match session.grid_open(NodeId::new(node), offset, limit).await {
+    match session.grid_open(NodeId::new(node), offset, limit, sort).await {
         Ok(open) => Ok(open),
         Err(e) => {
             // M0 timeout policy: a timed-out query leaves the connection

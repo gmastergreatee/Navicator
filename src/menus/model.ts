@@ -20,6 +20,7 @@ import type { AppState } from "../state/store";
 import { selectActiveMode, selectModes, selectSidebarCollapsed } from "../state/store";
 import type { en } from "../i18n/en";
 import { hasActiveEditor } from "../editor/activeEditor";
+import { hasGridDoc } from "../editor/gridStore";
 import { modCombo, modKey, modShortcut } from "../util/platform";
 
 export interface MenuCommand {
@@ -75,6 +76,9 @@ export interface MenuActions {
   formatDocument: () => void;
   runQuery: () => void;
   runAll: () => void;
+  // M4 Stage F — grid navigation (dispatch window events the grid listens for).
+  gridGoToRow: () => void;
+  gridFilter: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -88,6 +92,9 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
   // Editor commands light up only while a query tab is mounted (Stage F).
   // The MenuBar subscribes to the registry so this read stays live.
   const editorAvailable = hasActiveEditor();
+  // M4 Stage F: grid navigation lights up while a grid document exists (the
+  // MenuBar subscribes to the grid store so this read stays live).
+  const gridAvailable = hasGridDoc();
 
   return [
     {
@@ -158,6 +165,19 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
         })),
         { id: "view.sep2", role: "separator" },
         { id: "view.reload", label: t.menu.reload, shortcut: modKey("R"), run: actions.reload },
+        { id: "view.sep3", role: "separator" },
+        {
+          id: "view.goToRow",
+          label: t.menu.goToRow,
+          enabled: gridAvailable,
+          run: actions.gridGoToRow,
+        },
+        {
+          id: "view.filterGrid",
+          label: t.menu.filterGrid,
+          enabled: gridAvailable,
+          run: actions.gridFilter,
+        },
       ],
     },
     {

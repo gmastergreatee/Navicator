@@ -1469,3 +1469,153 @@ describe("identity toggle (M4 Stage D)", () => {
     expect(docState().selectedCell?.rowToken).toBe(tokenOf(1));
   });
 });
+
+// --- M4 Stage F: sort, filter, paging --------------------------------------------
+
+describe("header sort (M4 Stage F)", () => {
+  it("clicking a header cycles none → asc → desc → none, refetching each time", async () => {
+    mockOpen.mockResolvedValue(openResult([[2, "bob"], [1, "alice"]]));
+    const view = await renderLoaded();
+    const sortBtn = (i: number): HTMLElement =>
+      Array.from(view.container.querySelectorAll(".nv-grid-th-sort"))[i] as HTMLElement;
+
+    fireEvent.click(sortBtn(0));
+    await waitFor(() => expect(docState().sort).toEqual({ column: "id", direction: "asc" }));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, {
+      column: "id",
+      direction: "asc",
+    });
+
+    fireEvent.click(sortBtn(0));
+    await waitFor(() => expect(docState().sort).toEqual({ column: "id", direction: "desc" }));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, {
+      column: "id",
+      direction: "desc",
+    });
+
+    fireEvent.click(sortBtn(0));
+    await waitFor(() => expect(docState().sort).toBe(null));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, undefined);
+  });
+
+  it("the active sort column shows its direction indicator", async () => {
+    mockOpen.mockResolvedValue(openResult(ROWS));
+    const view = await renderLoaded();
+    const sortBtn = (): HTMLElement =>
+      view.container.querySelector(".nv-grid-th-sort") as HTMLElement;
+
+    fireEvent.click(sortBtn());
+    await waitFor(() => expect(sortBtn().querySelector(".nv-grid-sort-ind")?.textContent).toBe(" ▲"));
+    expect(docState().sort).toEqual({ column: "id", direction: "asc" });
+  });
+
+  it("a failed sort surfaces the error with a Retry that re-runs the same request", async () => {
+    const view = await renderLoaded();
+    mockOpen.mockRejectedValueOnce(new Error("sort boom"));
+    const sortBtn = view.container.querySelector(".nv-grid-th-sort") as HTMLElement;
+    fireEvent.click(sortBtn);
+
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-crud-toolbar")?.textContent).toContain("sort boom"),
+    );
+    expect(docState().sort).toEqual({ column: "id", direction: "asc" });
+
+    // Retry re-runs the same sort request.
+    const retry = Array.from(
+      (view.container.querySelector(".nv-crud-toolbar") as HTMLElement).querySelectorAll("button"),
+    ).find((b) => b.textContent === t.grid.retry) as HTMLElement;
+    expect(retry).toBeDefined();
+    fireEvent.click(retry);
+    await waitFor(() => expect(docState().loadError).toBe(null));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, {
+      column: "id",
+      direction: "asc",
+    });
+  });
+});
+
+describe("client-side filter (M4 Stage F)", () => {
+  it("filters loaded rows case-insensitively and compacts the render list", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "BOB" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(1));
+    expect(view.container.querySelector(".nv-grid-row")?.textContent).toContain("bob");
+    // Clearing restores the full list.
+    fireEvent.change(input, { target: { value: "" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(2));
+  });
+
+  it("shows the no-match note when nothing matches", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "zzz" } });
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-grid-note")?.textContent).toBe(
+        t.grid.noFilterMatches,
+      ),
+    );
+  });
+});
+
+describe("pager (M4 Stage F)", () => {
+  /** Pager buttons in display order: first, prev, next, last. */
+  function pagerButtons(view: ReturnType<typeof render>): HTMLElement[] {
+    return Array.from(
+      (view.container.querySelector(".nv-grid-pager") as HTMLElement).querySelectorAll("button"),
+    );
+  }
+
+  it("shows the rows-range indicator from totalRows", async () => {
+    const view = await renderLoaded();
+    expect(view.container.querySelector(".nv-grid-range")?.textContent).toBe(
+      t.grid.rowsRange.replace("{a}", "1").replace("{b}", "2").replace("{n}", "2"),
+    );
+  });
+
+  it("next/first/last fetch the page containing the target row", async () => {
+    const view = await renderLoaded(ROWS, meta(), 1200);
+    // Next from page 0 → row 500 → offset 500.
+    fireEvent.click(pagerButtons(view)[2]);
+    await waitFor(() => expect(docState().pages.has(GRID_PAGE_SIZE)).toBe(true));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", GRID_PAGE_SIZE, GRID_PAGE_SIZE, undefined);
+    // Last → row 1199 → offset 1000.
+    fireEvent.click(pagerButtons(view)[3]);
+    await waitFor(() => expect(docState().pages.has(1000)).toBe(true));
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 1000, GRID_PAGE_SIZE, undefined);
+    // First → row 0 → offset 0 (cached, no extra fetch).
+    const before = mockOpen.mock.calls.length;
+    fireEvent.click(pagerButtons(view)[0]);
+    await waitFor(() => expect(docState().pages.has(0)).toBe(true));
+    expect(mockOpen).toHaveBeenCalledTimes(before);
+  });
+
+  it("jump-to-row commits a 1-based row number and scrolls to it", async () => {
+    const view = await renderLoaded(ROWS, meta(), 1200);
+    const goto = view.container.querySelector(".nv-grid-goto") as HTMLInputElement;
+    fireEvent.change(goto, { target: { value: "600" } });
+    fireEvent.keyDown(goto, { key: "Enter" });
+    await waitFor(() => expect(docState().pages.has(GRID_PAGE_SIZE)).toBe(true));
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    expect(grid.scrollTop).toBe(599 * ROW_HEIGHT);
+  });
+
+  it("an out-of-range jump clamps to the last row", async () => {
+    const view = await renderLoaded(ROWS, meta(), 3);
+    const goto = view.container.querySelector(".nv-grid-goto") as HTMLInputElement;
+    fireEvent.change(goto, { target: { value: "99" } });
+    fireEvent.keyDown(goto, { key: "Enter" });
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    await waitFor(() => expect(grid.scrollTop).toBe(2 * ROW_HEIGHT));
+  });
+});
+
+describe("grid focus model (M4 Stage F)", () => {
+  it("selecting a cell focuses the grid container", async () => {
+    const view = await renderLoaded();
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    expect(grid.tabIndex).toBe(0);
+    fireEvent.click(cellAt(view, 0, 1));
+    expect(view.container.contains(document.activeElement)).toBe(true);
+  });
+});

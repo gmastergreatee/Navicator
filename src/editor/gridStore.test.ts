@@ -24,11 +24,13 @@ import type { GridColumn, GridMeta, GridOpenResult } from "../api";
 import type { GridDoc } from "./gridStore";
 import {
   GRID_PAGE_SIZE,
+  applySort,
   buildChanges,
   cellValue,
   coerceForColumn,
   docKey,
   hasPendingChanges,
+  hasGridDoc,
   isDirtyCell,
   openDoc,
   parseIdentityValue,
@@ -212,7 +214,7 @@ describe("hasPendingChanges", () => {
 function blankProbe(): GridDoc {
   return {
     loading: false, loadError: null, meta: null, pages: new Map(),
-    totalRows: null, warning: null, saving: false, saveError: null,
+    totalRows: null, warning: null, sort: null, saving: false, saveError: null,
     lastResult: null, edits: new Map(), deleted: new Set(),
     inserts: [], generation: 0, selectedCell: null, draftText: null,
   };
@@ -324,7 +326,7 @@ describe("openDoc", () => {
   it("loads page 0 with the documented arguments and stores meta/rows", async () => {
     mockOpen.mockResolvedValue(openResult([[1, "alice"]]));
     await openDoc("c1", "n1");
-    expect(mockOpen).toHaveBeenCalledWith("c1", "n1", 0, GRID_PAGE_SIZE);
+    expect(mockOpen).toHaveBeenCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, undefined);
     expect(doc()).toMatchObject({ loading: false, loadError: null, totalRows: 1 });
     expect(doc()?.meta?.columns.map((c) => c.name)).toEqual(["id", "name"]);
     expect(doc()?.pages.get(0)).toEqual([[1, "alice"]]);
@@ -379,7 +381,7 @@ describe("ensurePage", () => {
     await openDoc("c1", "n1");
     mockOpen.mockResolvedValue(openResult([[2, "bob"]]));
     await ensurePage("c1", "n1", 500);
-    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 500, GRID_PAGE_SIZE);
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 500, GRID_PAGE_SIZE, undefined);
     expect(doc()?.pages.get(500)).toEqual([[2, "bob"]]);
   });
 
@@ -585,8 +587,74 @@ describe("reloadDoc", () => {
   it("an unknown doc is created and loaded", async () => {
     mockOpen.mockResolvedValue(openResult([[1, "alice"]]));
     await reloadDoc("cX", "nX");
-    expect(mockOpen).toHaveBeenCalledWith("cX", "nX", 0, GRID_PAGE_SIZE);
+    expect(mockOpen).toHaveBeenCalledWith("cX", "nX", 0, GRID_PAGE_SIZE, undefined);
     expect(gridStore.getState().docs[docKey("cX", "nX")]).toBeDefined();
+  });
+});
+
+describe("applySort", () => {
+  it("keyed tables keep the edit buffer; sort, generation and page-0 refetch all update", async () => {
+    await withDoc([[1, "alice"], [2, "bob"]]);
+    setCellEdit("c1", "n1", "[1]", 1, "ALICE");
+    toggleRowDeleted("c1", "n1", "[2]");
+    const genBefore = doc()?.generation ?? 0;
+    mockOpen.mockResolvedValue(openResult([[2, "bob"], [1, "alice"]]));
+    await applySort("c1", "n1", { column: "id", direction: "asc" });
+    expect(doc()?.sort).toEqual({ column: "id", direction: "asc" });
+    expect(doc()?.generation).toBe(genBefore + 1);
+    expect(doc()?.edits.get("[1]")?.get(1)).toMatchObject({ stack: ["ALICE"] });
+    expect(doc()?.deleted.has("[2]")).toBe(true);
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, {
+      column: "id",
+      direction: "asc",
+    });
+  });
+
+  it("heap tables clear edits, deletes and inserts (position tokens shift)", async () => {
+    mockOpen.mockResolvedValue(openResult([[1, "alice"], [2, "bob"]], meta({ key_columns: [] })));
+    await openDoc("c1", "n1");
+    setCellEdit("c1", "n1", "pos:0:0", 1, "ALICE");
+    toggleRowDeleted("c1", "n1", "pos:0:1");
+    expect(doc()?.edits.size).toBe(1);
+    await applySort("c1", "n1", { column: "name", direction: "desc" });
+    expect(doc()?.edits.size).toBe(0);
+    expect(doc()?.deleted.size).toBe(0);
+    expect(doc()?.sort).toEqual({ column: "name", direction: "desc" });
+  });
+
+  it("a failed sort keeps the new sort on the doc and surfaces loadError", async () => {
+    await withDoc([[1, "alice"]]);
+    mockOpen.mockRejectedValue(new Error("boom"));
+    await applySort("c1", "n1", { column: "id", direction: "desc" });
+    expect(doc()?.sort).toEqual({ column: "id", direction: "desc" });
+    expect(doc()?.loadError).toContain("boom");
+    expect(doc()?.loading).toBe(false);
+  });
+
+  it("null sort restores the backend default order", async () => {
+    await withDoc([[1, "alice"]]);
+    await applySort("c1", "n1", { column: "id", direction: "asc" });
+    await applySort("c1", "n1", null);
+    expect(doc()?.sort).toBe(null);
+    expect(mockOpen).toHaveBeenLastCalledWith("c1", "n1", 0, GRID_PAGE_SIZE, undefined);
+  });
+
+  it("applySort on an unknown doc creates and loads it", async () => {
+    mockOpen.mockResolvedValue(openResult([[1, "alice"]]));
+    await applySort("cX", "nX", { column: "id", direction: "asc" });
+    expect(gridStore.getState().docs[docKey("cX", "nX")]).toMatchObject({
+      sort: { column: "id", direction: "asc" },
+    });
+  });
+});
+
+describe("hasGridDoc", () => {
+  it("false with no docs, true once a doc exists", async () => {
+    expect(hasGridDoc()).toBe(false);
+    await withDoc([[1, "alice"]]);
+    expect(hasGridDoc()).toBe(true);
+    resetGridStore();
+    expect(hasGridDoc()).toBe(false);
   });
 });
 

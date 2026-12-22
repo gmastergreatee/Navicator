@@ -28,7 +28,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import type { GridChange, GridMeta, GridSaveResult } from "../api";
+import type { GridChange, GridMeta, GridSaveResult, GridSort } from "../api";
 import { tableOpen, tableSave } from "../api";
 
 /** One cell's edit history: the loaded original plus every successive edit. */
@@ -51,6 +51,10 @@ export interface GridDoc {
   pages: Map<number, unknown[][]>;
   totalRows: number | null;
   warning: string | null;
+  /** M4 Stage F: the server-side sort in effect for page loads (null = the
+   *  backend's default order). Survives reloads; cleared only by another
+   *  sort. */
+  sort: GridSort | null;
   saving: boolean;
   saveError: string | null;
   lastResult: GridSaveResult | null;
@@ -115,6 +119,12 @@ export function useGridStore(): GridStoreState {
 /** Document key: connection + node pair. */
 export function docKey(connectionId: string, nodeId: string): string {
   return `${connectionId}\u0000${nodeId}`;
+}
+
+/** M4 Stage F: true when at least one grid document exists. Menu/palette
+ *  gating reads this at build time; subscribers re-render on store changes. */
+export function hasGridDoc(): boolean {
+  return Object.keys(gridStore.getState().docs).length > 0;
 }
 
 /** Rows per table_open fetch window (same cadence as the result grid). */
@@ -260,6 +270,7 @@ function blankDoc(): GridDoc {
     pages: new Map(),
     totalRows: null,
     warning: null,
+    sort: null,
     saving: false,
     saveError: null,
     lastResult: null,
@@ -308,7 +319,8 @@ async function loadPage(
   inflightPages.set(genKey, currentGen);
   gridStore.patchDoc(key, { loading: true, loadError: null });
   try {
-    const result = await tableOpen(connectionId, nodeId, offset, GRID_PAGE_SIZE);
+    const sort = gridStore.getState().docs[key]?.sort ?? null;
+    const result = await tableOpen(connectionId, nodeId, offset, GRID_PAGE_SIZE, sort ?? undefined);
     if ((gridStore.getState().docs[key]?.generation ?? 0) !== currentGen) return; // stale
     gridStore.patchDoc(key, {
       loading: false,
@@ -336,6 +348,31 @@ export async function ensurePage(connectionId: string, nodeId: string, offset: n
   if (doc === null || doc === undefined) return;
   if (doc.pages.has(offset)) return;
   await loadPage(key, connectionId, nodeId, offset);
+}
+
+/** M4 Stage F: switch the server-side sort and reload page 0. Bumps the
+ *  generation (stale in-flight responses drop) and clears cached pages.
+ *  Keyed tables keep their edit buffer — row tokens are key-column values,
+ *  stable across sorts; heap tables clear it (position tokens shift). `sort`
+ *  null restores the backend's default order. A failed sort leaves the doc in
+ *  its new state with `loadError` set — Retry re-runs the same request. */
+export async function applySort(
+  connectionId: string,
+  nodeId: string,
+  sort: GridSort | null,
+): Promise<void> {
+  const key = ensureDoc(connectionId, nodeId);
+  const doc = gridStore.getState().docs[key];
+  if (doc === undefined) return;
+  const keepBuffer = doc.meta !== null && doc.meta.key_columns.length > 0;
+  gridStore.patchDoc(key, {
+    sort,
+    generation: doc.generation + 1,
+    pages: new Map(),
+    totalRows: null,
+    ...(keepBuffer ? {} : { edits: new Map(), deleted: new Set(), inserts: [] }),
+  });
+  await loadPage(key, connectionId, nodeId, 0);
 }
 
 /** Set one cell's edited value (pushes onto the edit stack). Setting a value

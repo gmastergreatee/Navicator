@@ -16,6 +16,8 @@ import { BUILTIN_MODES, DEFAULT_MODE_ID } from "../theme/modes";
 import { en } from "../i18n/en";
 import { modCombo, modKey, modShortcut } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
+import { resetGridStore, gridStore } from "../editor/gridStore";
+import type { GridDoc } from "../editor/gridStore";
 import { buildMenu, type MenuActions, type MenuCommand, type MenuSection } from "./model";
 
 /** Stand-in instance for registry tests (the model never touches it). */
@@ -81,6 +83,9 @@ function spyActions(): MenuActions {
     formatDocument: vi.fn(),
     runQuery: vi.fn(),
     runAll: vi.fn(),
+    // M4 Stage F grid navigation.
+    gridGoToRow: vi.fn(),
+    gridFilter: vi.fn(),
   };
 }
 
@@ -256,6 +261,25 @@ describe("View menu", () => {
 
   beforeEach(() => {
     actions = spyActions();
+    resetGridStore(); // grid-gating tests below toggle this
+  });
+
+  it("Go to Row / Filter Grid are disabled while no grid doc exists", () => {
+    const sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.goToRow").enabled).toBe(false);
+    expect(find(sections, "view.filterGrid").enabled).toBe(false);
+  });
+
+  it("Go to Row / Filter Grid enable and dispatch once a grid doc exists", () => {
+    // hasGridDoc() only counts keys — a stub doc is enough for the gate.
+    gridStore.set({ docs: { stub: {} as GridDoc } });
+    const sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.goToRow").enabled).toBe(true);
+    expect(find(sections, "view.filterGrid").enabled).toBe(true);
+    find(sections, "view.goToRow").run!();
+    expect(actions.gridGoToRow).toHaveBeenCalledTimes(1);
+    find(sections, "view.filterGrid").run!();
+    expect(actions.gridFilter).toHaveBeenCalledTimes(1);
   });
 
   it("Connection list checkbox mirrors the effective collapse state (inverted)", () => {

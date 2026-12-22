@@ -38,10 +38,12 @@ import {
 import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
+import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
 import { HEADER_HEIGHT, ROW_HEIGHT, cellDisplay, visibleRange } from "./ResultGrid";
 import {
   addInsertRow,
+  applySort,
   buildChanges,
   cellValue,
   coerceForColumn,
@@ -284,6 +286,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   // Diff review dialog (Stage E): null = closed. `excluded` holds the change
   // indices the user unchecked — those stay in the buffer for the next save.
   const [review, setReview] = useState<{ excluded: Set<number> } | null>(null);
+  // M4 Stage F: client-side filter over the LOADED rows (case-insensitive
+  // contains over every column's display text) and the jump-to-row field.
+  const [filter, setFilter] = useState("");
+  const [gotoInput, setGotoInput] = useState("");
+  const gotoInputRef = useRef<HTMLInputElement | null>(null);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
@@ -307,6 +315,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const selectCell = useCallback(
     (rowToken: string, colIndex: number): void => {
       setDocUiState(connectionId, nodeId, { selectedCell: { rowToken, colIndex } });
+      // Keyboard focus model (Stage F): the grid container is focusable, and
+      // selecting a cell moves focus to it so the container's key handler
+      // (arrows/Tab/typing) works without a second click.
+      scrollRef.current?.focus({ preventScroll: true });
     },
     [connectionId, nodeId],
   );
@@ -525,6 +537,76 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     [connectionId, nodeId],
   );
 
+  // --- M4 Stage F: navigation ------------------------------------------------------
+
+  /** Palette/Menu "Go to Row"/"Filter Grid" focus requests (window events
+   *  dispatched by the menu/palette handlers). */
+  useEffect(() => {
+    const onGoto = (): void => {
+      gotoInputRef.current?.focus();
+      gotoInputRef.current?.select();
+    };
+    const onFilter = (): void => {
+      filterInputRef.current?.focus();
+      filterInputRef.current?.select();
+    };
+    window.addEventListener("nv-grid-goto-row", onGoto);
+    window.addEventListener("nv-grid-filter", onFilter);
+    return () => {
+      window.removeEventListener("nv-grid-goto-row", onGoto);
+      window.removeEventListener("nv-grid-filter", onFilter);
+    };
+  }, []);
+
+  /** Jump to an absolute row index: fetch its page and scroll it into view.
+   *  Clamped to [0, totalRows-1] when the count is known; unfetched windows
+   *  render empty cells and the scroll handler fetches on demand. */
+  const gotoRow = useCallback(
+    async (rowIndex: number): Promise<void> => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      const max =
+        fresh.totalRows !== null ? Math.max(0, fresh.totalRows - 1) : Number.MAX_SAFE_INTEGER;
+      const idx = Math.min(max, Math.max(0, Math.trunc(rowIndex)));
+      const off = Math.floor(idx / GRID_PAGE_SIZE) * GRID_PAGE_SIZE;
+      await ensurePage(connectionId, nodeId, off);
+      const el = scrollRef.current;
+      if (el !== null) {
+        el.scrollTop = idx * ROW_HEIGHT;
+        setScrollTop(idx * ROW_HEIGHT);
+      }
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Header sort cycle: none → asc → desc → none. Server-side reload through
+   *  the store (keyed tables keep their edit buffer; heaps clear it). A failed
+   *  sort surfaces verbatim via the load-error banner. */
+  const onSortClick = useCallback(
+    (colIndex: number): void => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined || fresh.meta === null) return;
+      const col = fresh.meta.columns[colIndex];
+      if (col === undefined) return;
+      const cur = fresh.sort;
+      let next: GridSort | null;
+      if (cur !== null && cur.column === col.name) {
+        next = cur.direction === "asc" ? { column: col.name, direction: "desc" } : null;
+      } else {
+        next = { column: col.name, direction: "asc" };
+      }
+      void applySort(connectionId, nodeId, next);
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Commit the jump-to-row field: 1-based row number, clamped to the table. */
+  const onGotoSubmit = useCallback((): void => {
+    const n = Number(gotoInput.trim());
+    if (!Number.isFinite(n) || n < 1) return;
+    void gotoRow(Math.trunc(n) - 1);
+  }, [gotoInput, gotoRow]);
+
   // --- keyboard -----------------------------------------------------------------------
 
   const onKeyDown = useCallback(
@@ -669,7 +751,28 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const meta = doc.meta;
   const loadedEnd = loadedEndFor(doc);
   const totalRendered = loadedEnd + doc.inserts.length;
-  const { start, end } = visibleRange(scrollTop, viewportHeight, totalRendered);
+  // M4 Stage F: the filter applies to the LOADED rows only (case-insensitive
+  // contains over every column's display text); unfetched windows never match.
+  // The render list compacts matched rows so virtualization stays contiguous.
+  const filterQ = filter.trim().toLowerCase();
+  const filterActive = filterQ !== "";
+  const matchesValues = (values: unknown[]): boolean =>
+    values.some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(filterQ));
+  const renderList: { abs: number; slice: RowSlice }[] = [];
+  for (let abs = 0; abs < totalRendered; abs += 1) {
+    const slice = resolveRow(doc, abs, loadedEnd);
+    if (slice.kind === "insert") {
+      const cells = doc.inserts[slice.index];
+      if (!filterActive || matchesValues(meta.columns.map((_c, ci) => cells?.[ci]))) {
+        renderList.push({ abs, slice });
+      }
+    } else if (!filterActive) {
+      renderList.push({ abs, slice });
+    } else if (slice.row !== null && matchesValues(slice.row)) {
+      renderList.push({ abs, slice });
+    }
+  }
+  const { start, end } = visibleRange(scrollTop, viewportHeight, renderList.length);
   const template = `repeat(${Math.max(1, meta.columns.length)}, minmax(120px, 1fr))`;
   const keySet = new Set(meta.key_columns);
   const editable = meta.read_only_reason === null;
@@ -859,6 +962,20 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         )}
         {doc.warning !== null && <span className="nv-crud-banner warn">{doc.warning}</span>}
         {doc.saveError !== null && <span className="nv-crud-banner warn">{doc.saveError}</span>}
+        {doc.loadError !== null && (
+          // M4 Stage F: a failed sort/load surfaces verbatim; Retry re-runs the
+          // same request (the doc keeps its sort until one succeeds).
+          <span className="nv-crud-banner warn">
+            {doc.loadError}{" "}
+            <button
+              type="button"
+              className="nv-btn sm"
+              onClick={() => void applySort(connectionId, nodeId, doc.sort)}
+            >
+              {t.grid.retry}
+            </button>
+          </span>
+        )}
         {doc.lastResult !== null && !doc.lastResult.committed && (
           <span className="nv-crud-conflict">
             <span className="nv-crud-banner warn">
@@ -872,6 +989,15 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             </button>
           </span>
         )}
+        <input
+          ref={filterInputRef}
+          className="nv-grid-filter"
+          placeholder={t.grid.filterTitle}
+          aria-label={t.grid.filterTitle}
+          value={filter}
+          onChange={(ev) => setFilter(ev.target.value)}
+          onKeyDown={(ev) => ev.stopPropagation()}
+        />
         <span className="nv-crud-spacer" />
         <button
           type="button"
@@ -898,41 +1024,60 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       <div
         className="nv-result-grid"
         ref={scrollRef}
+        tabIndex={0}
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >
         <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
-          {meta.columns.map((col, ci) => (
-            <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
-              {keySet.has(ci) && (
-                <span className="nv-grid-th-key">
-                  <Icon name="key" size={12} />
-                </span>
-              )}
-              {col.identity && (
-                <span className="nv-grid-th-identity" title={t.grid.identityColumn}>
-                  <Icon name="identity" size={12} />
-                </span>
-              )}
-              {col.name}
-            </div>
-          ))}
+          {meta.columns.map((col, ci) => {
+            const dir = doc.sort !== null && doc.sort.column === col.name ? doc.sort.direction : null;
+            return (
+              <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
+                {keySet.has(ci) && (
+                  <span className="nv-grid-th-key">
+                    <Icon name="key" size={12} />
+                  </span>
+                )}
+                {col.identity && (
+                  <span className="nv-grid-th-identity" title={t.grid.identityColumn}>
+                    <Icon name="identity" size={12} />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="nv-grid-th-sort"
+                  title={dir === "asc" ? t.grid.sortAsc : dir === "desc" ? t.grid.sortDesc : t.grid.sortNone}
+                  aria-label={`${col.name}: ${dir ?? t.grid.sortNone}`}
+                  onClick={() => onSortClick(ci)}
+                >
+                  {col.name}
+                  <span className="nv-grid-sort-ind" aria-hidden>
+                    {dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
         </div>
-        {totalRendered === 0 ? (
-          <div className="nv-grid-note">{t.editor.noRows}</div>
+        {renderList.length === 0 ? (
+          <div className="nv-grid-note">
+            {filterActive ? t.grid.noFilterMatches : t.editor.noRows}
+          </div>
         ) : (
-          <div className="nv-grid-canvas" style={{ height: totalRendered * ROW_HEIGHT }}>
+          <div className="nv-grid-canvas" style={{ height: renderList.length * ROW_HEIGHT }}>
             {Array.from({ length: Math.max(0, end - start) }, (_, i) => {
+              const entry = renderList[start + i];
               const rowIndex = start + i;
-              const slice = resolveRow(doc, rowIndex, loadedEnd);
+              const top = rowIndex * ROW_HEIGHT;
+              const slice = entry.slice;
               if (slice.kind === "insert") {
                 return (
                   <div
-                    key={rowIndex}
+                    key={entry.abs}
                     className="nv-grid-row insert"
                     title={t.grid.removeInsertHint}
-                    style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                    style={{ top, gridTemplateColumns: template }}
                   >
                     {meta.columns.map((_col, ci) => insertCell(slice.index, ci))}
                   </div>
@@ -942,9 +1087,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                 // Unfetched window — empty cells, never fake NULLs.
                 return (
                   <div
-                    key={rowIndex}
+                    key={entry.abs}
                     className="nv-grid-row"
-                    style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                    style={{ top, gridTemplateColumns: template }}
                   >
                     {meta.columns.map((col) => (
                       <div key={col.name} className="nv-grid-td" />
@@ -959,10 +1104,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
               const row = slice.row;
               return (
                 <div
-                  key={rowIndex}
+                  key={entry.abs}
                   className={`nv-grid-row${deleted ? " deleted" : ""}`}
                   title={t.grid.deleteRowHint}
-                  style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                  style={{ top, gridTemplateColumns: template }}
                 >
                   {meta.columns.map((_col, ci) => existingCell(token, row, ci))}
                 </div>
@@ -970,6 +1115,75 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             })}
           </div>
         )}
+      </div>
+      <div className="nv-grid-pager">
+        <span className="nv-grid-range">
+          {doc.totalRows !== null
+            ? t.grid.rowsRange
+                .replace("{a}", String(Math.min(start + 1, doc.totalRows)))
+                .replace("{b}", String(Math.min(end, doc.totalRows)))
+                .replace("{n}", String(doc.totalRows))
+            : ""}
+        </span>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.firstPage}
+          disabled={doc.loading || doc.totalRows === null}
+          onClick={() => void gotoRow(0)}
+        >
+          «
+        </button>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.prevPage}
+          disabled={doc.loading || doc.totalRows === null}
+          onClick={() => void gotoRow((Math.floor(start / GRID_PAGE_SIZE) - 1) * GRID_PAGE_SIZE)}
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.nextPage}
+          disabled={doc.loading || doc.totalRows === null}
+          onClick={() => void gotoRow((Math.floor(start / GRID_PAGE_SIZE) + 1) * GRID_PAGE_SIZE)}
+        >
+          ›
+        </button>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.grid.lastPage}
+          disabled={doc.loading || doc.totalRows === null}
+          onClick={() => void gotoRow((doc.totalRows ?? 1) - 1)}
+        >
+          »
+        </button>
+        <input
+          ref={gotoInputRef}
+          className="nv-grid-goto"
+          placeholder={t.grid.gotoRowTitle}
+          aria-label={t.grid.gotoRowTitle}
+          value={gotoInput}
+          onChange={(ev) => setGotoInput(ev.target.value)}
+          onKeyDown={(ev) => {
+            ev.stopPropagation();
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              onGotoSubmit();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="nv-btn sm"
+          disabled={doc.totalRows === null}
+          onClick={onGotoSubmit}
+        >
+          {t.grid.goto}
+        </button>
       </div>
       {ctxMenu !== null && (
         <>

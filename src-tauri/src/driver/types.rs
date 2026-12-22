@@ -165,6 +165,25 @@ pub struct GridOpen {
     pub page: GridPage,
 }
 
+/// M4 Stage F: a client-requested ORDER BY override for grid paging.
+/// `column` is the raw column name, matched case-insensitively against the
+/// engine's column catalog; `direction` picks the order. An engine that
+/// cannot honour a request (unknown column, unsortable type) answers a
+/// [`DriverError::Config`] — the UI surfaces the message verbatim.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GridSort {
+    pub column: String,
+    pub direction: SortDirection,
+}
+
+/// Sort direction on the wire (serde: `"asc"` / `"desc"`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
 /// One pending edit against a grid target (M4 Stage B).
 ///
 /// Cells are `(column name, value)` PAIRS, not maps: serde_json here is built

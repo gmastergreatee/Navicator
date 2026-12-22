@@ -11,7 +11,7 @@ pub use mssql::MssqlDriver;
 pub use types::{
     BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, CompletionItem,
     ConnectionConfig, GridChange, GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult,
-    MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, Transport, TreeNode,
+    GridSort, MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, SortDirection, Transport, TreeNode,
 };
 
 use std::collections::HashMap;
@@ -99,11 +99,18 @@ pub trait Session: Send + Sync {
     -> DriverResult<Vec<CompletionItem>>;
     /// M4 CRUD grid: open `node` for editing — edit metadata plus one page of
     /// rows (`offset`/`limit`, both 0-based; negative is a caller mistake).
-    /// Engines without grid support answer [`DriverError::Config`] (fixable by
+    /// `sort` optionally overrides the ORDER BY for the page query (Stage F);
+    /// engines without grid support answer [`DriverError::Config`] (fixable by
     /// the caller's choice of engine/node, not by retrying) — that default is
     /// exactly this impl, so an engine opts in by overriding it alone.
-    async fn grid_open(&self, node: NodeId, offset: i64, limit: i64) -> DriverResult<GridOpen> {
-        let _ = (node, offset, limit);
+    async fn grid_open(
+        &self,
+        node: NodeId,
+        offset: i64,
+        limit: i64,
+        sort: Option<GridSort>,
+    ) -> DriverResult<GridOpen> {
+        let _ = (node, offset, limit, sort);
         Err(DriverError::Config(
             "grid editing is not supported by this engine".into(),
         ))

@@ -49,6 +49,7 @@ import {
   undoActive,
 } from "../editor/actions";
 import { useActiveEditor } from "../editor/activeEditor";
+import { useGridStore } from "../editor/gridStore";
 import {
   closeWindow,
   isWindowMaximized,
@@ -90,6 +91,9 @@ export default function MenuBar() {
   // Editor-menu enablement: buildMenu reads the registry synchronously, this
   // subscription forces a rebuild whenever it changes (see menus/model.ts).
   const editorActive = useActiveEditor();
+  // M4 Stage F: same pattern for grid-document gating (View → Go to Row /
+  // Filter Grid light up while a grid document exists).
+  useGridStore();
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -131,6 +135,10 @@ export default function MenuBar() {
       formatDocument: formatDocument,
       runQuery: runQuery,
       runAll: runAll,
+      // M4 Stage F — grid navigation: dispatch the window events the mounted
+      // grid listens for (focus its jump-to-row / filter field).
+      gridGoToRow: () => window.dispatchEvent(new CustomEvent("nv-grid-goto-row")),
+      gridFilter: () => window.dispatchEvent(new CustomEvent("nv-grid-filter")),
     }),
     [selectedId],
   );

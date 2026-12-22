@@ -298,6 +298,17 @@ export interface GridColumn {
   default: string | null;
 }
 
+/** Sort direction (wire mirror of driver::SortDirection). */
+export type SortDirection = "asc" | "desc";
+
+/** M4 Stage F: a client-requested server-side sort. `column` is matched
+ *  case-insensitively against the engine catalog; an unknown column or an
+ *  unsortable type is a Config error surfaced verbatim by `tableOpen`. */
+export interface GridSort {
+  column: string;
+  direction: SortDirection;
+}
+
 export interface GridMeta {
   /** Columns in engine order — the same order SELECT * returns. */
   columns: GridColumn[];
@@ -460,8 +471,9 @@ export async function tableOpen(
   node: string,
   offset: number,
   limit: number,
+  sort?: GridSort,
 ): Promise<GridOpenResult> {
-  return invoke<GridOpenResult>("table_open", { id, node, offset, limit });
+  return invoke<GridOpenResult>("table_open", { id, node, offset, limit, sort });
 }
 
 /** Apply pending grid edits in ONE transaction. Any conflict rolls back every

@@ -46,8 +46,13 @@ review and conflict-safe saves.
   overwrites conflicting rows). Read-only banners for views / no-PK targets
   and computed/identity gating already in place since C/D. 852 frontend tests
   pass.
-- **Stage F — navigation + close-out** ⬜ planned (page controls, jump-to-row,
-  filter/sort, docs + gallery close-out).
+- **Stage F — navigation + close-out** ✅ done 2026-12-22: server-side sort
+  (header cycle none→asc→desc, `GridSort` wire type, case-insensitive catalog
+  resolution, verbatim errors + Retry), page controls (first/prev/next/last +
+  range + jump-to-row via `ensurePage`), client-side filter over loaded rows,
+  focusable grid container (`tabIndex={0}`, focus on cell select), View-menu +
+  palette entries gated on a live grid doc. 874 frontend tests + 216 Rust
+  tests pass; tsc clean; vite build ✓.
 
 **v1 framing:** M4 close-out is one more work session (F); total remaining
 ≈ 5–6 milestone-equivalents, so v1.0 ≈ 3–5 weeks of continued work at the
@@ -102,10 +107,23 @@ tests + an adversarial pass, committed and pushed.
   Review dialog listing pending changes with per-change toggles, commit or
   discard; conflict surfacing (reload / retry / force); read-only banners for
   views, computed columns and no-PK targets.
-- **Stage F — navigation + close-out** *(task 7)*
-  Page controls, jump-to-row, filter/sort on the loaded page (server-side sort
-  on demand); menu/palette/status integration; docs close-out; live visual
-  verification against SQL Express with gallery screenshots.
+- **Stage F — navigation + close-out** *(task 7)* ✅ DONE
+  - Server-side sort: header buttons cycle none → asc → desc; `GridSort
+    {column, direction}` wire type; backend `resolve_grid_sort` matches
+    case-insensitively against the catalog, denies unsortable types, errors
+    surface verbatim via the load-error banner (Retry re-runs the same
+    request). Keyed tables keep their edit buffer across sorts; heaps clear
+    edits/deletes/inserts (position tokens shift).
+  - Page controls: first/prev/next/last + "X–Y of Z" range from `totalRows`,
+    jump-to-row (1-based, clamped) fetching the target page via `ensurePage`.
+  - Client-side filter over the LOADED rows (case-insensitive contains, any
+    column; insert rows included; compacts the virtualized render list).
+  - Keyboard: grid container is `tabIndex={0}`; cell select moves focus to it.
+  - Menu (View → Go to Row / Filter Grid) and palette entries, both gated on
+    a live grid document; they dispatch window events the mounted grid listens
+    for.
+  - Live visual verification against SQL Express + gallery screenshots: see
+    the verification note below once taken.
 
 Task → stage map: 1→A,C · 2→C,D · 3→E · 4→B,E · 5→D · 6→A,E · 7→F.
 
