@@ -7,6 +7,44 @@
 Open any table and edit it like Navicat's grid — but with explicit diff
 review and conflict-safe saves.
 
+## Progress
+
+- **Stage A — backend grid read** ✅ done 2026-12-20 (`77274d3`): wire types,
+  `Session::grid_open` + MSSQL override (catalog metadata, paged PK-ordered
+  SELECT, no-PK fallback + warning), `table_open` command. Live test passes.
+- **Stage B — backend save** ✅ done 2026-12-20 (`84fb954`): `Session::grid_save`
+  + MSSQL override (one mega-batch per save: conflicts/ids table vars, DML with
+  `IF @@ROWCOUNT = 0` conflict capture, `SCOPE_IDENTITY()`, CATCH rollback +
+  defensive `IDENTITY_INSERT OFF`); `table_save` command. 215/215 Rust tests +
+  live round-trip S1–S9 pass.
+- **Stage C — frontend store + grid tab** ✅ done 2026-12-20/21
+  (`8a068b2`→`3cd2887`): api.ts `tableOpen`/`tableSave`; discriminated-union
+  workspace hosting grid tabs with per-kind icons; custom observable
+  edit-buffer store (dirty cells keyed by row token + column, per-cell undo
+  stack); CRUD grid on the shared ResultGrid windowing; Tree double-click opens
+  grid tabs; results-pane gating. 801 frontend tests pass.
+- **Stage D — editing UX** 🚧 in progress:
+  - **D1 identity toggle** ✅ done 2026-12-21 (`7d68ba5`): per-table
+    "Allow identity editing" context-menu toggle persisted in settings;
+    identity cells read-only by default with silent no-op; distinct hash
+    header icon.
+  - **D2 type-aware editors** ✅ done 2026-12-22 (`124473c`): bit checkbox
+    (immediate boolean commit), native date picker (ISO lossless, complete-value
+    commit), long-value modal dialog (NVARCHAR/TEXT/XML/JSON + every `(max)`),
+    explicit NULL button on nullable columns, precision-preserving numeric
+    (verbatim strings, no float round-trip). 823 frontend tests pass.
+  - **D3 spreadsheet focus model** ⬜ next: printable key starts edit seeded
+    with that character; Tab/Shift+Tab navigation; insert-row flag polish.
+- **Stage E — diff review + save flow** ⬜ planned (per-change review dialog,
+  conflict reload/retry/force, read-only banners).
+- **Stage F — navigation + close-out** ⬜ planned (page controls, jump-to-row,
+  filter/sort, docs + gallery close-out).
+
+**v1 framing:** M4 close-out is a few more work sessions (E is the heavy
+remainder); total remaining ≈ 6–7 milestone-equivalents, so v1.0 ≈ 3–5 weeks
+of continued work at the current pace. Risks: Linux artifact verification needs
+CI (no unix host); M5 docking split/composite semantics still open.
+
 ## Stage plan (A–F)
 
 Backend-first, mirroring M3's stage discipline; every stage lands with full
