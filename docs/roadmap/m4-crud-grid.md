@@ -1,6 +1,6 @@
 # M4 — CRUD data grid
 
-**Status:** 🚧 in progress · **Depends on:** M2, M3 (shared grid component) · **Blocks:** —
+**Status:** ✅ done 2026-12-22 · **Depends on:** M2, M3 (shared grid component) · **Blocks:** —
 
 ## Goal
 
@@ -54,9 +54,8 @@ review and conflict-safe saves.
   palette entries gated on a live grid doc. 874 frontend tests + 216 Rust
   tests pass; tsc clean; vite build ✓.
 
-**v1 framing:** M4 close-out is one more work session (F); total remaining
-≈ 5–6 milestone-equivalents, so v1.0 ≈ 3–5 weeks of continued work at the
-current pace. Risks: Linux artifact verification needs CI (no unix host);
+**v1 framing:** M4 shipped 2026-12-22 with all stages A–F live-verified.
+Remaining known risks: Linux artifact verification needs CI (no unix host);
 M5 docking split/composite semantics still open.
 
 ## Stage plan (A–F)
@@ -122,8 +121,15 @@ tests + an adversarial pass, committed and pushed.
   - Menu (View → Go to Row / Filter Grid) and palette entries, both gated on
     a live grid document; they dispatch window events the mounted grid listens
     for.
-  - Live visual verification against SQL Express + gallery screenshots: see
-    the verification note below once taken.
+  - Live visual verification against SQL Express + gallery screenshots:
+    DONE 2026-12-22 — full end-to-end pass on FeeHeadGroupItem (SQL Express):
+    filter "99" narrowed rows, sort cycle none→asc→desc verified with server
+    reorder (NULLs first ascending), pager range, jump-to-row, Tab row-major
+    focus. Found and fixed two live bugs (commit `2cef76b`): the MenuBar
+    sections memo didn't depend on the grid store (View → Go to Row/Filter
+    Grid stuck disabled after mount) and `runCommand` stole focus from the
+    grid input focused by nv-grid-* events. Regression tests added; live
+    re-verified after the fix. Gallery: `docs/screenshots/m4-grid-sort.png`.
 
 Task → stage map: 1→A,C · 2→C,D · 3→E · 4→B,E · 5→D · 6→A,E · 7→F.
 
