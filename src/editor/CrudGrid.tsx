@@ -8,8 +8,12 @@
  * unsaved edits.
  *
  * Stage C interaction model (Stage D adds type-aware editors + the identity
- * toggle; Stage E adds diff review + conflict UI):
+ * toggle + the spreadsheet focus model; Stage E adds diff review + conflict
+ * UI):
  * - Click selects a cell; double-click (or Enter/F2) starts an inline edit.
+ * - Spreadsheet focus model (Stage D3): typing a printable character starts
+ *   an edit seeded with that character (it replaces the cell content);
+ *   Tab/Shift+Tab move the selection cell by cell in row-major order.
  * - Enter commits, Escape cancels, clicking away commits via blur.
  * - Ctrl+Z undoes the focused cell's last edit (stack semantics live in the store).
  * - Delete marks/unmarks the focused row for deletion (struck-through until
@@ -265,11 +269,13 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   );
 
   /** Start editing one cell: select it and seed the draft from its current
-   *  value. Gated by column editability (read-only targets, computed columns
-   *  and — unless the toggle is on — identity columns). Setting the selection
-   *  here is required — the overlay renders only for the selected cell. */
+   *  value. `seed` overrides the seed (Stage D3: a typed printable character
+   *  replaces the cell content, spreadsheet-style). Gated by column
+   *  editability (read-only targets, computed columns and — unless the toggle
+   *  is on — identity columns). Setting the selection here is required — the
+   *  overlay renders only for the selected cell. */
   const startEdit = useCallback(
-    (rowToken: string, colIndex: number): void => {
+    (rowToken: string, colIndex: number, seed?: string): void => {
       const fresh = docAt(docKey(connectionId, nodeId));
       if (fresh === undefined || fresh.meta === null) return;
       if (!columnEditable(fresh.meta, colIndex, identityAllowed)) return;
@@ -277,12 +283,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       const col = fresh.meta.columns[colIndex];
       if (col !== undefined && isLongText(col)) {
         setDocUiState(connectionId, nodeId, { selectedCell: { rowToken, colIndex }, draftText: null });
-        setLongText({ rowToken, colIndex, text: draftFor(fresh, rowToken, colIndex) });
+        setLongText({ rowToken, colIndex, text: seed ?? draftFor(fresh, rowToken, colIndex) });
         return;
       }
       setDocUiState(connectionId, nodeId, {
         selectedCell: { rowToken, colIndex },
-        draftText: draftFor(fresh, rowToken, colIndex),
+        draftText: seed ?? draftFor(fresh, rowToken, colIndex),
       });
     },
     [connectionId, nodeId, identityAllowed],
@@ -497,6 +503,32 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         setDocUiState(connectionId, nodeId, { selectedCell: { rowToken: entries[curIdx].token, colIndex: col } });
         return;
       }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        // Spreadsheet convention (Stage D3): Tab/Shift+Tab move the selection
+        // cell by cell in row-major order (existing rows, then insert rows),
+        // clamped at both ends. No selection → Tab starts at the first cell,
+        // Shift+Tab at the last.
+        const colCount = meta.columns.length;
+        const total = entries.length * colCount;
+        const rowIdx = sel === null ? -1 : entries.findIndex((en) => en.token === sel.rowToken);
+        const curColSafe = sel === null ? 0 : Math.min(colCount - 1, Math.max(0, sel.colIndex));
+        const curFlat = rowIdx === -1 || sel === null ? -1 : rowIdx * colCount + curColSafe;
+        const delta = e.shiftKey ? -1 : 1;
+        // No selection → Tab starts at the first cell, Shift+Tab at the last;
+        // with a selection, move one cell and clamp at both ends.
+        const next =
+          curFlat === -1
+            ? delta === 1
+              ? 0
+              : total - 1
+            : Math.min(total - 1, Math.max(0, curFlat + delta));
+        const target = entries[Math.floor(next / colCount)];
+        setDocUiState(connectionId, nodeId, {
+          selectedCell: { rowToken: target.token, colIndex: next % colCount },
+        });
+        return;
+      }
       if (e.key === "Enter" || e.key === "F2") {
         e.preventDefault();
         selectCell(entries[curIdx].token, curCol);
@@ -512,6 +544,16 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         } else {
           toggleRowDeleted(connectionId, nodeId, sel.rowToken);
         }
+        return;
+      }
+      // Spreadsheet focus model (Stage D3): typing a printable character on a
+      // selected cell starts editing seeded with that character — it replaces
+      // the cell content. Modifier combos (Ctrl+Z & friends) and control keys
+      // are excluded; the editable-column gate inside startEdit keeps gated
+      // cells a silent no-op, matching Navicat's feedback model.
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && sel !== null) {
+        e.preventDefault();
+        startEdit(sel.rowToken, sel.colIndex, e.key);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {

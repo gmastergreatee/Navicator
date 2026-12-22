@@ -471,6 +471,205 @@ describe("keyboard navigation", () => {
   });
 });
 
+// --- spreadsheet focus model (M4 Stage D3) -------------------------------------------
+
+describe("spreadsheet focus model (M4 Stage D3)", () => {
+  const longMeta = (): GridMeta =>
+    meta({ columns: [column("id", { identity: true }), column("doc", { type_tag: "text" })] });
+
+  function gridOf(view: ReturnType<typeof render>): HTMLElement {
+    return view.container.querySelector(".nv-result-grid") as HTMLElement;
+  }
+
+  it("a printable key starts editing seeded with that character (replaces content)", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1)); // select the name cell
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    expect(docState().draftText).toBe("x");
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input.value).toBe("x"); // the old content is replaced, not appended
+  });
+
+  it("a seeded draft commits through the normal path", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "xy" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: ["xy"] });
+  });
+
+  it("typing on a gated (identity) column is a silent no-op", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 0)); // identity column, toggle off
+    fireEvent.keyDown(gridOf(view), { key: "9" });
+    expect(docState().draftText).toBeNull();
+    expect(view.container.querySelector(".nv-grid-cell-input")).toBeNull();
+  });
+
+  it("typing with no selection does nothing", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    expect(docState().draftText).toBeNull();
+    expect(docState().selectedCell).toBeNull();
+  });
+
+  it("modifier combos are not typing (Ctrl+Z keeps undoing)", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "x", ctrlKey: true });
+    expect(docState().draftText).toBeNull();
+    // Seed an edit, then Ctrl+Z must still undo it (not seed "z").
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "bob2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(gridOf(view), { key: "z", ctrlKey: true });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: [] });
+  });
+
+  it("Space seeds a single space", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: " " });
+    expect(docState().draftText).toBe(" ");
+  });
+
+  it("typing on a long-text column opens the modal seeded with the character", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "z" });
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    expect(area.value).toBe("z");
+  });
+
+  it("typing on an insert cell seeds that insert cell", async () => {
+    const view = await renderLoaded([[1, "alice"]]);
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    expect(docState().draftText).toBe("x");
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().inserts[0]).toEqual({ 1: "x" });
+  });
+
+  it("Tab moves the selection row-major to the next cell", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1)); // (row 0, col 1)
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(2), colIndex: 0 });
+  });
+
+  it("Shift+Tab moves back row-major", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 1, 0)); // (row 1, col 0)
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+  });
+
+  it("Tab clamps at the last cell and Shift+Tab at the first", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 1, 1)); // last cell
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(2), colIndex: 1 });
+    fireEvent.click(cellAt(view, 0, 0)); // first cell
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 0 });
+  });
+
+  it("Tab with no selection starts at the first cell; Shift+Tab clamps there", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 0 });
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 0 });
+  });
+
+  it("Tab navigation spans insert rows", async () => {
+    const view = await renderLoaded([[1, "alice"]]);
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:0", colIndex: 1 });
+    // Shift+Tab walks back through the insert row, then onto the last
+    // existing cell — insert rows are part of the navigation order.
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true });
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:0", colIndex: 0 });
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+  });
+
+  it("Tab is ignored while a draft is live", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.doubleClick(cellAt(view, 0, 1)); // editing starts
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 }); // unchanged
+  });
+
+  // --- adversarial edge cases ---------------------------------------------------------
+
+  it("Alt combos are not typing either", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "x", altKey: true });
+    expect(docState().draftText).toBeNull();
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+  });
+
+  it("a printable key is ignored while the context menu is open", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.contextMenu(gridOf(view));
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    expect(docState().draftText).toBeNull();
+  });
+
+  it("a printable key is ignored while the long-value modal is open", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.doubleClick(cellAt(view, 0, 1)); // modal opens
+    expect(view.container.querySelector(".nv-modal-card")).not.toBeNull();
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    expect(docState().draftText).toBeNull();
+    expect(view.container.querySelector(".nv-modal-card")).not.toBeNull(); // modal survives
+  });
+
+  it("typing 1 on a bit cell seeds the checked checkbox (blur closes it)", async () => {
+    const m = meta({ columns: [column("id", { identity: true }), column("flag", { type_tag: "bit" })] });
+    const view = await renderLoaded([[1, false]], m);
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "1" });
+    const box = view.container.querySelector(".nv-grid-bit-input") as HTMLInputElement;
+    expect(box.checked).toBe(true); // seeded draft "1" renders checked
+    // The toggle is the commit — a blur just closes the picker.
+    fireEvent.blur(box);
+    expect(docState().draftText).toBeNull();
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined();
+  });
+
+  it("a single-column grid: Tab moves row by row", async () => {
+    const m = meta({ columns: [column("id", { identity: true })] });
+    const view = await renderLoaded([[1], [2]], m);
+    fireEvent.click(cellAt(view, 0, 0));
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(2), colIndex: 0 });
+  });
+
+  it("Tab crosses from one insert row to the next", async () => {
+    const view = await renderLoaded([[1, "alice"]]);
+    const add = buttonsByLabel(view, t.grid.addRow)[0];
+    fireEvent.click(add); // selects (insert:0, col 1)
+    fireEvent.click(add); // selects (insert:1, col 1)
+    // Walk back to the first insert row, then Tab into the second.
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true }); // (insert:1, col 0)
+    fireEvent.keyDown(gridOf(view), { key: "Tab", shiftKey: true }); // (insert:0, col 1)
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:0", colIndex: 1 });
+    fireEvent.keyDown(gridOf(view), { key: "Tab" });
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:1", colIndex: 0 });
+  });
+});
+
 // --- type-aware editors (M4 Stage D2) ------------------------------------------------
 
 describe("editor classification helpers", () => {

@@ -2303,7 +2303,13 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 }
 
 .nv-grid-row.insert .nv-grid-td {
-  background: color-mix(in srgb, var(--nv-accent) 8%, transparent);
+  background: color-mix(in srgb, var(--nv-accent) 12%, transparent);
+}
+
+/* Insert-row flag (M4 Stage D3): a distinct accent bar marks unsaved new rows
+ * (inset so it never shifts the grid columns). */
+.nv-grid-row.insert {
+  box-shadow: inset 3px 0 0 var(--nv-accent);
 }
 
 /* Inline cell editor overlay (fills the cell). */
