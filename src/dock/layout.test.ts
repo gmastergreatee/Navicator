@@ -1,0 +1,372 @@
+/**
+ * M5 Stage A — dock engine tests. Pure reducer: invariants after every
+ * operation, plus the adversarial cases from the stage plan (drop-on-self,
+ * duplicate ids, empty layouts, close-last-panel, size normalization).
+ */
+
+import { describe, expect, it } from "vitest";
+import {
+  BASE_PANEL_TYPES,
+  DockError,
+  MIN_SPLIT,
+  type DockLayout,
+  activate,
+  closePanel,
+  compositeTypesOf,
+  cornerEdge,
+  defaultLayout,
+  deserializeLayout,
+  dockFloating,
+  dropOn,
+  emptyLayout,
+  findNodeById,
+  floatPanel,
+  isBasePanelType,
+  moveToGroup,
+  panelTypeCollection,
+  resizeSplit,
+  retypePanel,
+  serializeLayout,
+  splitMirror,
+} from "./layout";
+
+/** Every operation must preserve these invariants. */
+function expectValid(layout: DockLayout) {
+  const panelIds: string[] = [];
+  const walk = (node: DockLayout["root"]): void => {
+    if (!node) return;
+    if (node.kind === "group") {
+      expect(node.panels.length).toBeGreaterThan(0);
+      expect(node.panels).toContain(node.active);
+      panelIds.push(...node.panels);
+      return;
+    }
+    expect(node.children.length).toBeGreaterThanOrEqual(2);
+    expect(node.dir === "h" || node.dir === "v").toBe(true);
+    expect(node.sizes.length).toBe(node.children.length);
+    const sum = node.sizes.reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(1, 9);
+    node.children.forEach(walk);
+  };
+  walk(layout.root);
+  for (const id of Object.keys(layout.panels)) {
+    const inTree = panelIds.filter((p) => p === id).length;
+    const floating = layout.floating.filter((f) => f === id).length;
+    expect(inTree + floating).toBe(1);
+  }
+  for (const f of layout.floating) expect(layout.panels[f]).toBeTruthy();
+}
+
+function normalLayout(): DockLayout {
+  return defaultLayout("normal");
+}
+
+describe("defaultLayout", () => {
+  it("builds a valid layout for every built-in mode", () => {
+    for (const mode of ["minimal", "normal", "advanced"] as const) {
+      const layout = defaultLayout(mode);
+      expectValid(layout);
+      expect(Object.keys(layout.panels)).toHaveLength(mode === "advanced" ? 4 : 3);
+      for (const t of BASE_PANEL_TYPES) {
+        const has = Object.values(layout.panels).some((p) => p.type === t);
+        expect(has).toBe(mode === "advanced" || t !== "inspector");
+      }
+    }
+  });
+
+  it("minimal starts with the sidebar collapsed", () => {
+    const layout = defaultLayout("minimal");
+    const root = layout.root!;
+    expect(root.kind).toBe("split");
+    if (root.kind === "split") expect(root.sizes[0]).toBe(0);
+  });
+
+  it("advanced has three columns", () => {
+    const root = defaultLayout("advanced").root!;
+    expect(root.kind === "split" && root.children).toHaveLength(3);
+  });
+});
+
+describe("emptyLayout", () => {
+  it("is empty and valid", () => {
+    const layout = emptyLayout();
+    expect(layout.root).toBeNull();
+    expect(layout.floating).toEqual([]);
+    expect(layout.panels).toEqual({});
+    expectValid(layout);
+  });
+});
+
+describe("activate", () => {
+  it("switches the active tab and is a no-op when already active", () => {
+    const layout = normalLayout();
+    const g = findNodeById(layout.root, "g:sidebar")!;
+    expect(g.kind === "group" && g.active).toBe("main:connections");
+    const next = activate(layout, "main:tree");
+    const g2 = findNodeById(next.root, "g:sidebar")!;
+    expect(g2.kind === "group" && g2.active).toBe("main:tree");
+    expect(activate(next, "main:tree")).toBe(next); // no-op identity
+    expectValid(next);
+  });
+
+  it("throws on an unknown panel", () => {
+    expect(() => activate(normalLayout(), "nope")).toThrow(DockError);
+  });
+});
+
+describe("closePanel", () => {
+  it("removes the panel from a multi-tab group", () => {
+    let layout = normalLayout();
+    layout = dropOn(layout, "main:tree", "main:connections", "center");
+    expectValid(layout);
+    layout = closePanel(layout, "main:tree");
+    expect(layout.panels["main:tree"]).toBeUndefined();
+    expectValid(layout);
+  });
+
+  it("collapses the whole tree when the last panel closes", () => {
+    let layout = normalLayout();
+    for (const id of ["main:tree", "main:queryEditor"]) {
+      layout = closePanel(layout, id);
+    }
+    layout = closePanel(layout, "main:connections");
+    expect(layout.root).toBeNull();
+    expect(layout.floating).toEqual([]);
+    expect(Object.keys(layout.panels)).toHaveLength(0);
+    expectValid(layout);
+  });
+
+  it("removes a floating panel from the float list", () => {
+    let layout = floatPanel(normalLayout(), "main:queryEditor");
+    expectValid(layout);
+    layout = closePanel(layout, "main:queryEditor");
+    expect(layout.floating).toEqual([]);
+    expect(layout.panels["main:queryEditor"]).toBeUndefined();
+    expectValid(layout);
+  });
+});
+
+describe("moveToGroup", () => {
+  it("merges a panel into another group and activates it", () => {
+    const layout = normalLayout();
+    const next = moveToGroup(layout, "main:tree", "g:editor");
+    const g = findNodeById(next.root, "g:editor")!;
+    expect(g.kind === "group" && g.panels).toContain("main:tree");
+    expect(g.kind === "group" && g.active).toBe("main:tree");
+    expectValid(next);
+  });
+
+  it("throws for a non-group target", () => {
+    expect(() => moveToGroup(normalLayout(), "main:tree", "s:root")).toThrow(DockError);
+  });
+});
+
+describe("dropOn", () => {
+  it("merges into the target group (center)", () => {
+    const layout = defaultLayout("advanced");
+    const next = dropOn(layout, "main:inspector", "main:connections", "center");
+    const g = findNodeById(next.root, "g:sidebar")!;
+    expect(g.kind === "group" && g.panels).toContain("main:inspector");
+    expectValid(next);
+  });
+
+  it("splits beside the target (edges, all four)", () => {
+    for (const zone of ["top", "bottom", "left", "right"] as const) {
+      const next = dropOn(normalLayout(), "main:queryEditor", "main:tree", zone);
+      expectValid(next);
+      // The dragged panel now lives in its own group.
+      const groups = collectGroups(next.root);
+      const own = groups.find((g) => g.panels.includes("main:queryEditor"));
+      expect(own?.panels).toEqual(["main:queryEditor"]);
+    }
+  });
+
+  it("resolves corners to dominant edges", () => {
+    expect(cornerEdge("topLeft")).toBe("top");
+    expect(cornerEdge("bottomRight")).toBe("bottom");
+    expect(cornerEdge("topRight")).toBe("top");
+    expect(cornerEdge("bottomLeft")).toBe("bottom");
+    const next = dropOn(normalLayout(), "main:queryEditor", "main:tree", "topRight");
+    expectValid(next);
+  });
+
+  it("drop on self is a no-op (identity)", () => {
+    const layout = normalLayout();
+    expect(dropOn(layout, "main:tree", "main:tree", "center")).toBe(layout);
+    expect(dropOn(layout, "main:tree", "main:tree", "left")).toBe(layout);
+  });
+
+  it("throws on unknown ids", () => {
+    const layout = normalLayout();
+    expect(() => dropOn(layout, "ghost", "main:tree", "center")).toThrow(DockError);
+    expect(() => dropOn(layout, "main:tree", "ghost", "center")).toThrow(DockError);
+  });
+
+  it("re-docks a floating panel", () => {
+    let layout = floatPanel(normalLayout(), "main:queryEditor");
+    expectValid(layout);
+    layout = dockFloating(layout, "main:queryEditor", "main:connections", "center");
+    expect(layout.floating).toEqual([]);
+    const g = findNodeById(layout.root, "g:sidebar")!;
+    expect(g.kind === "group" && g.panels).toContain("main:queryEditor");
+    expectValid(layout);
+  });
+
+  it("dockFloating throws when the panel is docked", () => {
+    expect(() => dockFloating(normalLayout(), "main:queryEditor", "main:tree", "center")).toThrow(
+      DockError,
+    );
+  });
+});
+
+describe("splitMirror", () => {
+  it("creates an adjacent mirror of the same type", () => {
+    const layout = normalLayout();
+    const next = splitMirror(layout, "main:queryEditor", "right", "main:queryEditor:2");
+    expect(next.panels["main:queryEditor:2"].type).toBe("queryEditor");
+    expectValid(next);
+    // The mirror is a sibling of the original's group.
+    const groups = collectGroups(next.root);
+    const mirrorGroup = groups.find((g) => g.panels.includes("main:queryEditor:2"));
+    expect(mirrorGroup?.panels).toEqual(["main:queryEditor:2"]);
+  });
+
+  it("throws on duplicate id or undocked panel", () => {
+    const layout = normalLayout();
+    expect(() => splitMirror(layout, "main:queryEditor", "right", "main:queryEditor")).toThrow(
+      DockError,
+    );
+    expect(() => splitMirror(layout, "ghost", "right", "x")).toThrow(DockError);
+  });
+});
+
+describe("floatPanel", () => {
+  it("floats and re-floats idempotently", () => {
+    let layout = floatPanel(normalLayout(), "main:queryEditor");
+    expect(layout.floating).toEqual(["main:queryEditor"]);
+    expect(layout.panels["main:queryEditor"]).toBeTruthy();
+    expectValid(layout);
+    expect(floatPanel(layout, "main:queryEditor")).toBe(layout);
+  });
+});
+
+describe("retypePanel", () => {
+  it("changes the type and refreshes the title", () => {
+    const next = retypePanel(normalLayout(), "main:tree", "queryEditor");
+    expect(next.panels["main:tree"].type).toBe("queryEditor");
+    expect(next.panels["main:tree"].title).toBe("Query Editor");
+    expectValid(next);
+  });
+
+  it("keeps an explicit title when given", () => {
+    const next = retypePanel(normalLayout(), "main:tree", "queryEditor", "My Query");
+    expect(next.panels["main:tree"].title).toBe("My Query");
+  });
+});
+
+describe("composite types", () => {
+  it("lists composites for groups with 2+ panels only", () => {
+    const layout = normalLayout();
+    // The built-in sidebar group (connections+tree) is already a composite.
+    expect(compositeTypesOf(layout)).toContain("Connections, Schema Tree");
+    expect(panelTypeCollection(layout)).toContain("queryEditor");
+    expect(new Set(panelTypeCollection(layout)).size).toBe(panelTypeCollection(layout).length);
+    // A second composite appears when a 2-panel group is formed elsewhere:
+    // merge queryEditor into the inspector group (Advanced has both).
+    const adv = defaultLayout("advanced");
+    const merged = dropOn(adv, "main:queryEditor", "main:inspector", "center");
+    const composites = compositeTypesOf(merged);
+    expect(composites).toHaveLength(2);
+    expect(composites).toContain("Connections, Schema Tree");
+    expect(composites).toContain("Node Inspector, Query Editor");
+  });
+
+  it("composite disappears when the group is broken up", () => {
+    let layout = dropOn(normalLayout(), "main:tree", "main:connections", "center");
+    layout = closePanel(layout, "main:tree");
+    expect(compositeTypesOf(layout)).toEqual([]);
+  });
+});
+
+describe("resizeSplit", () => {
+  it("clamps to MIN_SPLIT and re-normalizes", () => {
+    const next = resizeSplit(normalLayout(), "s:root", 0, 0.99);
+    const root = next.root!;
+    expect(root.kind === "split" && root.sizes[0]).toBeCloseTo(1 - MIN_SPLIT, 9);
+    expectValid(next);
+    const tiny = resizeSplit(normalLayout(), "s:root", 0, 0.001);
+    const r = tiny.root!;
+    expect(r.kind === "split" && r.sizes[0]).toBeCloseTo(MIN_SPLIT, 9);
+    expectValid(tiny);
+    // In-range values pass through untouched.
+    const mid = resizeSplit(normalLayout(), "s:root", 0, 0.5);
+    const m = mid.root!;
+    expect(m.kind === "split" && m.sizes[0]).toBeCloseTo(0.5, 9);
+  });
+
+  it("throws on non-split id or bad index", () => {
+    expect(() => resizeSplit(normalLayout(), "g:sidebar", 0, 0.5)).toThrow(DockError);
+    expect(() => resizeSplit(normalLayout(), "s:root", 5, 0.5)).toThrow(DockError);
+  });
+});
+
+describe("serialize / deserialize", () => {
+  it("round-trips a mutated layout", () => {
+    let layout = dropOn(normalLayout(), "main:queryEditor", "main:tree", "right");
+    layout = floatPanel(layout, "main:connections");
+    const json = serializeLayout(layout);
+    const back = deserializeLayout(json, emptyLayout());
+    expect(back).toEqual(layout);
+    expectValid(back);
+  });
+
+  it("falls back on malformed input", () => {
+    const fallback = normalLayout();
+    for (const bad of [
+      "",
+      "not json",
+      JSON.stringify({ v: 2, root: null, floating: [], panels: {} }),
+      JSON.stringify({ v: 1, root: { kind: "group", id: "g", panels: ["ghost"], active: "ghost" }, floating: [], panels: {} }),
+      JSON.stringify({
+        v: 1,
+        root: { kind: "split", id: "s", dir: "x", children: [
+          { kind: "group", id: "a", panels: ["p"], active: "p" },
+          { kind: "group", id: "b", panels: ["p"], active: "p" },
+        ], sizes: [0.5, 0.5] }, floating: [], panels: { p: { id: "p", type: "tree", title: "t" } },
+      }),
+      JSON.stringify({
+        v: 1,
+        root: { kind: "split", id: "s", dir: "h", children: [
+          { kind: "group", id: "a", panels: ["p"], active: "p" },
+          { kind: "group", id: "b", panels: ["q"], active: "q" },
+        ], sizes: [0.5, -1] },
+        floating: [],
+        panels: { p: { id: "p", type: "tree", title: "t" }, q: { id: "q", type: "tree", title: "t" } },
+      }),
+      JSON.stringify({ v: 1, root: null, floating: ["ghost"], panels: {} }),
+      JSON.stringify({ v: 1, root: null, floating: ["p", "p"], panels: { p: { id: "p", type: "tree", title: "t" } } }),
+    ]) {
+      expect(deserializeLayout(bad, fallback)).toBe(fallback);
+    }
+  });
+});
+
+describe("type helpers", () => {
+  it("isBasePanelType matches the base list", () => {
+    expect(isBasePanelType("connections")).toBe(true);
+    expect(isBasePanelType("Connections, Query Editor")).toBe(false);
+  });
+});
+
+// --- helpers -------------------------------------------------------------
+
+function collectGroups(root: DockLayout["root"]): { panels: string[] }[] {
+  const out: { panels: string[] }[] = [];
+  const walk = (node: DockLayout["root"]): void => {
+    if (!node) return;
+    if (node.kind === "group") out.push({ panels: node.panels });
+    else node.children.forEach(walk);
+  };
+  walk(root);
+  return out;
+}
