@@ -33,8 +33,11 @@ review and conflict-safe saves.
     commit), long-value modal dialog (NVARCHAR/TEXT/XML/JSON + every `(max)`),
     explicit NULL button on nullable columns, precision-preserving numeric
     (verbatim strings, no float round-trip). 823 frontend tests pass.
-  - **D3 spreadsheet focus model** ⬜ next: printable key starts edit seeded
-    with that character; Tab/Shift+Tab navigation; insert-row flag polish.
+  - **D3 spreadsheet focus model** ✅ done 2026-12-22: printable key starts an
+    edit seeded with that character (replaces content; gated columns a silent
+    no-op), Tab/Shift+Tab move the selection cell by cell in row-major order
+    across existing + insert rows (clamped at both ends), insert rows get a
+    distinct accent-bar flag. 843 frontend tests pass.
 - **Stage E — diff review + save flow** ⬜ planned (per-change review dialog,
   conflict reload/retry/force, read-only banners).
 - **Stage F — navigation + close-out** ⬜ planned (page controls, jump-to-row,
