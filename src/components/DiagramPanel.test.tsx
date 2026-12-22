@@ -40,8 +40,15 @@ import { store } from "../state/store";
 const browseCatalog = vi.hoisted(() => vi.fn());
 const diagramGraph = vi.hoisted(() => vi.fn());
 const openGridTab = vi.hoisted(() => vi.fn());
+const fitView = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../api", () => ({ browseCatalog, diagramGraph }));
 vi.mock("../editor/workspace", () => ({ openGridTab }));
+// Only the AutoFit helper consumes useReactFlow; everything else React Flow
+// renders passes through untouched.
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@xyflow/react")>();
+  return { ...mod, useReactFlow: () => ({ fitView }) };
+});
 
 // The Stage C ELK step makes the first React Flow mount slower; under a full
 // suite's CPU contention the default 1s wait can flake. Be generous here.
@@ -101,6 +108,7 @@ beforeEach(() => {
   browseCatalog.mockReset();
   diagramGraph.mockReset();
   openGridTab.mockReset();
+  fitView.mockClear();
   browseCatalog.mockResolvedValue([
     { id: "db:TestDb", kind: "db", label: "TestDb" },
     { id: "db:master", kind: "db", label: "master" },
@@ -432,5 +440,29 @@ describe("DiagramPanel", () => {
       target: { value: "2" },
     });
     await waitFor(() => expect(screen.getByText("bridge")).toBeTruthy());
+  });
+
+  it("cards carry source and target handles (regression: RF error #008)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    // FK edges have no handle ids, so every card must expose the default
+    // source+target pair or React Flow drops the edge entirely.
+    for (const name of ["customers", "orders"]) {
+      const card = screen.getByText(name).closest(".nv-diagram-card");
+      expect(card?.querySelectorAll(".react-flow__handle")).toHaveLength(2);
+    }
+  });
+
+  it("fits the view after the async load, never re-fits on search (regression)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    await waitFor(() => expect(fitView).toHaveBeenCalled());
+    expect(fitView).toHaveBeenCalledWith({ padding: 0.15 });
+    const callsAfterLoad = fitView.mock.calls.length;
+    // Search dimming keeps the node ids stable — the fit token must not change.
+    fireEvent.change(screen.getByLabelText(t.diagram.search), {
+      target: { value: "orders" },
+    });
+    expect(fitView.mock.calls.length).toBe(callsAfterLoad);
   });
 });

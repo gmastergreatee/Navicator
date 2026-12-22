@@ -17,9 +17,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
+  Handle,
+  Position,
   ReactFlow,
   useEdgesState,
   useNodesState,
+  useReactFlow,
   type Edge,
   type Node,
   type NodeProps,
@@ -159,6 +162,10 @@ function TableCardNode({ data }: NodeProps) {
     (highlighted ? " is-highlighted" : "");
   return (
     <div className={cls} data-table-id={table.id}>
+      {/* Edge endpoints: FK edges carry no handle ids, so React Flow needs
+          default source/target handles on every card (error #008 without). */}
+      <Handle type="target" position={Position.Left} className="nv-diagram-handle" />
+      <Handle type="source" position={Position.Right} className="nv-diagram-handle" />
       <div className="nv-diagram-card-head">
         <span className="nv-diagram-card-schema">{table.schema}</span>
         <span className="nv-diagram-card-name">{table.name}</span>
@@ -199,6 +206,19 @@ function TableCardNode({ data }: NodeProps) {
 /** Module-level registry (React Flow warns when nodeTypes is re-created
  *  every render — identity must be stable). */
 const nodeTypes = { tableCard: TableCardNode };
+
+/** Fits the viewport whenever the node set changes. The `fitView` prop only
+ *  runs once at mount — before the async graph command resolves — and ELK
+ *  coordinates sit far from the origin, so without this the canvas shows an
+ *  empty pane. Keyed on the id list, so drags and search dimming (which keep
+ *  ids stable) never re-fit. */
+function AutoFit({ token }: { token: string }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    void fitView({ padding: 0.15 });
+  }, [token, fitView]);
+  return null;
+}
 
 /** Deterministic grid geometry (Stage B fallback): column-major placement,
  *  fixed cell size. Column count adapts to the table count so 100 tables
@@ -542,6 +562,7 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         >
           <Background />
           <Controls />
+          <AutoFit token={displayNodes.map((n) => n.id).join("|")} />
         </ReactFlow>
         {!loading && error === null && graph !== null && graph.tables.length === 0 && (
           <div className="nv-dock-hint nv-diagram-empty">{t.diagram.empty}</div>

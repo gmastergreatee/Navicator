@@ -706,6 +706,15 @@ html[data-motion="off"] *::after {
   overflow: hidden;
 }
 
+/* Inside a tab group the parent is a flex column with no definite height, so
+   `height: 100%` above collapses to content height — React Flow would measure
+   a 0×0 pane (error #004). Stretch via flex instead; split children keep the
+   height:100% path (their slot has a definite height). */
+.nv-dock-group > .nv-panel {
+  flex: 1 1 auto;
+  height: auto;
+}
+
 /* The docked connections panel keeps the legacy .nv-sidebar anchor class;
    inside the dock its width comes from the split slot, not the fixed var.
    (.nv-body[data-sidebar-collapsed] .nv-sidebar still wins when collapsed.) */
@@ -773,6 +782,15 @@ html[data-motion="off"] *::after {
 
 .nv-split[data-dir="v"] .nv-split-bar {
   cursor: row-resize;
+}
+
+/* Split children must be flex columns: a tab group inside a split child has
+   no definite height otherwise, so the panel (and any height-dependent body
+   like the React Flow canvas) collapses to content height. Inline `display`
+   on the child only wins when collapsed (size 0 → "none"). */
+.nv-split-child {
+  display: flex;
+  flex-direction: column;
 }
 
 .nv-split-bar:hover {
@@ -2982,6 +3000,13 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* Edge endpoints only — React Flow's default handle dots would clutter the
+   card edges, so they stay functional but invisible. */
+.nv-diagram-handle {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nv-diagram-empty {
