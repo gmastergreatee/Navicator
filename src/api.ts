@@ -225,6 +225,54 @@ export async function objectDdl(id: string, node: string): Promise<string> {
   return invoke<string>("object_ddl", { id, node });
 }
 
+// --- M6: ER diagram wire types (mirrors driver/types.rs Diagram*) ----------
+
+export interface DiagramColumn {
+  name: string;
+  /** Engine-native type name (display-only), e.g. `int`, `nvarchar`. */
+  type_tag: string;
+  nullable: boolean;
+  /** Part of the table's primary key. */
+  is_pk: boolean;
+}
+
+/** One table card. `id` is schema-qualified (`schema.name`) and doubles as
+ *  the React Flow node id — opaque, unique per database. */
+export interface DiagramTable {
+  id: string;
+  schema: string;
+  name: string;
+  /** Engine column order (matches `SELECT *`). */
+  columns: DiagramColumn[];
+}
+
+/** One foreign-key relation. `from`/`to` are table ids — the CHILD card and
+ *  the PARENT card. Column pairs stay parallel in constraint order. Actions
+ *  are DDL text (`CASCADE`, `SET NULL`, …); empty string = NO_ACTION. */
+export interface DiagramEdge {
+  /** Schema-qualified constraint name (`schema.fk_name`). */
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  from_cols: string[];
+  to_cols: string[];
+  delete_action: string;
+  update_action: string;
+}
+
+/** A whole database's ER graph: every user table and every FK between them. */
+export interface DiagramGraph {
+  tables: DiagramTable[];
+  edges: DiagramEdge[];
+}
+
+/** M6 Stage B: the whole database's ER graph on connection `id`'s pooled
+ *  session. Engines without graph support reject with a Config error. */
+export async function diagramGraph(id: string, database: string): Promise<DiagramGraph> {
+  return invoke<DiagramGraph>("diagram_graph", { id, database });
+}
+
 // --- M3: SQL editor wire types (mirrors editor/*.rs + driver/types.rs) -----
 
 export interface ColumnMeta {

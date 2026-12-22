@@ -163,6 +163,16 @@ export const en = {
     type: "Window type",
     mirror: "Split into mirror",
   },
+  diagram: {
+    database: "Database",
+    refresh: "Refresh diagram",
+    loading: "Loading diagram…",
+    retry: "Retry",
+    empty: "No tables in this database.",
+    counts: "{tables} tables · {relations} relations",
+    pk: "PK",
+    notNull: "NOT NULL",
+  },
   tree: {
     title: "Schema",
     loading: "Loading…",

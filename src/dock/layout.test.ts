@@ -67,9 +67,18 @@ describe("defaultLayout", () => {
       const layout = defaultLayout(mode);
       expectValid(layout);
       expect(Object.keys(layout.panels)).toHaveLength(mode === "advanced" ? 4 : 3);
+      // M6 Stage B: the diagram panel joins BASE_PANEL_TYPES but NOT the
+      // built-in arrangements — it is retyped in place on demand.
+      const expectedPresent: Record<string, boolean> = {
+        connections: true,
+        tree: true,
+        queryEditor: true,
+        inspector: mode === "advanced",
+        diagram: false,
+      };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);
-        expect(has).toBe(mode === "advanced" || t !== "inspector");
+        expect(has).toBe(expectedPresent[t]);
       }
     }
   });
@@ -261,6 +270,15 @@ describe("retypePanel", () => {
   it("keeps an explicit title when given", () => {
     const next = retypePanel(normalLayout(), "main:tree", "queryEditor", "My Query");
     expect(next.panels["main:tree"].title).toBe("My Query");
+  });
+
+  it("retypes to the M6 diagram panel with its human title", () => {
+    expect(isBasePanelType("diagram")).toBe(true);
+    const next = retypePanel(normalLayout(), "main:tree", "diagram");
+    expect(next.panels["main:tree"].type).toBe("diagram");
+    expect(next.panels["main:tree"].title).toBe("ER Diagram");
+    expect(panelTypeCollection(normalLayout())).toContain("diagram");
+    expectValid(next);
   });
 });
 

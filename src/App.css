@@ -2927,3 +2927,125 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   width: 12px;
   color: var(--nv-accent);
 }
+/* --- M6: ER diagram panel (docs/roadmap/m6-er-diagrams.md) ---------------- */
+
+.nv-diagram {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.nv-diagram-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--nv-border);
+  background: var(--nv-bg-raised);
+  flex: none;
+}
+
+.nv-diagram-db-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nv-text);
+}
+
+.nv-diagram-db {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+}
+
+.nv-diagram-counts {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.nv-diagram-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--nv-border);
+  color: var(--nv-danger);
+  font-size: 12px;
+  flex: none;
+}
+
+.nv-diagram-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.nv-diagram-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.nv-diagram-card {
+  width: 300px;
+  border: 1px solid var(--nv-border);
+  border-radius: 6px;
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.nv-diagram-card-head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--nv-accent) 18%, var(--nv-bg-raised));
+  border-bottom: 1px solid var(--nv-border);
+  font-weight: 600;
+}
+
+.nv-diagram-card-schema {
+  color: var(--nv-text-muted);
+  font-weight: 400;
+}
+
+.nv-diagram-card-cols {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.nv-diagram-col {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+  align-items: baseline;
+  padding: 2px 10px;
+}
+
+.nv-diagram-col-name {
+  font-family: var(--nv-font-editor);
+}
+
+.nv-diagram-col-type {
+  color: var(--nv-text-muted);
+}
+
+.nv-diagram-col-flags b {
+  color: var(--nv-accent);
+  font-size: 10px;
+}
+
+.nv-diagram-col.is-pk .nv-diagram-col-name {
+  font-weight: 700;
+}

@@ -51,3 +51,42 @@ if (typeof window !== "undefined" && typeof window.AnimationEvent === "undefined
   }
   window.AnimationEvent = AnimationEventShim;
 }
+
+// React Flow parses the viewport CSS transform via `new window.DOMMatrixReadOnly`
+// on every node-internals update (@xyflow/system). jsdom implements no DOMMatrix
+// at all, so mounting React Flow in tests throws a TypeError without this shim.
+// jsdom's getComputedStyle yields "" for `transform`, and the real
+// DOMMatrixReadOnly("") is the identity — so the faithful stand-in parses
+// `matrix(a, b, c, d, e, f)` (CSS order: m11=a, m12=b, m21=c, m22=d) and
+// stays identity otherwise. Same `typeof`-not-`in` reasoning as above.
+if (typeof window !== "undefined" && typeof window.DOMMatrixReadOnly === "undefined") {
+  class DOMMatrixReadOnlyShim {
+    readonly m22: number;
+    constructor(init?: string) {
+      const m = /^matrix\(([^)]*)\)/.exec(init ?? "");
+      const parts = m ? m[1].split(",").map(Number.parseFloat) : [];
+      this.m22 = parts.length >= 4 && Number.isFinite(parts[3]) ? (parts[3] as number) : 1;
+    }
+  }
+  window.DOMMatrixReadOnly = DOMMatrixReadOnlyShim as unknown as typeof DOMMatrixReadOnly;
+}
+
+// React Flow's useResizeHandler constructs a ResizeObserver unconditionally
+// on mount (@xyflow/react) — unlike @xyflow/system, no feature guard. jsdom
+// has none, so every React Flow mount throws without this shim. The shim is
+// the faithful no-op: observe/unobserve/disconnect track nothing and never
+// fire; tests never depend on resize events.
+if (typeof window !== "undefined" && typeof window.ResizeObserver === "undefined") {
+  class ResizeObserverShim {
+    observe(): void {
+      // no-op
+    }
+    unobserve(): void {
+      // no-op
+    }
+    disconnect(): void {
+      // no-op
+    }
+  }
+  window.ResizeObserver = ResizeObserverShim as unknown as typeof ResizeObserver;
+}

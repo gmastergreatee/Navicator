@@ -49,6 +49,7 @@ import Welcome from "./Welcome";
 import Tree from "./Tree";
 import EditorWorkspace from "../editor/EditorWorkspace";
 import NodeDetail from "./NodeDetail";
+import DiagramPanel from "./DiagramPanel";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
@@ -185,6 +186,14 @@ export default function AppShell() {
       case "inspector":
         return state.selectedNode !== null && selected ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
+        ) : (
+          <div className="nv-dock-hint">{t.dock.empty}</div>
+        );
+      case "diagram":
+        // M6 Stage B: the ER diagram panel — DB picker inside the panel,
+        // connection from the selected tree connection.
+        return selected ? (
+          <DiagramPanel connId={selected.id} defaultDatabase={selected.database} />
         ) : (
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );

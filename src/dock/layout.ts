@@ -87,6 +87,7 @@ export const BASE_PANEL_TYPES = [
   "tree",
   "queryEditor",
   "inspector",
+  "diagram",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -127,6 +128,7 @@ export const PANEL_ID = {
   tree: "main:tree",
   queryEditor: "main:queryEditor",
   inspector: "main:inspector",
+  diagram: "main:diagram",
 } as const;
 
 /**
@@ -591,6 +593,7 @@ export function typeTitle(type: string): string {
     tree: "Schema Tree",
     queryEditor: "Query Editor",
     inspector: "Node Inspector",
+    diagram: "ER Diagram",
   };
   return type
     .split(",")
