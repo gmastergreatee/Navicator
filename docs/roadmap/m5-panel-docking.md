@@ -1,6 +1,6 @@
 # M5 — Panel docking & modular windows
 
-**Status:** ⬜ planned · **Depends on:** M1 (shell), M2–M4 panels (tree, editor, results, grid) exist to dock
+**Status:** 🚧 in progress · **Depends on:** M1 (shell), M2–M4 panels (tree, editor, results, grid) exist to dock
 · **Blocks:** —
 
 > User directives (2026-12-20, clarified same day): every window-like surface is
@@ -103,3 +103,39 @@ be retyped, split (mirrored), merged into composites, moved, or floated at will.
 - Trade dress: VS/Blender-style docking is a workflow idea, not Navicat's
   layout — no visual-overlap concern. Tab styling itself follows the
   Navicat-style square-header directive (ui-design.md).
+
+## Stage plan (A–G)
+
+Same discipline as M3/M4: backend-first where applicable, every stage lands
+with full tests + an adversarial pass, committed and pushed.
+
+- **Stage A — dock engine (pure state, no DOM)** — `src/dock/`:
+  layout tree types (`split` row/col with resizable children, `group` of tabbed
+  panels, `leaf`), panel registry (id → {type,title}), pure reducer operations
+  (dock-to-group/edge/corner, float, re-dock, close-with-collapse, retype),
+  mode→layout builders for the three built-ins, versioned serialize/deserialize
+  for persistence. Adversarial tests: drop-on-self, duplicate ids, empty
+  layouts, close-last-panel, size normalization after collapse.
+- **Stage B — dock renderer + AppShell refactor** — recursive React renderer
+  for the tree (split bars with drag-resize, tab strips, panel chrome with
+  title/type dropdown/float/close); existing components become panel
+  contents: Connections (Sidebar list), Schema Tree, Query Editor
+  (EditorWorkspace/Welcome), Node Inspector (NodeDetail). Fixed chrome
+  unchanged (titlebar, menu bar, status bar).
+- **Stage C — drag & drop re-docking** — tab drag with live drop-zone overlay:
+  center-drop merges into one tabbed composite; edge-drop splits directionally;
+  corner-drop splits Blender-style (4 quadrants); visually distinct affordances
+  during the drag.
+- **Stage D — type dropdown (Blender converter)** — every panel carries a
+  top-left type dropdown listing all window types (+ live composite types);
+  selecting a type converts the panel in place; composite types register while
+  referenced and drop when the last reference closes.
+- **Stage E — split → mirror** — dragging a panel's edge/corner handle outward
+  splits it into a mirror of the SAME live window with independent view state
+  (scroll/selection per viewport; shared document state for editors).
+- **Stage F — modes = arrangements + session restore** — modes build fixed
+  placement+type arrangements; any user change yields an unsaved custom
+  layout; "save to mode" flow persists it; arrangement persists on exit +
+  periodically; startup restores exactly; migrate existing `ui_modes` rows.
+- **Stage G — close-out** — live verification (all acceptance criteria),
+  gallery refresh, roadmap/docs close.
