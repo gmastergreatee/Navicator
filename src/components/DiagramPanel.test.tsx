@@ -26,15 +26,22 @@ import DiagramPanel, {
   buildFlow,
   decodeDbNodeId,
   edgeLabel,
+  encodeSeg,
+  focusSubgraph,
+  highlightEndpoints,
+  matchesQuery,
+  tableNodeId,
 } from "./DiagramPanel";
-import type { DiagramEdge, DiagramGraph } from "../api";
+import type { DiagramEdge, DiagramGraph, DiagramTable } from "../api";
 import { en as t } from "../i18n/en";
 import { mergeSettings } from "../state/settings";
 import { store } from "../state/store";
 
 const browseCatalog = vi.hoisted(() => vi.fn());
 const diagramGraph = vi.hoisted(() => vi.fn());
+const openGridTab = vi.hoisted(() => vi.fn());
 vi.mock("../api", () => ({ browseCatalog, diagramGraph }));
+vi.mock("../editor/workspace", () => ({ openGridTab }));
 
 // The Stage C ELK step makes the first React Flow mount slower; under a full
 // suite's CPU contention the default 1s wait can flake. Be generous here.
@@ -81,9 +88,19 @@ function fixture(): DiagramGraph {
 
 const fk: DiagramEdge = fixture().edges[0] as DiagramEdge;
 
+function ghostTable(): DiagramTable {
+  return {
+    id: "dbo.ghost",
+    schema: "dbo",
+    name: "ghost",
+    columns: [{ name: "id", type_tag: "int", nullable: false, is_pk: true }],
+  };
+}
+
 beforeEach(() => {
   browseCatalog.mockReset();
   diagramGraph.mockReset();
+  openGridTab.mockReset();
   browseCatalog.mockResolvedValue([
     { id: "db:TestDb", kind: "db", label: "TestDb" },
     { id: "db:master", kind: "db", label: "master" },
@@ -106,6 +123,99 @@ describe("decodeDbNodeId", () => {
     expect(decodeDbNodeId("db:100%25%3A")).toBe("100%:");
     // Colon-free ids pass through untouched.
     expect(decodeDbNodeId("nocolon")).toBe("nocolon");
+  });
+});
+
+describe("tableNodeId / encodeSeg (Stage D click-through)", () => {
+  it("encodes segments with the Rust codec order (% then :)", () => {
+    expect(encodeSeg("dbo")).toBe("dbo");
+    expect(encodeSeg("a:b")).toBe("a%3Ab");
+    expect(encodeSeg("100%")).toBe("100%25");
+    expect(encodeSeg("a%b:c")).toBe("a%25b%3Ac");
+  });
+
+  it("builds the tree node id of a diagram table", () => {
+    expect(tableNodeId("TestDb", fixture().tables[0] as DiagramTable)).toBe(
+      "table:TestDb:dbo:customers",
+    );
+    expect(
+      tableNodeId("my:db", {
+        id: "s.t",
+        schema: "s:t",
+        name: "a%b",
+        columns: [],
+      }),
+    ).toBe("table:my%3Adb:s%3At:a%25b");
+  });
+});
+
+describe("matchesQuery (Stage D search)", () => {
+  const customers = fixture().tables[0] as DiagramTable;
+
+  it("empty query matches everything", () => {
+    expect(matchesQuery(customers, "")).toBe(true);
+    expect(matchesQuery(customers, "   ")).toBe(true);
+  });
+
+  it("matches schema.name case-insensitively", () => {
+    expect(matchesQuery(customers, "CUSTOMERS")).toBe(true);
+    expect(matchesQuery(customers, "dbo.")).toBe(true);
+    expect(matchesQuery(customers, "orders")).toBe(false);
+  });
+
+  it("matches any column name", () => {
+    expect(matchesQuery(customers, "name")).toBe(true);
+    expect(matchesQuery(customers, "zzz")).toBe(false);
+  });
+});
+
+describe("focusSubgraph (Stage D focus mode)", () => {
+  it("1 hop keeps the center and its FK neighbor plus their edges", () => {
+    const g = fixture();
+    g.tables.push(ghostTable());
+    const sub = focusSubgraph(g, "dbo.orders", 1);
+    expect(sub.tables.map((tb) => tb.id).sort()).toEqual(["dbo.customers", "dbo.orders"]);
+    expect(sub.edges).toHaveLength(1);
+  });
+
+  it("hops grow the neighborhood; edges need both endpoints inside", () => {
+    const g = fixture();
+    // Chain: orders -> customers -> bridge -> deep. Each hop adds one table.
+    g.tables.push(
+      { ...ghostTable(), id: "dbo.bridge", name: "bridge" },
+      {
+        id: "dbo.deep",
+        schema: "dbo",
+        name: "deep",
+        columns: [{ name: "id", type_tag: "int", nullable: false, is_pk: true }],
+      },
+    );
+    g.edges.push(
+      { ...fk, id: "dbo.FK2", from: "dbo.bridge", to: "dbo.customers", from_cols: [], to_cols: [] },
+      { ...fk, id: "dbo.FK3", from: "dbo.deep", to: "dbo.bridge", from_cols: [], to_cols: [] },
+    );
+    expect(focusSubgraph(g, "dbo.orders", 1).tables).toHaveLength(2);
+    expect(focusSubgraph(g, "dbo.orders", 2).tables).toHaveLength(3);
+    expect(focusSubgraph(g, "dbo.orders", 3).tables).toHaveLength(4);
+    // 2 hops: the deep<->bridge edge is half-outside, so only 2 edges remain.
+    expect(focusSubgraph(g, "dbo.orders", 2).edges).toHaveLength(2);
+  });
+
+  it("an unknown center or hop count < 1 gives the empty subgraph", () => {
+    const g = fixture();
+    expect(focusSubgraph(g, "dbo.nope", 1).tables).toEqual([]);
+    expect(focusSubgraph(g, "dbo.orders", 0).tables).toEqual([]);
+  });
+});
+
+describe("highlightEndpoints (Stage D edge highlight)", () => {
+  it("returns the endpoints of highlighted edges only", () => {
+    const { edges } = buildFlow(fixture());
+    expect(highlightEndpoints(edges, new Set(["dbo.FK_orders_customers"]))).toEqual(
+      new Set(["dbo.orders", "dbo.customers"]),
+    );
+    expect(highlightEndpoints(edges, new Set())).toEqual(new Set());
+    expect(highlightEndpoints(edges, new Set(["missing"]))).toEqual(new Set());
   });
 });
 
@@ -259,5 +369,68 @@ describe("DiagramPanel", () => {
     expect(
       store.getState().settings.diagramPositions[JSON.stringify(["c1", "TestDb"])],
     ).toBeUndefined();
+  });
+
+  it("search dims non-matching tables (M6 Stage D)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    fireEvent.change(screen.getByLabelText(t.diagram.search), {
+      target: { value: "orders" },
+    });
+    const customersCard = screen
+      .getByText("customers")
+      .closest(".nv-diagram-card");
+    const ordersCard = screen.getByText("orders").closest(".nv-diagram-card");
+    expect(customersCard?.className).toContain("is-dim");
+    expect(ordersCard?.className).not.toContain("is-dim");
+  });
+
+  it("double-click opens the table grid tab (M6 Stage D)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    fireEvent.doubleClick(screen.getByText("customers"));
+    expect(openGridTab).toHaveBeenCalledWith("c1", "table:TestDb:dbo:customers", "dbo.customers");
+  });
+
+  it("focus mode narrows to the N-hop neighborhood and clears (M6 Stage D)", async () => {
+    const g = fixture();
+    g.tables.push(ghostTable());
+    diagramGraph.mockResolvedValue(g);
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("ghost");
+    // Focus on orders (1 hop): customers stays (FK neighbor), ghost drops.
+    // Sorted cards are [customers, ghost, orders] — orders' button is index 2.
+    fireEvent.click(screen.getAllByLabelText(t.diagram.focusOn)[2] as HTMLElement);
+    await waitFor(() => expect(screen.queryByText("ghost")).toBeNull());
+    expect(screen.getByText("customers")).toBeTruthy();
+    // The focus bar shows the center; clear restores everything.
+    expect(screen.getByText("dbo.orders")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(t.diagram.focusClear));
+    await waitFor(() => expect(screen.getByText("ghost")).toBeTruthy());
+  });
+
+  it("the hops selector widens the focus neighborhood (M6 Stage D)", async () => {
+    const g = fixture();
+    // Chain: orders -> customers -> bridge. 2 hops must reveal bridge.
+    g.tables.push({ ...ghostTable(), id: "dbo.bridge", name: "bridge" });
+    g.edges.push({
+      ...fk,
+      id: "dbo.FK2",
+      from: "dbo.bridge",
+      to: "dbo.customers",
+      from_cols: [],
+      to_cols: [],
+    });
+    diagramGraph.mockResolvedValue(g);
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("bridge");
+    // Focus on orders (index 2 of [bridge, customers, orders]... sorted: bridge,
+    // customers, orders) then widen to 2 hops — bridge must reappear.
+    fireEvent.click(screen.getAllByLabelText(t.diagram.focusOn)[2] as HTMLElement);
+    expect(screen.queryByText("bridge")).toBeNull();
+    fireEvent.change(screen.getByLabelText(t.diagram.focusHops), {
+      target: { value: "2" },
+    });
+    await waitFor(() => expect(screen.getByText("bridge")).toBeTruthy());
   });
 });

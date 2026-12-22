@@ -3049,3 +3049,57 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-diagram-col.is-pk .nv-diagram-col-name {
   font-weight: 700;
 }
+
+.nv-diagram-search-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nv-text-muted);
+}
+
+.nv-diagram-search {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font: inherit;
+  width: 180px;
+}
+
+.nv-diagram-focus-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.nv-diagram-focus-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nv-diagram-focus-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--nv-text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.nv-diagram-focus-btn:hover {
+  color: var(--nv-accent);
+}
+
+.nv-diagram-card.is-dim {
+  opacity: 0.25;
+}
+
+.nv-diagram-card.is-highlighted {
+  outline: 2px solid var(--nv-accent);
+  outline-offset: 1px;
+}

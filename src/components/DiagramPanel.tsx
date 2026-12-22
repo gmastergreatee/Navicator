@@ -1,17 +1,16 @@
 /**
- * M6 Stage B: ER diagram panel (docs/roadmap/m6-er-diagrams.md task 2).
- * Renders one database's whole graph — every user table as a card, every FK
- * as a labeled edge — on a React Flow canvas. Read-only in v1; node click-
- * through to the grid lands in Stage D, ELK layout in Stage C.
+ * M6 Stages B–D: ER diagram panel (docs/roadmap/m6-er-diagrams.md tasks
+ * 2–5). Renders one database's whole graph — every user table as a card,
+ * every FK as a labeled edge — on a React Flow canvas, with ELK auto-layout
+ * (Stage C, grid fallback + persisted drag positions) and navigation
+ * (Stage D): search/filter dims non-matches, double-click opens the table
+ * in the grid, edge click highlights both tables, and focus mode shows only
+ * a table's N-hop neighborhood. Read-only in v1.
  *
  * Data flow: the database list comes from the pooled connection's catalog
  * root (`browseCatalog(id, "", false)`); the graph itself from the
  * `diagram_graph` command. The DB selector defaults to the connection's
  * configured database when set, else the first entry.
- *
- * The layout in this stage is a deterministic grid (`buildFlow`, pure and
- * unit-tested); Stage C replaces positions with ELK + persisted overrides
- * without touching the data path.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,8 +26,9 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/style.css";
 import * as api from "../api";
+import { openGridTab } from "../editor/workspace";
 import { en as t } from "../i18n/en";
-import { setDiagramPositions, store } from "../state/store";
+import { selectConnection, setDiagramPositions, store } from "../state/store";
 import { Icon } from "./icons";
 import { elkPositions, parsePositions, serializePositions } from "./diagramLayout";
 
@@ -46,6 +46,20 @@ export function decodeDbNodeId(nodeId: string): string {
   return seg.replace("%3A", ":").replace("%25", "%");
 }
 
+/** Percent-encode one tree-id segment (Rust `encode_segment` mirror:
+ *  `%` first, then `:`). Exported for tests. */
+export function encodeSeg(seg: string): string {
+  return seg.replace(/%/g, "%25").replace(/:/g, "%3A");
+}
+
+/** The `table:<db>:<schema>:<name>` tree node id of a diagram table — the
+ *  click-through key for the grid tab (Stage D task 4). Exported for tests. */
+export function tableNodeId(database: string, table: api.DiagramTable): string {
+  return ["table", encodeSeg(database), encodeSeg(table.schema), encodeSeg(table.name)].join(
+    ":",
+  );
+}
+
 /** Edge label for one FK: the child→parent column pairs (constraint order),
  *  plus the referential actions when the engine reports them. Exported for
  *  tests — the exact text is the acceptance surface of "labeled FK edges". */
@@ -61,21 +75,107 @@ export function edgeLabel(edge: api.DiagramEdge): string {
   return actions.length > 0 ? `${base} (${actions.join(", ")})` : base;
 }
 
+/** Search predicate (Stage D task 4): an empty query matches everything;
+ *  otherwise case-insensitive substring against `schema.name` or any column
+ *  name. Exported for tests. */
+export function matchesQuery(table: api.DiagramTable, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return true;
+  if (`${table.schema}.${table.name}`.toLowerCase().includes(needle)) return true;
+  return table.columns.some((c) => c.name.toLowerCase().includes(needle));
+}
+
+/** N-hop neighborhood of `centerId` over the FK graph, treated as
+ *  undirected (Stage D task 5). Unknown center -> empty subgraph (defensive:
+ *  a stale focus id after a refresh shows nothing rather than everything).
+ *  Exported for tests. */
+export function focusSubgraph(
+  graph: api.DiagramGraph,
+  centerId: string,
+  hops: number,
+): { tables: api.DiagramTable[]; edges: api.DiagramEdge[] } {
+  const tables = new Map(graph.tables.map((tb) => [tb.id, tb]));
+  if (!tables.has(centerId) || hops < 1) {
+    return { tables: [], edges: [] };
+  }
+  const adj = new Map<string, string[]>();
+  for (const e of graph.edges) {
+    if (!tables.has(e.from) || !tables.has(e.to)) continue;
+    (adj.get(e.from) ?? adj.set(e.from, []).get(e.from)!).push(e.to);
+    (adj.get(e.to) ?? adj.set(e.to, []).get(e.to)!).push(e.from);
+  }
+  const seen = new Set<string>([centerId]);
+  let frontier = [centerId];
+  for (let d = 0; d < hops && frontier.length > 0; d += 1) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const nb of adj.get(id) ?? []) {
+        if (!seen.has(nb)) {
+          seen.add(nb);
+          next.push(nb);
+        }
+      }
+    }
+    frontier = next;
+  }
+  const edges = graph.edges.filter((e) => seen.has(e.from) && seen.has(e.to));
+  return {
+    tables: [...seen].map((id) => tables.get(id) as api.DiagramTable),
+    edges,
+  };
+}
+
+/** Endpoint table ids of the highlighted edges (Stage D task 4 edge
+ *  highlight). Exported for tests. */
+export function highlightEndpoints(edges: Edge[], highlighted: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  for (const e of edges) {
+    if (highlighted.has(e.id)) {
+      out.add(e.source);
+      out.add(e.target);
+    }
+  }
+  return out;
+}
+
 /** React Flow data payload of a table card node. */
 export interface TableCardData extends Record<string, unknown> {
   table: api.DiagramTable;
+  /** Set on the visible (non-focus) flow: enters focus mode for this table. */
+  onFocus?: (id: string) => void;
+  /** Search dim + edge-highlight flags applied by the panel render. */
+  dimmed?: boolean;
+  highlighted?: boolean;
 }
 
-/** The table card: schema-qualified name header + every column row with
- *  type, PK and nullable flags. `NodeProps.data` is the React Flow data
- *  payload typed through `TableCardData`. */
+/** The table card: schema-qualified name header (with a focus button) +
+ *  every column row with type, PK and nullable flags. `NodeProps.data` is
+ *  the React Flow data payload typed through `TableCardData`. */
 function TableCardNode({ data }: NodeProps) {
-  const { table } = data as TableCardData;
+  const { table, onFocus, dimmed, highlighted } = data as TableCardData;
+  const cls =
+    "nv-diagram-card" +
+    (dimmed ? " is-dim" : "") +
+    (highlighted ? " is-highlighted" : "");
   return (
-    <div className="nv-diagram-card" data-table-id={table.id}>
+    <div className={cls} data-table-id={table.id}>
       <div className="nv-diagram-card-head">
         <span className="nv-diagram-card-schema">{table.schema}</span>
         <span className="nv-diagram-card-name">{table.name}</span>
+        {onFocus !== undefined && (
+          <button
+            type="button"
+            className="nv-diagram-focus-btn"
+            title={t.diagram.focusOn}
+            aria-label={t.diagram.focusOn}
+            onClick={(e) => {
+              e.stopPropagation();
+              onFocus(table.id);
+            }}
+          >
+            <Icon name="compass" />
+          </button>
+        )}
       </div>
       <ul className="nv-diagram-card-cols">
         {table.columns.map((col) => (
@@ -100,9 +200,9 @@ function TableCardNode({ data }: NodeProps) {
  *  every render — identity must be stable). */
 const nodeTypes = { tableCard: TableCardNode };
 
-/** Deterministic grid geometry (Stage B): column-major placement, fixed
- *  cell size. Column count adapts to the table count so 100 tables stay on
- *  screen-ish without overlap; Stage C replaces this with ELK. */
+/** Deterministic grid geometry (Stage B fallback): column-major placement,
+ *  fixed cell size. Column count adapts to the table count so 100 tables
+ *  stay on screen-ish without overlap. */
 const CELL_X = 360;
 const CELL_Y = 240;
 
@@ -112,9 +212,12 @@ function gridColumns(tableCount: number): number {
 
 /** Pure graph → React Flow conversion: one node per table at a deterministic
  *  grid position, one edge per FK with the column-pair label. Exported for
- *  tests — the whole Stage B acceptance ("cards + labeled edges render") is
+ *  tests — the Stage B acceptance ("cards + labeled edges render") is
  *  asserted here without mounting React Flow. */
-export function buildFlow(graph: api.DiagramGraph): { nodes: Node[]; edges: Edge[] } {
+export function buildFlow(
+  graph: api.DiagramGraph,
+  onFocus?: (id: string) => void,
+): { nodes: Node[]; edges: Edge[] } {
   const tables = [...graph.tables].sort(
     (a, b) => a.schema.localeCompare(b.schema) || a.name.localeCompare(b.name),
   );
@@ -123,7 +226,7 @@ export function buildFlow(graph: api.DiagramGraph): { nodes: Node[]; edges: Edge
     id: table.id,
     type: "tableCard",
     position: { x: (i % cols) * CELL_X, y: Math.floor(i / cols) * CELL_Y },
-    data: { table } satisfies TableCardData,
+    data: { table, onFocus } satisfies TableCardData,
   }));
   const known = new Set(tables.map((tb) => tb.id));
   const edges: Edge[] = graph.edges
@@ -153,6 +256,12 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   const [graph, setGraph] = useState<api.DiagramGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState("");
+  // Stage D task 5: focus mode — only the center table's N-hop neighborhood.
+  const [focus, setFocus] = useState<{ id: string; hops: number } | null>(null);
+  const [hops, setHops] = useState(1);
+  // Stage D task 4: clicked edges highlight their endpoint tables.
+  const [hlEdges, setHlEdges] = useState<ReadonlySet<string>>(new Set());
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -163,6 +272,26 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   useEffect(() => {
     nodesRef.current = nodes;
   }, [nodes]);
+
+  // Authoritative position map: ELK + saved overrides at load time, kept in
+  // sync with drags. Focus/search re-renders read positions from here, so a
+  // narrowed view never loses a manual layout.
+  const posRef = useRef<Record<string, { x: number; y: number }>>({});
+
+  // Apply a (possibly narrowed) graph to React Flow, keeping posRef positions.
+  const applyGraph = useCallback(
+    (g: api.DiagramGraph) => {
+      const flow = buildFlow(g, (id) => setFocus({ id, hops }));
+      setNodes(
+        flow.nodes.map((n) => ({
+          ...n,
+          position: posRef.current[n.id] ?? n.position,
+        })),
+      );
+      setEdges(flow.edges);
+    },
+    [setNodes, setEdges, hops],
+  );
 
   // DB picker: catalog root -> db nodes. Default: the connection's database
   // when present in the list, else the first entry.
@@ -189,10 +318,9 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
       setError(null);
       try {
         const g = await api.diagramGraph(connId, database);
-        setGraph(g);
-        const flow = buildFlow(g);
         // M6 Stage C: ELK auto-layout, grid kept as fallback, then the
         // user's saved positions win for the tables they moved.
+        const flow = buildFlow(g);
         let auto: Record<string, { x: number; y: number }> | null = null;
         try {
           auto = await elkPositions(g);
@@ -202,15 +330,15 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         const saved = parsePositions(
           store.getState().settings.diagramPositions[JSON.stringify([connId, database])],
         );
-        setNodes(
-          flow.nodes.map((n) => ({
-            ...n,
-            position: saved[n.id] ?? auto?.[n.id] ?? n.position,
-          })),
-        );
-        setEdges(flow.edges);
+        const pos: Record<string, { x: number; y: number }> = {};
+        for (const n of flow.nodes) {
+          pos[n.id] = saved[n.id] ?? auto?.[n.id] ?? n.position;
+        }
+        posRef.current = pos;
+        setGraph(g);
       } catch (e) {
         setGraph(null);
+        posRef.current = {};
         setNodes([]);
         setEdges([]);
         setError(String(e));
@@ -228,6 +356,40 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   useEffect(() => {
     void loadGraph(db);
   }, [db, loadGraph]);
+
+  // Re-apply on graph/focus changes: focus mode narrows to the N-hop
+  // neighborhood; clearing restores the full graph. Positions survive.
+  useEffect(() => {
+    if (graph === null) return;
+    setHlEdges(new Set());
+    applyGraph(focus === null ? graph : focusSubgraph(graph, focus.id, focus.hops));
+  }, [graph, focus, applyGraph]);
+
+  // Search dim + edge highlight are render-time data flags — never stored.
+  const displayNodes = useMemo(() => {
+    const hl = highlightEndpoints(edges, hlEdges);
+    return nodes.map((n) => {
+      const d = n.data as TableCardData;
+      return {
+        ...n,
+        data: {
+          ...d,
+          dimmed: !matchesQuery(d.table, query),
+          highlighted: hl.has(n.id),
+        },
+      };
+    });
+  }, [nodes, query, edges, hlEdges]);
+
+  const displayEdges = useMemo(
+    () =>
+      edges.map((e) =>
+        hlEdges.has(e.id)
+          ? { ...e, style: { stroke: "var(--nv-accent)", strokeWidth: 2.5 } }
+          : e,
+      ),
+    [edges, hlEdges],
+  );
 
   const counts = useMemo(
     () =>
@@ -258,6 +420,51 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
             ))}
           </select>
         </label>
+        <label className="nv-diagram-search-label">
+          <Icon name="search" />
+          <input
+            className="nv-diagram-search"
+            type="search"
+            placeholder={t.diagram.search}
+            aria-label={t.diagram.search}
+            value={query}
+            onChange={(e) => setQuery(e.currentTarget.value)}
+          />
+        </label>
+        {focus !== null && (
+          <span className="nv-diagram-focus-bar">
+            <span className="nv-muted">{t.diagram.focusLabel}</span>
+            <b>{focus.id}</b>
+            <label className="nv-muted">
+              {t.diagram.focusHops}
+              <select
+                className="nv-diagram-db"
+                aria-label={t.diagram.focusHops}
+                value={hops}
+                onChange={(e) => {
+                  const h = Number(e.currentTarget.value);
+                  setHops(h);
+                  setFocus({ id: focus.id, hops: h });
+                }}
+              >
+                {[1, 2, 3].map((h) => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="nv-icon-btn"
+              title={t.diagram.focusClear}
+              aria-label={t.diagram.focusClear}
+              onClick={() => setFocus(null)}
+            >
+              <Icon name="x" />
+            </button>
+          </span>
+        )}
         <button
           type="button"
           className="nv-icon-btn"
@@ -304,12 +511,29 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
       )}
       <div className="nv-diagram-canvas">
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={displayNodes}
+          edges={displayEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeDragStop={() => {
-            void setDiagramPositions(connId, db, serializePositions(nodesRef.current));
+            posRef.current = serializePositions(nodesRef.current);
+            void setDiagramPositions(connId, db, posRef.current);
+          }}
+          onNodeDoubleClick={(_event, node) => {
+            // Stage D task 4: open the table's grid tab, like the tree's
+            // double-click. The connection is already selected (the panel
+            // renders inside it), but mirror the tree for safety.
+            const d = node.data as TableCardData;
+            selectConnection(connId);
+            openGridTab(connId, tableNodeId(db, d.table), `${d.table.schema}.${d.table.name}`);
+          }}
+          onEdgeClick={(_event, edge) => {
+            setHlEdges((prev) => {
+              const next = new Set(prev);
+              if (next.has(edge.id)) next.delete(edge.id);
+              else next.add(edge.id);
+              return next;
+            });
           }}
           nodeTypes={nodeTypes}
           fitView
