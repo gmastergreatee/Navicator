@@ -114,3 +114,21 @@ independent view state.
 layout into the selected mode (Minimal / Normal / Advanced and any custom
 mode); selecting a mode rebuilds exactly that arrangement. Unsaved edits stay
 as a custom session and are restored exactly on the next launch.
+
+## ER diagrams (M6)
+
+<img src="screenshots/m6-er-diagram.png" alt="ER diagram of TestDb" width="720">
+
+**Live schema diagram** — the ER Diagram panel renders every table of the
+selected database as a card (PK/FK/NULL flags per column) with FK relations
+as labeled edges, auto-laid out by elkjs and re-fitted to the viewport.
+Switching the database picker re-queries `sys` catalog views and re-fits;
+dragged positions persist per connection+database and Reset layout restores
+the auto-layout.
+
+<img src="screenshots/m6-diagram-to-grid.png" alt="Diagram card opens grid tab" width="720">
+
+**Diagram → grid** — double-click any table card to open it in a CRUD grid
+tab (M4); search dims non-matching tables, edge clicks highlight the two
+endpoint tables, and focus mode reduces a 188-table schema to a table's
+1/2/3-hop neighborhood.

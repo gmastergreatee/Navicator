@@ -1,11 +1,33 @@
 # M6 — ER diagrams
 
-**Status:** ⬜ planned · **Depends on:** M2 (FK/column metadata) · **Blocks:** —
+**Status:** ✅ done 2026-12-23 · **Depends on:** M2 (FK/column metadata) · **Blocks:** —
 
 ## Goal
 
 Per-database ER diagram: tables as cards, FK relations as edges, auto-laid
 out, navigable.
+
+## Progress
+
+- **Stage A — graph command** ✅ done 2026-12-22 (`81b6f6d`): `diagram_graph`
+  returns tables (schema, name, columns with type + PK/FK/NULL flags) and FK
+  edges with cascade flags, straight from `sys` catalog views.
+- **Stage B — React Flow rendering** ✅ done 2026-12-22 (`0161d75`):
+  `@xyflow/react` panel type; custom table-card nodes (PK/FK icons, column
+  lists), FK edges labeled with the column pair, per-panel database picker.
+- **Stage C — auto-layout + persistence** ✅ done 2026-12-22 (`5d711db`):
+  elkjs layered layout with grid fallback; dragged positions persisted per
+  (connection, database) in settings; Reset layout button.
+- **Stage D — navigation** ✅ done 2026-12-23 (`2cbf28b`): search/filter dims
+  non-matches; double-click opens the table in a grid tab; edge click
+  highlights endpoint tables; N-hop focus mode (1/2/3) with clear.
+- **Stage E — live verification + close-out** ✅ done 2026-12-23 (`7b17c37`):
+  live TestDb run (188 tables · 11 relations) exposed two React Flow defects,
+  both fixed with regression tests — missing edge `Handle`s (error #008
+  dropped every FK edge) and mount-only `fitView` (auto-fit now re-runs after
+  the async graph resolves); zero-size pane root-caused to split children not
+  forming a flex column, so panel height collapsed inside tab groups.
+- **Task 6 — PNG export** deferred to v1.x as planned (canvas-based snapshot).
 
 ## Tasks
 
