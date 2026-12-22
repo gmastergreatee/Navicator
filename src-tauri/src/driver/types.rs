@@ -233,6 +233,57 @@ pub struct GridSaveResult {
 }
 
 // ---------------------------------------------------------------------------
+// M6: ER diagram wire types (m6-er-diagrams.md task 1)
+// ---------------------------------------------------------------------------
+
+/// One column row on an ER table card.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiagramColumn {
+    pub name: String,
+    /// Engine-native type name (display-only), e.g. `int`, `nvarchar`.
+    pub type_tag: String,
+    pub nullable: bool,
+    /// Part of the table's primary key (first key column = key order is
+    /// preserved by the engine; the diagram shows one flag per column).
+    pub is_pk: bool,
+}
+
+/// One table card. `id` is schema-qualified (`schema.name`) and doubles as
+/// the React Flow node id — opaque to the frontend, unique per database.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiagramTable {
+    pub id: String,
+    pub schema: String,
+    pub name: String,
+    /// Engine column order (matches `SELECT *`).
+    pub columns: Vec<DiagramColumn>,
+}
+
+/// One foreign-key relation. `from`/`to` are table ids — the CHILD card and
+/// the PARENT card. Column pairs stay parallel in constraint order. Actions
+/// are DDL text (`CASCADE`, `SET NULL`, …); empty string = NO_ACTION.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiagramEdge {
+    /// Schema-qualified constraint name (`schema.fk_name`) — unique per
+    /// database and stable across re-layouts.
+    pub id: String,
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    pub from_cols: Vec<String>,
+    pub to_cols: Vec<String>,
+    pub delete_action: String,
+    pub update_action: String,
+}
+
+/// A whole database's ER graph: every user table and every FK between them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiagramGraph {
+    pub tables: Vec<DiagramTable>,
+    pub edges: Vec<DiagramEdge>,
+}
+
+// ---------------------------------------------------------------------------
 // Tree types
 // ---------------------------------------------------------------------------
 

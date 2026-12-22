@@ -61,6 +61,7 @@ pub fn run() {
             commands::object_ddl,
             commands::table_open,
             commands::table_save,
+            commands::diagram_graph,
             commands::editor_run,
             commands::editor_cancel,
             commands::query_page,

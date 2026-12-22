@@ -10,8 +10,9 @@ pub mod types;
 pub use mssql::MssqlDriver;
 pub use types::{
     BrowseOptions, CONFIG_SCHEMA_VERSION, Capabilities, ColumnMeta, CompletionItem,
-    ConnectionConfig, GridChange, GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult,
-    GridSort, MssqlAuth, MssqlTls, NodeId, QueryRequest, RowSet, SortDirection, Transport, TreeNode,
+    ConnectionConfig, DiagramColumn, DiagramEdge, DiagramGraph, DiagramTable, GridChange,
+    GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult, GridSort, MssqlAuth, MssqlTls,
+    NodeId, QueryRequest, RowSet, SortDirection, Transport, TreeNode,
 };
 
 use std::collections::HashMap;
@@ -130,6 +131,17 @@ pub trait Session: Send + Sync {
         let _ = (node, changes, force);
         Err(DriverError::Config(
             "grid editing is not supported by this engine".into(),
+        ))
+    }
+    /// M6 ER diagram: the whole database's graph — every user table as a card
+    /// (columns with type + PK/nullable flags) and every FK as an edge
+    /// (m6-er-diagrams.md task 1). Engines without graph support answer
+    /// [`DriverError::Config`] — same default as [`Session::grid_open`], so an
+    /// engine opts in by overriding this alone.
+    async fn diagram_graph(&self, database: &str) -> DriverResult<DiagramGraph> {
+        let _ = database;
+        Err(DriverError::Config(
+            "ER diagrams are not supported by this engine".into(),
         ))
     }
     /// Close the session. Idempotent.

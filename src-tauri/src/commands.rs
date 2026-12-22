@@ -9,9 +9,9 @@ use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 use crate::driver::{
-    BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DriverError, DriverRegistry,
-    GridChange, GridOpen, GridSaveResult, GridSort, MssqlAuth, NodeId, QueryRequest, SessionPool,
-    TreeNode,
+    BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DiagramGraph, DriverError,
+    DriverRegistry, GridChange, GridOpen, GridSaveResult, GridSort, MssqlAuth, NodeId,
+    QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
     EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress, RunRegistry,
@@ -512,6 +512,29 @@ pub async fn table_save(
             Err(crate::editor::err(e))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// M6: ER diagrams
+// ---------------------------------------------------------------------------
+
+/// The whole database's ER graph on connection `id`'s pooled BROWSE session
+/// (m6-er-diagrams.md task 1): every user table as a card and every FK as an
+/// edge. Engines without graph support answer a Config error. Same pool +
+/// timeout discipline as [`catalog_browse`].
+#[tauri::command]
+pub async fn diagram_graph(
+    pool: State<'_, SessionPool>,
+    id: String,
+    database: String,
+) -> Result<DiagramGraph, String> {
+    let session = pool
+        .get(&id)
+        .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
+    session
+        .diagram_graph(&database)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

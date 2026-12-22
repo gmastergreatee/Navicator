@@ -29,9 +29,10 @@ use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 use super::types::{
-    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, GridChange,
-    GridColumn, GridMeta, GridOpen, GridPage, GridSaveResult, GridSort, MssqlAuth, NodeId,
-    QueryRequest, RowSet, SortDirection, Transport, TreeNode,
+    BrowseOptions, Capabilities, ColumnMeta, CompletionItem, ConnectionConfig, DiagramColumn,
+    DiagramEdge, DiagramGraph, DiagramTable, GridChange, GridColumn, GridMeta, GridOpen, GridPage,
+    GridSaveResult, GridSort, MssqlAuth, NodeId, QueryRequest, RowSet, SortDirection, Transport,
+    TreeNode,
 };
 use super::{Driver, DriverError, DriverResult, Session};
 
@@ -636,6 +637,93 @@ impl Session for MssqlSession {
         }
     }
 
+    /// M6: the whole database's ER graph — three catalog round-trips (all
+    /// user-table columns, all PK columns, all database-wide FKs), grouped so
+    /// edges stay in engine order. Column/PK/FK SQL shapes are pinned by
+    /// `diagram_sql_pins_catalog_shapes`; FK row grouping by
+    /// `group_diagram_edges_pairs_columns_and_maps_actions`.
+    async fn diagram_graph(&self, database: &str) -> DriverResult<DiagramGraph> {
+        if database.is_empty() {
+            return Err(DriverError::Config("empty database name".into()));
+        }
+
+        // -- table cards (engine column order; is_pk stamped below) ----------
+        let mut tables: Vec<DiagramTable> = Vec::new();
+        let mut positions: std::collections::HashMap<(String, String), usize> =
+            std::collections::HashMap::new();
+        for set in self
+            .query(&QueryRequest::sql(Self::diagram_columns_sql(database)))
+            .await?
+        {
+            for row in set.rows {
+                let get_str = |i: usize| {
+                    row.get(i).and_then(|v| v.as_str()).map(str::to_owned)
+                };
+                let (Some(schema), Some(table)) = (get_str(0), get_str(1)) else {
+                    continue;
+                };
+                let idx = match positions.get(&(schema.clone(), table.clone())) {
+                    Some(i) => *i,
+                    None => {
+                        tables.push(DiagramTable {
+                            id: format!("{schema}.{table}"),
+                            schema,
+                            name: table,
+                            columns: Vec::new(),
+                        });
+                        let i = tables.len() - 1;
+                        positions.insert((tables[i].schema.clone(), tables[i].name.clone()), i);
+                        i
+                    }
+                };
+                tables[idx].columns.push(DiagramColumn {
+                    name: get_str(2).unwrap_or_default(),
+                    type_tag: get_str(3).unwrap_or_default(),
+                    // Missing is_nullable (malformed row) defaults to NULLABLE,
+                    // same policy as the grid catalog rows.
+                    nullable: row.get(4).and_then(|v| v.as_bool()).unwrap_or(true),
+                    is_pk: false,
+                });
+            }
+        }
+
+        // -- primary keys: stamp is_pk onto the matching card columns ---------
+        for set in self
+            .query(&QueryRequest::sql(Self::diagram_pk_sql(database)))
+            .await?
+        {
+            for row in set.rows {
+                let get_str = |i: usize| {
+                    row.get(i).and_then(|v| v.as_str()).map(str::to_owned)
+                };
+                let (Some(schema), Some(table), Some(col)) =
+                    (get_str(0), get_str(1), get_str(2))
+                else {
+                    continue;
+                };
+                if let Some(i) = positions.get(&(schema, table)) {
+                    if let Some(c) = tables[*i].columns.iter_mut().find(|c| c.name == col) {
+                        c.is_pk = true;
+                    }
+                }
+            }
+        }
+
+        // -- FK edges ---------------------------------------------------------
+        let mut fk_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+        for set in self
+            .query(&QueryRequest::sql(Self::diagram_fks_sql(database)))
+            .await?
+        {
+            fk_rows.extend(set.rows);
+        }
+
+        Ok(DiagramGraph {
+            tables,
+            edges: group_diagram_edges(&fk_rows),
+        })
+    }
+
     async fn close(&self) -> DriverResult<()> {
         let mut guard = self.conn.lock().await;
         match guard.take() {
@@ -836,6 +924,70 @@ impl MssqlSession {
              JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
                AND rc.column_id = fkc.referenced_column_id \
              WHERE po.name = @P1 AND SCHEMA_NAME(po.schema_id) = @P2 \
+             ORDER BY fk.name, fkc.constraint_column_id",
+            use_target(db)
+        )
+    }
+
+    /// M6: whole-database ER columns — every user table (`type = 'U'`, not
+    /// Microsoft-shipped), engine column order. Fixed column order:
+    /// 0 schema, 1 table, 2 column, 3 type, 4 is_nullable. Pure: the `USE`
+    /// prefix comes from `use_target` (single-`USE` contract).
+    fn diagram_columns_sql(db: &str) -> String {
+        format!(
+            "{} \
+             SELECT SCHEMA_NAME(o.schema_id), o.name, c.name, tp.name, c.is_nullable \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             JOIN sys.types tp ON tp.user_type_id = c.user_type_id \
+             WHERE o.type = 'U' AND o.is_ms_shipped = 0 \
+             ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.column_id",
+            use_target(db)
+        )
+    }
+
+    /// M6: primary-key columns for every user table. Fixed column order:
+    /// 0 schema, 1 table, 2 column. Pure.
+    fn diagram_pk_sql(db: &str) -> String {
+        format!(
+            "{} \
+             SELECT SCHEMA_NAME(o.schema_id), o.name, col.name \
+             FROM sys.indexes i \
+             JOIN sys.objects o ON o.object_id = i.object_id \
+             JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns col \
+               ON col.object_id = ic.object_id AND col.column_id = ic.column_id \
+             WHERE o.type = 'U' AND o.is_ms_shipped = 0 \
+               AND i.is_primary_key = 1 AND ic.is_included_column = 0",
+            use_target(db)
+        )
+    }
+
+    /// M6: database-wide FK introspection — the same catalog facts as `fk_sql`
+    /// (the shared gotcha: `*_referential_action_desc`, NOT `*_desc`), plus
+    /// parent schema/table so edges wire the whole graph. Fixed column order:
+    /// 0 parent schema, 1 parent table, 2 fk name, 3 ref schema, 4 ref table,
+    /// 5 parent col, 6 ref col, 7 delete desc, 8 update desc; ordered by
+    /// (fk name, constraint column id) — `group_diagram_edges` keeps the
+    /// column pairs parallel. Pure.
+    fn diagram_fks_sql(db: &str) -> String {
+        format!(
+            "{} \
+             SELECT ps.name, po.name, fk.name, rs.name, rt.name, pc.name, rc.name, \
+                    fk.delete_referential_action_desc, \
+                    fk.update_referential_action_desc \
+             FROM sys.foreign_keys fk \
+             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
+             JOIN sys.schemas ps ON ps.schema_id = po.schema_id \
+             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
+             JOIN sys.schemas rs ON rs.schema_id = rt.schema_id \
+             JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc ON pc.object_id = fk.parent_object_id \
+               AND pc.column_id = fkc.parent_column_id \
+             JOIN sys.columns rc ON rc.object_id = fk.referenced_object_id \
+               AND rc.column_id = fkc.referenced_column_id \
+             WHERE po.is_ms_shipped = 0 AND rt.is_ms_shipped = 0 \
              ORDER BY fk.name, fkc.constraint_column_id",
             use_target(db)
         )
@@ -2240,6 +2392,54 @@ fn group_fks(rows: &[Vec<serde_json::Value>]) -> Vec<FkInfo> {
         .collect()
 }
 
+/// Group the database-wide FK rows (see `diagram_fks_sql`) into [`DiagramEdge`]
+/// values, one per constraint. The edge id is the schema-qualified constraint
+/// name (unique per database, stable across re-layouts); `from` is the child
+/// card, `to` the parent card; column pairs stay parallel in constraint order.
+fn group_diagram_edges(rows: &[Vec<serde_json::Value>]) -> Vec<DiagramEdge> {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: std::collections::HashMap<String, DiagramEdge> = std::collections::HashMap::new();
+
+    for row in rows {
+        let get_str = |i: usize| row.get(i).and_then(|v| v.as_str()).map(str::to_owned);
+        let p_schema = get_str(0).unwrap_or_default();
+        let name = get_str(2).unwrap_or_default();
+        let id = format!("{p_schema}.{name}");
+        if !map.contains_key(&id) {
+            map.insert(
+                id.clone(),
+                DiagramEdge {
+                    id: id.clone(),
+                    name,
+                    from: format!("{p_schema}.{}", get_str(1).unwrap_or_default()),
+                    to: format!(
+                        "{}.{}",
+                        get_str(3).unwrap_or_default(),
+                        get_str(4).unwrap_or_default()
+                    ),
+                    from_cols: Vec::new(),
+                    to_cols: Vec::new(),
+                    delete_action: map_action(get_str(7).as_deref().unwrap_or("")),
+                    update_action: map_action(get_str(8).as_deref().unwrap_or("")),
+                },
+            );
+            order.push(id.clone());
+        }
+        let edge = map.get_mut(&id).expect("inserted above");
+        if let Some(pc) = get_str(5) {
+            edge.from_cols.push(pc);
+        }
+        if let Some(rc) = get_str(6) {
+            edge.to_cols.push(rc);
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|id| map.remove(&id))
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // M2: node metadata for the frontend node-detail pane (src/components/
 // NodeDetail.tsx). Column/index/fk nodes carry their catalog metadata in
@@ -3555,6 +3755,37 @@ mod tests {
         assert!(weird.starts_with("USE [we]]db]; SELECT fk.name"), "{weird}");
     }
 
+    #[test]
+    fn diagram_sql_pins_catalog_shapes() {
+        // M6 Stage A: the three diagram catalog queries share fk_sql's
+        // gotchas — the `USE` prefix contract (single `USE`, `]` doubled),
+        // the `*_referential_action_desc` names (NOT `*_desc`, live Msg 207
+        // class), and the user-table-only filters. Pin all of them.
+        let cols = MssqlSession::diagram_columns_sql("TestDb");
+        assert!(cols.starts_with("USE [TestDb]; SELECT SCHEMA_NAME"), "{cols}");
+        assert!(cols.contains("o.type = 'U'"), "{cols}");
+        assert!(cols.contains("o.is_ms_shipped = 0"), "{cols}");
+        assert_eq!(cols.matches("USE ").count(), 1, "{cols}");
+
+        let pk = MssqlSession::diagram_pk_sql("TestDb");
+        assert!(pk.contains("i.is_primary_key = 1"), "{pk}");
+        assert!(pk.contains("ic.is_included_column = 0"), "{pk}");
+        assert_eq!(pk.matches("USE ").count(), 1, "{pk}");
+
+        let fks = MssqlSession::diagram_fks_sql("TestDb");
+        assert!(fks.contains("fk.delete_referential_action_desc"), "{fks}");
+        assert!(fks.contains("fk.update_referential_action_desc"), "{fks}");
+        assert!(!fks.contains("fk.delete_desc"), "{fks}");
+        assert!(!fks.contains("fk.update_desc"), "{fks}");
+        assert!(fks.contains("sys.foreign_key_columns"), "{fks}");
+        assert!(fks.contains("rt.is_ms_shipped = 0"), "{fks}");
+        assert_eq!(fks.matches("USE ").count(), 1, "{fks}");
+
+        // `]` in the database name still doubles (use_target contract).
+        let weird = MssqlSession::diagram_columns_sql("we]db");
+        assert!(weird.starts_with("USE [we]]db]; SELECT SCHEMA_NAME"), "{weird}");
+    }
+
     // -- M2: render_type ------------------------------------------------------
 
     #[test]
@@ -4315,6 +4546,57 @@ mod tests {
         assert!(group_fks(&[]).is_empty());
     }
 
+    #[test]
+    fn group_diagram_edges_pairs_columns_and_maps_actions() {
+        // M6 Stage A: database-wide FK rows group into ONE edge per
+        // constraint, columns stay parallel in constraint order, ids are
+        // schema-qualified, actions map through map_action.
+        let row = |ps: &str, pt: &str, fk: &str, rs: &str, rt: &str, pc: &str, rc: &str,
+                   d: &str, u: &str| {
+            vec![
+                serde_json::json!(ps),
+                serde_json::json!(pt),
+                serde_json::json!(fk),
+                serde_json::json!(rs),
+                serde_json::json!(rt),
+                serde_json::json!(pc),
+                serde_json::json!(rc),
+                serde_json::json!(d),
+                serde_json::json!(u),
+            ]
+        };
+        let rows = vec![
+            row("dbo", "orders", "FK_orders_customers", "dbo", "customers",
+                "customer_id", "id", "CASCADE", "SET_NULL"),
+            row("dbo", "orders", "FK_orders_customers", "dbo", "customers",
+                "cust_no", "serial", "CASCADE", "SET_NULL"),
+            row("sales", "invoices", "FK_invoices_customers", "dbo", "customers",
+                "cust", "id", "NO_ACTION", "NO_ACTION"),
+        ];
+        let out = group_diagram_edges(&rows);
+        assert_eq!(out.len(), 2, "{out:?}");
+        let e = out
+            .iter()
+            .find(|e| e.name == "FK_orders_customers")
+            .expect("orders edge");
+        assert_eq!(e.id, "dbo.FK_orders_customers");
+        assert_eq!(e.from, "dbo.orders");
+        assert_eq!(e.to, "dbo.customers");
+        assert_eq!(e.from_cols, vec!["customer_id", "cust_no"]);
+        assert_eq!(e.to_cols, vec!["id", "serial"]);
+        assert_eq!(e.delete_action, "CASCADE");
+        assert_eq!(e.update_action, "SET NULL");
+        // Same constraint name in a different schema = distinct edge.
+        let other = out
+            .iter()
+            .find(|e| e.name == "FK_invoices_customers")
+            .expect("invoices edge");
+        assert_eq!(other.id, "sales.FK_invoices_customers");
+        assert_eq!(other.from, "sales.invoices");
+        assert_eq!(other.delete_action, ""); // NO_ACTION -> empty (omit clause)
+        assert!(group_diagram_edges(&[]).is_empty());
+    }
+
     // -- browse id conventions ------------------------------------------------
 
     /// Serializes the live tests against each other: both connect to the same
@@ -4324,6 +4606,85 @@ mod tests {
     fn live_lock() -> &'static tokio::sync::Mutex<()> {
         static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
         LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
+    /// M6: the diagram graph matches the catalog exactly — every edge
+    /// resolves to two cards, the edge count equals `sys.foreign_keys`
+    /// (acceptance criterion), and PK columns carry `is_pk` (m6-er-diagrams.md).
+    /// Same env gating as the other live tests.
+    #[tokio::test]
+    async fn live_diagram_graph_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        let graph = session.diagram_graph(&db).await.expect("diagram graph");
+        assert!(!graph.tables.is_empty(), "no tables in '{db}'");
+        // Ids are schema-qualified and unique.
+        let mut ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for t in &graph.tables {
+            assert!(ids.insert(t.id.as_str()), "duplicate table id {}", t.id);
+        }
+        // Every edge resolves to two cards in the graph.
+        for edge in &graph.edges {
+            assert!(
+                graph.tables.iter().any(|t| t.id == edge.from),
+                "edge '{}' from '{}' missing",
+                edge.name,
+                edge.from
+            );
+            assert!(
+                graph.tables.iter().any(|t| t.id == edge.to),
+                "edge '{}' to '{}' missing",
+                edge.name,
+                edge.to
+            );
+        }
+        // Edge count matches the catalog exactly (same filter shape as
+        // diagram_fks_sql: both endpoints non-shipped user tables).
+        let count_sql = format!(
+            "{} SELECT COUNT(DISTINCT ps.name + '|' + fk.name) \
+             FROM sys.foreign_keys fk \
+             JOIN sys.objects po ON po.object_id = fk.parent_object_id \
+             JOIN sys.schemas ps ON ps.schema_id = po.schema_id \
+             JOIN sys.objects rt ON rt.object_id = fk.referenced_object_id \
+             WHERE po.is_ms_shipped = 0 AND rt.is_ms_shipped = 0",
+            use_target(&db)
+        );
+        let mut expected: Option<i64> = None;
+        for set in session
+            .query(&QueryRequest::sql(count_sql))
+            .await
+            .expect("count query")
+        {
+            for row in set.rows {
+                expected = row.first().and_then(|v| v.as_i64());
+            }
+        }
+        assert_eq!(
+            graph.edges.len() as i64,
+            expected.unwrap_or(-1),
+            "edge count vs sys.foreign_keys for '{db}'"
+        );
+        // Every table with a primary key stamps is_pk on its key columns.
+        assert!(
+            graph.tables.iter().any(|t| t.columns.iter().any(|c| c.is_pk)),
+            "no PK flags stamped in '{db}'"
+        );
     }
 
     // -- adversarial: closed / never-opened sessions ------------------------
