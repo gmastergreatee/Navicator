@@ -96,3 +96,21 @@ an amber header tint and ▲/▼ glyph); the filter box narrows the loaded rows
 client-side, case-insensitive; the pager shows "Rows 1–5 of 5" with prev/next
 and a jump-to-row field. View → Go to Row… / Filter Grid… (or the command
 palette) focus those controls directly.
+
+## Panel docking (M5)
+
+<img src="screenshots/m5-docking.png" alt="Docked panels" width="720">
+
+**Blender-style docking** — every surface is a panel: Connections, Query
+Editor and Node Inspector are docked side by side, each with its own type
+dropdown (top-left), float, mirror-split and close controls. Only the menu bar
+and status bar are fixed chrome. Drag a tab to any edge or the centre to
+re-dock; drag a panel's handle outward to split it into a mirror with
+independent view state.
+
+<img src="screenshots/m5-save-arrangement.png" alt="Save arrangement to mode" width="720">
+
+**Modes = arrangements** — View → Save arrangement to mode persists the live
+layout into the selected mode (Minimal / Normal / Advanced and any custom
+mode); selecting a mode rebuilds exactly that arrangement. Unsaved edits stay
+as a custom session and are restored exactly on the next launch.

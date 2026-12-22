@@ -10,7 +10,7 @@ scope, implementation notes, and acceptance criteria.
 | M2 | [Schema browser](roadmap/m2-schema-browser.md) | ✅ done | 2026-12-18 | Jan 2027 |
 | M3 | [SQL editor & results grid](roadmap/m3-sql-editor.md) | ✅ done | 2026-12-20 | Feb 2027 |
 | M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | ✅ done | 2026-12-22 | by Dec 22, 2026 |
-| M5 | [Panel docking & modular UI](roadmap/m5-panel-docking.md) | ⬜ planned | — | by Dec 24, 2026 |
+| M5 | [Panel docking & modular UI](roadmap/m5-panel-docking.md) | ✅ done | 2026-12-22 | by Dec 24, 2026 |
 | M6 | [ER diagrams](roadmap/m6-er-diagrams.md) | ⬜ planned | — | by Dec 24, 2026 |
 | M7 | [Import & export](roadmap/m7-import-export.md) | ⬜ planned | — | by Dec 27, 2026 |
 | M8 | [History, snippets & query log](roadmap/m8-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |

@@ -1,6 +1,6 @@
 # M5 — Panel docking & modular windows
 
-**Status:** 🚧 in progress · **Depends on:** M1 (shell), M2–M4 panels (tree, editor, results, grid) exist to dock
+**Status:** ✅ done (2026-12-22, stages A–G) · **Depends on:** M1 (shell), M2–M4 panels (tree, editor, results, grid) exist to dock
 · **Blocks:** —
 
 > User directives (2026-12-20, clarified same day): every window-like surface is
