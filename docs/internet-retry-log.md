@@ -6,17 +6,17 @@ PENDING entry and flip it to `DONE`.
 
 | # | UTC timestamp | Tool | URL / command | Error | Status |
 |---|---------------|------|---------------|-------|--------|
-| 1 | 2026-12-17T00:00Z | webfetch | https://docs.rs/tauri-plugin-sql/latest/tauri_plugin_sql/ | Transport error (GET) | DONE — superseded: storage uses `rusqlite` (bundled) directly, plugin no longer needed (2026-12-17) |
-| 2 | 2026-12-17T00:00Z | webfetch | https://docs.rs/tauri-plugin-sql/2.0.0/tauri_plugin_sql/ | Transport error (GET) | DONE — superseded by entry #1 resolution |
-| 3 | 2026-12-17T00:00Z | websearch | tauri-plugin-sql v2 rust-side API query | tool.execution error | DONE — superseded by entry #1 resolution |
-| 4 | 2026-12-17T00:00Z | fetch (code mode) | https://crates.io/api/v1/crates/tauri-plugin-sql | getaddrinfo ENOTFOUND crates.io | DONE — superseded by entry #1 resolution |
-| 5 | 2026-12-17T00:00Z | cargo | `cargo search keyring --limit 1` | Could not resolve hostname (crates.io) | DONE — `cargo fetch` pulled `keyring` 3.x; `os-keyring` is a default feature; 65/65 tests + clippy clean (2026-12-17) |
-| 6 | 2026-12-17T00:00Z | nslookup | crates.io (local DNS 127.0.0.1 and 8.8.8.8) | No response from server / NXDOMAIN | DONE — superseded: connectivity restored; crates.io and registry.npmjs.org both resolve (2026-12-17) |
-| 7 | 2026-12-17T00:00Z | ping | 1.1.1.1 | transmit failed. General failure. | DONE — superseded by entry #6 resolution |
-| 8 | 2026-12-17T00:00Z | cargo | `libgssapi` (unix `integrated-auth-gssapi` tiberius feature) | crate not in offline cargo cache; Cargo resolves the full graph even for cfg(unix)-only deps | DONE — entry uncommented, `cargo fetch` resolved the graph, Windows build/test/clippy green; unix-host build verification still pending (no unix host available) |
-| 9 | 2026-12-18T12:11Z | git | `git push Github master` (commit 1f57748) | Could not resolve host: github.com | DONE — connectivity restored; `8f1a8ad..9167a95` pushed in one pass (1f57748, 0321699, 9167a95) on 2026-12-18 |
+| 1 | 2026-12-17T00:00Z | webfetch | https://docs.rs/tauri-plugin-sql/latest/tauri_plugin_sql/ | Transport error (GET) | DONE â€” superseded: storage uses `rusqlite` (bundled) directly, plugin no longer needed (2026-12-17) |
+| 2 | 2026-12-17T00:00Z | webfetch | https://docs.rs/tauri-plugin-sql/2.0.0/tauri_plugin_sql/ | Transport error (GET) | DONE â€” superseded by entry #1 resolution |
+| 3 | 2026-12-17T00:00Z | websearch | tauri-plugin-sql v2 rust-side API query | tool.execution error | DONE â€” superseded by entry #1 resolution |
+| 4 | 2026-12-17T00:00Z | fetch (code mode) | https://crates.io/api/v1/crates/tauri-plugin-sql | getaddrinfo ENOTFOUND crates.io | DONE â€” superseded by entry #1 resolution |
+| 5 | 2026-12-17T00:00Z | cargo | `cargo search keyring --limit 1` | Could not resolve hostname (crates.io) | DONE â€” `cargo fetch` pulled `keyring` 3.x; `os-keyring` is a default feature; 65/65 tests + clippy clean (2026-12-17) |
+| 6 | 2026-12-17T00:00Z | nslookup | crates.io (local DNS 127.0.0.1 and 8.8.8.8) | No response from server / NXDOMAIN | DONE â€” superseded: connectivity restored; crates.io and registry.npmjs.org both resolve (2026-12-17) |
+| 7 | 2026-12-17T00:00Z | ping | 1.1.1.1 | transmit failed. General failure. | DONE â€” superseded by entry #6 resolution |
+| 8 | 2026-12-17T00:00Z | cargo | `libgssapi` (unix `integrated-auth-gssapi` tiberius feature) | crate not in offline cargo cache; Cargo resolves the full graph even for cfg(unix)-only deps | DONE â€” entry uncommented, `cargo fetch` resolved the graph, Windows build/test/clippy green; unix-host build verification still pending (no unix host available) |
+| 9 | 2026-12-18T12:11Z | git | `git push Github master` (commit 1f57748) | Could not resolve host: github.com | DONE â€” connectivity restored; `8f1a8ad..9167a95` pushed in one pass (1f57748, 0321699, 9167a95) on 2026-12-18 |
 
-**Entry #5 detail — RESOLVED 2026-12-17:** all keyring code was implemented
+**Entry #5 detail â€” RESOLVED 2026-12-17:** all keyring code was implemented
 and unit-tested in `src-tauri/src/storage/secrets.rs`: `KeyringSecretStore`
 (real write/read/delete probe at startup), `FallbackSecretStore` (keyring
 first, file fallback on miss/error, legacy file secrets stay readable), and
@@ -26,11 +26,11 @@ index resolution, so an unfetched optional dep breaks `cargo build`). On
 restore: `cargo fetch` pulled `keyring` 3.x, the dep was uncommented,
 `os-keyring = ["dep:keyring"]` became a default feature, and one cfg bug
 surfaced (`try_new_with` was test-only while the feature-on `try_new()` calls
-it — widened to `#[cfg(any(test, feature = "os-keyring"))]`). Result: 65/65
+it â€” widened to `#[cfg(any(test, feature = "os-keyring"))]`). Result: 65/65
 tests pass, `cargo clippy --all-targets -D warnings` clean, and a
 `--no-default-features` build still degrades to the file backend.
 
-**Entry #8 detail — RESOLVED 2026-12-17:** the `[target.'cfg(unix)'.dependencies]
+**Entry #8 detail â€” RESOLVED 2026-12-17:** the `[target.'cfg(unix)'.dependencies]
 tiberius = { features = ["integrated-auth-gssapi"] }` entry was uncommented
 and `cargo fetch` resolved the full graph (including `libgssapi`); the Windows
 build, tests and clippy are all green with the entry active. Remaining: verify
@@ -53,7 +53,7 @@ the build:
 
 **Mitigations adopted:** storage layer uses `rusqlite` (bundled) directly in
 the Rust backend instead of `tauri-plugin-sql` (same SQLite decision; the
-plugin is frontend-oriented and not required for backend-owned storage —
+plugin is frontend-oriented and not required for backend-owned storage â€”
 revisit when connectivity returns). Passwords use a `SecretStore` trait with
 a tested file-based fallback now; the `keyring` crate plugs in as the OS
 backend when available. Frontend lint/test tooling (ESLint/Prettier/Vitest)
@@ -64,12 +64,12 @@ offline.
 
 Connectivity is **intermittent**: `npm view vitest version` succeeded once
 (returned 5.1.2), but 40+ subsequent probes of the local resolver fail with
-`ECONNREFUSED` (npm registry, crates.io, github.com — none resolve). No
-PENDING entry (#5–#8) has been successfully retried yet.
+`ECONNREFUSED` (npm registry, crates.io, github.com â€” none resolve). No
+PENDING entry (#5â€“#8) has been successfully retried yet.
 
 Work completed while waiting for stable connectivity:
 
-- **Retry #5 (keyring) — code side complete:** `KeyringSecretStore` (real
+- **Retry #5 (keyring) â€” code side complete:** `KeyringSecretStore` (real
   round-trip probe), `FallbackSecretStore` (keyring first, file fallback on
   miss/error, legacy file secrets stay readable) implemented in
   `storage/secrets.rs` with 11 unit tests; `Storage::open` prefers the
@@ -78,20 +78,20 @@ Work completed while waiting for stable connectivity:
   Remaining: uncomment the dep + fetch once the network is back.
 - **Retry #8 (libgssapi):** the `[target.'cfg(unix)'.dependencies]` tiberius
   entry is prepared and re-commented (uncommenting it without `libgssapi`
-  cached breaks every platform — Cargo resolves the full graph).
+  cached breaks every platform â€” Cargo resolves the full graph).
 - **Frontend tooling:** `npm install -D vitest` launched and still hanging
   on the flaky link. The five frontend test files are written (`resolve`,
   `builtin`, `settings`, `fuzzy`, `store`); `tsc` passes via the
-  `src/vitest-env.d.ts` shim — delete the shim once vitest types are real.
+  `src/vitest-env.d.ts` shim â€” delete the shim once vitest types are real.
 
 On stable connectivity: `cargo fetch` + enable the `os-keyring` default +
 `cargo test`/`clippy` (backend), `npm test` (frontend, then remove the
 shim), unix build verification if a unix host is available, then flip
-entries #5–#8 to `DONE`.
+entries #5â€“#8 to `DONE`.
 
 ## Resolution (2026-12-17, network restored)
 
-All entries #1–#8 are now `DONE`. Restored in one pass:
+All entries #1â€“#8 are now `DONE`. Restored in one pass:
 
 - **Backend (retry #5, #8):** `cargo fetch` pulled `keyring` 3.x and the
   unix GSSAPI graph. `keyring` dep uncommented; `os-keyring = ["dep:keyring"]`
@@ -108,9 +108,12 @@ All entries #1–#8 are now `DONE`. Restored in one pass:
 - Connectivity watcher (`aut_283fe415d001qKiEDDw7034DGU`) had already fired
   and been removed; no duplicate prompt to handle.
 
-## 2026-12-22 � Stage F push failed (offline)
+## 2026-12-22 — Stage F push failed (offline)
 
 - `git push Github master` after commit `e1de4bb` (M4 Stage F) failed twice:
-  `fatal: unable to access 'https://github.com/gmastergreatee/Navicator.git/':`n  `Could not resolve host: github.com` � DNS-level outage, not auth.
-- Commit is local; retry push when connectivity returns.
+  `fatal: unable to access 'https://github.com/gmastergreatee/Navicator.git/':`
+  `Could not resolve host: github.com` — DNS-level outage, not auth.
+- Third attempt after `2cef76b` (MenuBar gating fix) + `6b93122` (gallery)
+  failed the same way. Local queue: `e1de4bb`, `7d8eef2`, `2cef76b`,
+  `6b93122`. Retry push when connectivity returns.
 
