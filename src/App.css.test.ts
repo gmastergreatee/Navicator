@@ -185,9 +185,10 @@ describe("App.css: keyframes and shorthands", () => {
     );
     // Nine chrome transitions (menu items, icon buttons, sidebar edge, ...)
     // plus the titlebar brand hover transition, plus the two M2 tree
-    // transitions (row hover background, caret rotation). Every entry must
-    // name a var duration so motion levels can scale or kill them globally.
-    expect(declarations).toHaveLength(12);
+    // transitions (row hover background, caret rotation), plus the M4
+    // review-row hover/dim transition. Every entry must name a var duration
+    // so motion levels can scale or kill them globally.
+    expect(declarations).toHaveLength(13);
     for (const declaration of declarations) {
       for (const entry of declaration.split(",")) {
         const parts = entry.trim().split(/\s+/);

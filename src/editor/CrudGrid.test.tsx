@@ -1140,12 +1140,30 @@ describe("diff review dialog", () => {
     openReview(view);
 
     const card = view.container.querySelector(".nv-review-card") as HTMLElement;
-    expect(card.querySelector(".nv-grid-text-head")?.textContent).toBe(`${t.grid.reviewTitle} (2)`);
-    const texts = Array.from(card.querySelectorAll(".nv-review-text")).map((e) => e.textContent);
-    expect(texts).toHaveLength(2);
-    expect(texts).toContain(`${t.grid.reviewUpdate} [1]: name: alice → carol`);
-    expect(texts).toContain(`${t.grid.reviewUpdate} [2]: name: bob → dave`);
+    expect(card.querySelector(".nv-review-title")?.textContent).toBe(t.grid.reviewTitle);
+    expect(card.querySelector(".nv-review-count")?.textContent).toBe("2");
+    const rows = Array.from(card.querySelectorAll(".nv-review-row"));
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.querySelector(".nv-review-op")?.textContent)).toEqual([
+      t.grid.reviewUpdate,
+      t.grid.reviewUpdate,
+    ]);
+    expect(rows.map((r) => r.querySelector(".nv-review-key")?.textContent)).toEqual(["[1]", "[2]"]);
+    expect(rows.map((r) => r.querySelector(".nv-review-old")?.textContent)).toEqual(["alice", "bob"]);
+    expect(rows.map((r) => r.querySelector(".nv-review-new")?.textContent)).toEqual(["carol", "dave"]);
     expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("shows the selection count and a pluralized save label", async () => {
+    const view = await renderTwoEdits();
+    openReview(view);
+    const card = view.container.querySelector(".nv-review-card") as HTMLElement;
+    expect(card.querySelector(".nv-review-selected")?.textContent).toBe("2 of 2 selected");
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSaveMany.replace("{n}", "2"));
+    fireEvent.click(reviewCheckboxes(view)[0]);
+    expect(card.querySelector(".nv-review-selected")?.textContent).toBe("1 of 2 selected");
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSaveOne);
+    expect(card.querySelectorAll(".nv-review-row")[0].className).toContain("off");
   });
 
   it("unchecking a change excludes it from the save and keeps it in the buffer", async () => {
@@ -1154,7 +1172,7 @@ describe("diff review dialog", () => {
     openReview(view);
 
     fireEvent.click(reviewCheckboxes(view)[0]); // exclude row 0's change
-    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSave.replace("{n}", "1"));
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSaveOne);
     fireEvent.click(reviewCommit(view));
 
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
@@ -1178,7 +1196,7 @@ describe("diff review dialog", () => {
     fireEvent.click(reviewCheckboxes(view)[0]);
     fireEvent.click(reviewCheckboxes(view)[1]);
     expect(reviewCommit(view).disabled).toBe(true);
-    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSave.replace("{n}", "0"));
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSaveMany.replace("{n}", "0"));
   });
 
   it("Escape, the overlay and Cancel all close the dialog without saving", async () => {
@@ -1209,11 +1227,14 @@ describe("diff review dialog", () => {
     fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // append an untouched insert
 
     openReview(view);
-    const texts = Array.from(
-      (view.container.querySelector(".nv-review-card") as HTMLElement).querySelectorAll(".nv-review-text"),
-    ).map((e) => e.textContent);
-    expect(texts).toContain(`${t.grid.reviewDelete} [1]`);
-    expect(texts).toContain(t.grid.reviewInsertDefaults);
+    const rows = Array.from(
+      (view.container.querySelector(".nv-review-card") as HTMLElement).querySelectorAll(".nv-review-row"),
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector(".nv-review-op")?.className).toContain("op-delete");
+    expect(rows[0].querySelector(".nv-review-key")?.textContent).toBe("[1]");
+    expect(rows[1].querySelector(".nv-review-op")?.className).toContain("op-insert");
+    expect(rows[1].querySelector(".nv-review-defaults")?.textContent).toBe(t.grid.reviewInsertDefaults);
   });
 
   it("Retry re-saves the buffer as-is; Force re-saves with key-only conditions", async () => {

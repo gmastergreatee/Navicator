@@ -214,30 +214,39 @@ function commitValue(raw: string, col: GridColumn): unknown {
   return coerced;
 }
 
+/** Human-readable cell value for the review dialog; NULL renders as the
+ *  literal string NULL (matches the grid's null display convention). */
+export function formatCellValue(v: unknown): string {
+  return v === null || v === undefined ? "NULL" : String(v);
+}
+
+/** Row-key chip text for the review dialog: the key-column values as a JSON
+ *  token ("[1]"), or "?" when the table has no primary key. */
+export function rowKeyLabel(original: [string, unknown][], meta: GridMeta): string {
+  if (meta.key_columns.length === 0) return "?";
+  return JSON.stringify(
+    meta.key_columns.map((ci) => {
+      const col = meta.columns[ci];
+      const pair = col === undefined ? undefined : original.find(([n]) => n === col.name);
+      return pair === undefined ? null : pair[1];
+    }),
+  );
+}
+
 /** One-line human description of a pending change for the review dialog
  *  (Stage E): row keys render as their JSON token, old→new pairs show the
  *  loaded value and the pending value. Exported for unit tests. */
 export function describeChange(change: GridChange, meta: GridMeta): string {
-  const fmt = (v: unknown): string => (v === null || v === undefined ? "NULL" : String(v));
-  const keyLabel = (original: [string, unknown][]): string => {
-    if (meta.key_columns.length === 0) return "?";
-    return JSON.stringify(
-      meta.key_columns.map((ci) => {
-        const col = meta.columns[ci];
-        const pair = col === undefined ? undefined : original.find(([n]) => n === col.name);
-        return pair === undefined ? null : pair[1];
-      }),
-    );
-  };
+  const keyLabel = (original: [string, unknown][]): string => rowKeyLabel(original, meta);
   if (change.op === "delete") return `${t.grid.reviewDelete} ${keyLabel(change.original)}`;
   if (change.op === "insert") {
     if (change.cells.length === 0) return t.grid.reviewInsertDefaults;
-    return `${t.grid.reviewInsert}: ${change.cells.map(([n, v]) => `${n} = ${fmt(v)}`).join(", ")}`;
+    return `${t.grid.reviewInsert}: ${change.cells.map(([n, v]) => `${n} = ${formatCellValue(v)}`).join(", ")}`;
   }
   const detail = change.changed
     .map(([n, v]) => {
       const old = change.original.find(([name]) => name === n)?.[1];
-      return `${n}: ${fmt(old)} → ${fmt(v)}`;
+      return `${n}: ${formatCellValue(old)} → ${formatCellValue(v)}`;
     })
     .join(", ");
   return `${t.grid.reviewUpdate} ${keyLabel(change.original)}: ${detail}`;
@@ -1020,11 +1029,13 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       )}
       {review !== null &&
         (() => {
-          // Diff review dialog (Stage E): one entry per pending change with a
-          // per-change toggle; Save commits the checked subset, unchecked
-          // changes stay in the buffer for the next save.
+          // Diff review dialog (Stage E): one structured card per pending change
+          // (op pill + key chip + old → new value chips) with a per-change toggle;
+          // Save commits the checked subset, unchecked changes stay in the buffer.
           const changes = buildChanges(doc);
           const checked = changes.filter((_, i) => !review.excluded.has(i));
+          const opLabel = (op: GridChange["op"]): string =>
+            op === "update" ? t.grid.reviewUpdate : op === "insert" ? t.grid.reviewInsert : t.grid.reviewDelete;
           return (
             <div className="nv-overlay nv-modal-overlay" onClick={() => setReview(null)}>
               <div
@@ -1033,22 +1044,57 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                 aria-label={t.grid.reviewTitle}
                 onClick={(ev) => ev.stopPropagation()}
               >
-                <div className="nv-grid-text-head">
-                  {t.grid.reviewTitle} ({changes.length})
+                <div className="nv-review-head">
+                  <span className="nv-review-title">{t.grid.reviewTitle}</span>
+                  <span className="nv-review-count">{changes.length}</span>
                 </div>
                 <div className="nv-review-list">
-                  {changes.map((change, i) => (
-                    <label key={i} className="nv-review-row">
-                      <input
-                        type="checkbox"
-                        checked={!review.excluded.has(i)}
-                        onChange={() => onToggleReviewChange(i)}
-                      />
-                      <span className="nv-review-text">{describeChange(change, meta)}</span>
-                    </label>
-                  ))}
+                  {changes.map((change, i) => {
+                    const isChecked = !review.excluded.has(i);
+                    return (
+                      <label key={i} className={`nv-review-row${isChecked ? "" : " off"}`}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => onToggleReviewChange(i)}
+                          aria-label={describeChange(change, meta)}
+                        />
+                        <span className={`nv-review-op op-${change.op}`}>{opLabel(change.op)}</span>
+                        {change.op !== "insert" && (
+                          <span className="nv-review-key">{rowKeyLabel(change.original, meta)}</span>
+                        )}
+                        <span className="nv-review-text">
+                          {change.op === "update" &&
+                            change.changed.map(([name, value]) => (
+                              <span className="nv-review-diff" key={name}>
+                                <span className="nv-review-col">{name}</span>
+                                <span className="nv-review-old">
+                                  {formatCellValue(change.original.find(([n]) => n === name)?.[1])}
+                                </span>
+                                <span className="nv-review-arrow">→</span>
+                                <span className="nv-review-new">{formatCellValue(value)}</span>
+                              </span>
+                            ))}
+                          {change.op === "insert" &&
+                            (change.cells.length === 0 ? (
+                              <span className="nv-review-defaults">{t.grid.reviewInsertDefaults}</span>
+                            ) : (
+                              change.cells.map(([name, value]) => (
+                                <span className="nv-review-diff" key={name}>
+                                  <span className="nv-review-col">{name}</span>
+                                  <span className="nv-review-new">{formatCellValue(value)}</span>
+                                </span>
+                              ))
+                            ))}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
-                <div className="nv-grid-text-actions">
+                <div className="nv-review-foot">
+                  <span className="nv-review-selected">
+                    {t.grid.reviewSelected.replace("{a}", String(checked.length)).replace("{b}", String(changes.length))}
+                  </span>
                   <button type="button" className="nv-btn" onClick={() => setReview(null)}>
                     {t.editor.cancel}
                   </button>
@@ -1058,7 +1104,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                     disabled={checked.length === 0}
                     onClick={() => onReviewCommit(checked)}
                   >
-                    {t.grid.reviewSave.replace("{n}", String(checked.length))}
+                    {checked.length === 1
+                      ? t.grid.reviewSaveOne
+                      : t.grid.reviewSaveMany.replace("{n}", String(checked.length))}
                   </button>
                 </div>
               </div>
