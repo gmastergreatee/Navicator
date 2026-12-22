@@ -794,4 +794,20 @@ export async function setGridIdentityEditing(nodeId: string, allow: boolean): Pr
   await persistSettings({ ...s.settings, gridIdentityEditing: next });
 }
 
+/** M6 Stage C: persist the user-dragged node positions of one diagram
+ *  (key = JSON [connId, database]). `null` removes the entry — the next
+ *  load then falls back to the ELK auto-layout. */
+export async function setDiagramPositions(
+  connId: string,
+  database: string,
+  positions: Record<string, { x: number; y: number }> | null,
+): Promise<void> {
+  const s = store.getState();
+  const next = { ...s.settings.diagramPositions };
+  const key = JSON.stringify([connId, database]);
+  if (positions !== null) next[key] = JSON.stringify(positions);
+  else delete next[key];
+  await persistSettings({ ...s.settings, diagramPositions: next });
+}
+
 export type { ConnectTest, SaveConnectionRequest };

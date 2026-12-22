@@ -166,6 +166,7 @@ export const en = {
   diagram: {
     database: "Database",
     refresh: "Refresh diagram",
+    resetLayout: "Reset layout",
     loading: "Loading diagram…",
     retry: "Retry",
     empty: "No tables in this database.",

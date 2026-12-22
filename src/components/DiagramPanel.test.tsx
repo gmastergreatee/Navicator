@@ -20,7 +20,7 @@
  * shim in src/test/shims.ts covers its jsdom gap).
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DiagramPanel, {
   buildFlow,
@@ -29,10 +29,16 @@ import DiagramPanel, {
 } from "./DiagramPanel";
 import type { DiagramEdge, DiagramGraph } from "../api";
 import { en as t } from "../i18n/en";
+import { mergeSettings } from "../state/settings";
+import { store } from "../state/store";
 
 const browseCatalog = vi.hoisted(() => vi.fn());
 const diagramGraph = vi.hoisted(() => vi.fn());
 vi.mock("../api", () => ({ browseCatalog, diagramGraph }));
+
+// The Stage C ELK step makes the first React Flow mount slower; under a full
+// suite's CPU contention the default 1s wait can flake. Be generous here.
+configure({ asyncUtilTimeout: 5000 });
 
 /** Two tables, one CASCADE FK — the smallest graph that exercises cards,
  *  labels and actions. */
@@ -85,7 +91,11 @@ beforeEach(() => {
   diagramGraph.mockResolvedValue(fixture());
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // The store singleton outlives tests — reset saved positions each time.
+  store.set({ settings: mergeSettings({}) });
+});
 
 describe("decodeDbNodeId", () => {
   it("decodes plain and percent-encoded database names", () => {
@@ -209,5 +219,45 @@ describe("DiagramPanel", () => {
     const select = screen.getByLabelText(t.diagram.database) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "master" } });
     await waitFor(() => expect(diagramGraph).toHaveBeenCalledWith("c1", "master"));
+  });
+
+  it("applies saved positions over the auto-layout (M6 Stage C)", async () => {
+    store.set({
+      settings: mergeSettings({
+        diagramPositions: {
+          [JSON.stringify(["c1", "TestDb"])]: JSON.stringify({
+            "dbo.customers": { x: 777, y: 333 },
+          }),
+        },
+      }),
+    });
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    const card = await screen.findByText("customers");
+    // React Flow positions nodes via a translate transform on the card.
+    await waitFor(() => {
+      const wrapper = card.closest(".nv-diagram-card")?.parentElement;
+      expect(wrapper?.style.transform).toContain("translate(777px, 333px)");
+    });
+    // The untouched table keeps its auto-layout position (not the saved one).
+    const orders = screen.getByText("orders").closest(".nv-diagram-card")
+      ?.parentElement;
+    expect(orders?.style.transform).not.toContain("translate(777px, 333px)");
+  });
+
+  it("Reset layout drops the saved positions and re-loads (M6 Stage C)", async () => {
+    store.set({
+      settings: mergeSettings({
+        diagramPositions: {
+          [JSON.stringify(["c1", "TestDb"])]: '{"dbo.customers":{"x":1,"y":1}}',
+        },
+      }),
+    });
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    fireEvent.click(screen.getByLabelText(t.diagram.resetLayout));
+    await waitFor(() => expect(diagramGraph).toHaveBeenCalledTimes(2));
+    expect(
+      store.getState().settings.diagramPositions[JSON.stringify(["c1", "TestDb"])],
+    ).toBeUndefined();
   });
 });

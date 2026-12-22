@@ -56,6 +56,10 @@ export interface UiSettings {
    * when that mode is selected. Existing ui_modes rows carry no arrangement
    * and keep deriving from their flags (the migration path). */
   modeArrangements: Record<string, string>;
+  /** M6 Stage C: user-dragged diagram node positions, keyed by
+   * JSON.stringify([connId, database]) -> JSON of {tableId: {x, y}}.
+   * Saved positions override the ELK auto-layout on load; absent = auto. */
+  diagramPositions: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -74,6 +78,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   gridIdentityEditing: {},
   dockSession: null,
   modeArrangements: {},
+  diagramPositions: {},
 };
 
 const MOTION_LEVELS = new Set<string>(["off", "normal", "extra", "party"]);
@@ -170,10 +175,23 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
+  // M6 Stage C: saved diagram positions. Same defensive merge — only
+  // non-empty keys with non-empty string values survive, so a corrupt record
+  // degrades to "no saved positions" (ELK auto-layout) instead of throwing.
+  const diagramPositions: Record<string, string> = {};
+  if (typeof raw.diagramPositions === "object" && raw.diagramPositions !== null) {
+    for (const [key, value] of Object.entries(raw.diagramPositions as Record<string, unknown>)) {
+      if (key.length > 0 && typeof value === "string" && value.length > 0) {
+        diagramPositions[key] = value;
+      }
+    }
+  }
+
   return {
     mode,
     dockSession,
     modeArrangements,
+    diagramPositions,
     theme: { base, variant, schemes, overrides },
     fonts: mergeFonts(raw.fonts as Record<string, unknown> | undefined),
     density:

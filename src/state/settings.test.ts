@@ -291,3 +291,28 @@ describe("mergeSettings — dock session (M5 Stage F)", () => {
     expect(DEFAULT_SETTINGS.modeArrangements).toEqual({});
   });
 });
+
+describe("mergeSettings — diagram positions (M6 Stage C)", () => {
+  it("the default is no saved positions", () => {
+    expect(DEFAULT_SETTINGS.diagramPositions).toEqual({});
+    expect(mergeSettings({}).diagramPositions).toEqual({});
+  });
+
+  it("positions keep non-empty string values only", () => {
+    const m = mergeSettings({
+      diagramPositions: {
+        '["c1","TestDb"]': '{"dbo.t":{"x":1,"y":2}}',
+        empty: "", // empty -> dropped
+        num: 5, // non-string -> dropped
+        "": "x", // empty key -> dropped
+      },
+    });
+    expect(m.diagramPositions).toEqual({ '["c1","TestDb"]': '{"dbo.t":{"x":1,"y":2}}' });
+  });
+
+  it("corrupt position records degrade to empty (never throws)", () => {
+    for (const bad of ["nope", 42, null, [], true]) {
+      expect(mergeSettings({ diagramPositions: bad }).diagramPositions).toEqual({});
+    }
+  });
+});

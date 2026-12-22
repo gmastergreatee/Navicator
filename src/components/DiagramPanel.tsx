@@ -14,7 +14,7 @@
  * without touching the data path.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -28,7 +28,9 @@ import {
 import "@xyflow/react/style.css";
 import * as api from "../api";
 import { en as t } from "../i18n/en";
+import { setDiagramPositions, store } from "../state/store";
 import { Icon } from "./icons";
+import { elkPositions, parsePositions, serializePositions } from "./diagramLayout";
 
 /** One entry of the DB picker. `name` is decoded from the tree node id. */
 interface DbEntry {
@@ -154,6 +156,14 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
+  // Mirror for drag-end persistence: onNodeDragStop must read the committed
+  // positions, not a stale closure. The effect runs after React Flow's own
+  // onNodesChange commit for the final drag frame.
+  const nodesRef = useRef<Node[]>([]);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
   // DB picker: catalog root -> db nodes. Default: the connection's database
   // when present in the list, else the first entry.
   const loadDbs = useCallback(async () => {
@@ -181,7 +191,23 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         const g = await api.diagramGraph(connId, database);
         setGraph(g);
         const flow = buildFlow(g);
-        setNodes(flow.nodes);
+        // M6 Stage C: ELK auto-layout, grid kept as fallback, then the
+        // user's saved positions win for the tables they moved.
+        let auto: Record<string, { x: number; y: number }> | null = null;
+        try {
+          auto = await elkPositions(g);
+        } catch {
+          // ELK failure keeps the deterministic Stage B grid.
+        }
+        const saved = parsePositions(
+          store.getState().settings.diagramPositions[JSON.stringify([connId, database])],
+        );
+        setNodes(
+          flow.nodes.map((n) => ({
+            ...n,
+            position: saved[n.id] ?? auto?.[n.id] ?? n.position,
+          })),
+        );
         setEdges(flow.edges);
       } catch (e) {
         setGraph(null);
@@ -244,6 +270,21 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         >
           <Icon name="refresh" />
         </button>
+        <button
+          type="button"
+          className="nv-icon-btn"
+          title={t.diagram.resetLayout}
+          aria-label={t.diagram.resetLayout}
+          onClick={() => {
+            void (async () => {
+              // Drop the saved positions first so the reload re-runs ELK.
+              await setDiagramPositions(connId, db, null);
+              await loadGraph(db);
+            })();
+          }}
+        >
+          <Icon name="refresh" />
+        </button>
         {counts !== null && !loading && error === null && (
           <span className="nv-muted nv-diagram-counts">{counts}</span>
         )}
@@ -267,6 +308,9 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onNodeDragStop={() => {
+            void setDiagramPositions(connId, db, serializePositions(nodesRef.current));
+          }}
           nodeTypes={nodeTypes}
           fitView
           proOptions={{ hideAttribution: true }}
