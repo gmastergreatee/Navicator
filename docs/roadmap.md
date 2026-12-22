@@ -41,6 +41,10 @@ Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · 
 
 ## v1.1+ (after v1.0)
 
+- **Performance pass first**: super-optimize all existing functionality for
+  super-speed — loading, smooth scrolling everywhere, lerp scroll on line
+  jumps — with code + GUI tests. Backlog and test contract:
+  [post-v1 performance pass](post-v1/performance.md) (noted 2026-12-20).
 - PostgreSQL / MySQL / SQLite drivers behind the same driver interface
 - SSH tunneling, connection color tags & groups
 - Query execution plan visualization
