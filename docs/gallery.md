@@ -69,3 +69,18 @@ with one click.
 **SQL editor & results** — multi-batch T-SQL execution: per-statement result
 tabs, a messages transcript with per-batch outcomes, live progress and cancel,
 keyset-paged result grid and CSV export.
+
+## CRUD data grid (M4)
+
+<img src="screenshots/m4-grid.png" alt="CRUD data grid" width="720">
+
+**Data grid** — double-click any table to open an editable grid tab: key and
+identity column glyphs, dirty-cell tinting, no-primary-key warning banner and
+type-aware editors (checkboxes, date pickers, long-text dialogs, NULL buttons).
+
+<img src="screenshots/m4-review-dialog.png" alt="Diff review dialog" width="720">
+
+**Diff review dialog** — Save lists every pending change (row key, column,
+old → new) with per-change toggles; committing saves only the checked subset
+and leaves unchecked edits in the buffer. Conflicts surface Retry / Force in
+the banner instead of a modal storm.
