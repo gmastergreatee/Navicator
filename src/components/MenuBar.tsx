@@ -92,8 +92,10 @@ export default function MenuBar() {
   // subscription forces a rebuild whenever it changes (see menus/model.ts).
   const editorActive = useActiveEditor();
   // M4 Stage F: same pattern for grid-document gating (View → Go to Row /
-  // Filter Grid light up while a grid document exists).
-  useGridStore();
+  // Filter Grid light up while a grid document exists). The returned state
+  // object is a fresh reference on every store change, so it doubles as the
+  // sections-memo dependency that forces buildMenu to re-read hasGridDoc().
+  const gridState = useGridStore();
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -168,8 +170,10 @@ export default function MenuBar() {
         ),
     }));
     // editorActive: rebuild when the registry gains/loses an editor (Stage F).
+    // gridState: rebuild when a grid document appears/disappears so the
+    // hasGridDoc() gate in buildMenu stays live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, actions, maximized, editorActive]);
+  }, [state, actions, maximized, editorActive, gridState]);
 
   /** Open a section. `parked` leaves the keyboard cursor off — mouse-opened
    *  menus open clean (no row highlighted), the way native desktop menus do.
@@ -191,7 +195,14 @@ export default function MenuBar() {
     const section = openId;
     setOpenId(null);
     cmd.run?.();
-    if (section) sectionBtns.current.get(section)?.focus();
+    // Refocus the section button ONLY when focus did not already move — e.g.
+    // a grid doc that synchronously focused its own input in response to an
+    // nv-grid-* event (M4 Stage F). Otherwise this steals the command's focus.
+    const active = document.activeElement;
+    const inDropdown = active instanceof Element && active.closest(".nv-menu-dropdown") !== null;
+    if (section && (active === null || active === document.body || inDropdown)) {
+      sectionBtns.current.get(section)?.focus();
+    }
   }
 
   // Outside click closes the open dropdown.

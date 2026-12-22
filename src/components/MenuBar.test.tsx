@@ -21,6 +21,8 @@ import { en } from "../i18n/en";
 import { isWindowMaximized } from "../util/window";
 import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
+import { resetGridStore, gridStore } from "../editor/gridStore";
+import type { GridDoc } from "../editor/gridStore";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -64,6 +66,8 @@ function resetStore(): void {
   // Stage F: editor-menu enablement reads the active-editor registry — every
   // test starts from "no tab mounted" unless it registers one itself.
   resetActiveEditor();
+  // M4 Stage F: grid-document gating starts from "no grid doc" too.
+  resetGridStore();
 }
 
 function renderBar() {
@@ -613,6 +617,78 @@ describe("MenuBar editor enablement (M3 Stage F)", () => {
     // Platform-aware labels (win/linux "Ctrl+Enter", mac "⌘Enter").
     expect(shortcuts).toContain(modCombo(["ctrl", "enter"]));
     expect(shortcuts).toContain(modCombo(["ctrl", "alt", "enter"]));
+  });
+});
+
+describe("MenuBar grid gating (M4 Stage F)", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  function gridItem(container: HTMLElement, label: string): HTMLButtonElement {
+    const found = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === label,
+    );
+    if (!found) throw new Error(`menu item not found: ${label}`);
+    return found as HTMLButtonElement;
+  }
+
+  it("grid navigation items are disabled while no grid doc exists", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    expect(gridItem(container, en.menu.goToRow).disabled).toBe(true);
+    expect(gridItem(container, en.menu.filterGrid).disabled).toBe(true);
+  });
+
+  it("grid items enable LIVE when a grid doc appears after mount", () => {
+    // Regression: the sections memo must depend on the grid store — before
+    // the fix, buildMenu never re-ran and the items stayed disabled forever.
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    expect(gridItem(container, en.menu.goToRow).disabled).toBe(true);
+
+    act(() => {
+      gridStore.set({ docs: { "c1\u0000table:db:dbo:t": {} as GridDoc } });
+    });
+    expect(gridItem(container, en.menu.goToRow).disabled).toBe(false);
+    expect(gridItem(container, en.menu.filterGrid).disabled).toBe(false);
+  });
+
+  it("grid items disable LIVE when the last grid doc is removed", () => {
+    act(() => {
+      gridStore.set({ docs: { "c1\u0000table:db:dbo:t": {} as GridDoc } });
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.view));
+    expect(gridItem(container, en.menu.goToRow).disabled).toBe(false);
+
+    act(() => {
+      resetGridStore();
+    });
+    expect(gridItem(container, en.menu.goToRow).disabled).toBe(true);
+    expect(gridItem(container, en.menu.filterGrid).disabled).toBe(true);
+  });
+
+  it("a command whose run() moves focus keeps that focus (no section steal)", () => {
+    // Regression: runCommand used to refocus the section button unconditionally
+    // after cmd.run() — stealing focus from the grid input that the
+    // nv-grid-goto-row event focuses synchronously.
+    const input = document.createElement("input");
+    document.body.append(input);
+    const onGoto = (): void => input.focus();
+    window.addEventListener("nv-grid-goto-row", onGoto);
+    try {
+      act(() => {
+        gridStore.set({ docs: { "c1\u0000table:db:dbo:t": {} as GridDoc } });
+      });
+      const { bar, container } = renderBar();
+      fireEvent.click(sectionButton(bar, en.menu.view));
+      fireEvent.click(gridItem(container, en.menu.goToRow));
+      expect(document.activeElement).toBe(input);
+      expect(container.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      window.removeEventListener("nv-grid-goto-row", onGoto);
+      input.remove();
+    }
   });
 });
 
