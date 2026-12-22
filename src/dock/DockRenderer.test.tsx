@@ -12,12 +12,22 @@
  * - Legacy hooks (id / collapsed marker / docked-only class) apply exactly
  *   as supplied; the extra class never applies to floating panels.
  * - An empty layout renders an empty dock shell, never crashes.
+ *
+ * Stage C adds drag & drop re-docking:
+ *
+ * - Tab dragStart starts a drag; dragEnd clears it.
+ * - Dragging over a docked panel host highlights the resolved zone (nine
+ *   cells rendered as a live overlay; only the hovered cell is .active).
+ * - A center drop merges into the target's tab group; an edge drop splits
+ *   directionally; a drop on the dragged panel itself is an identity no-op.
+ * - Floating panels are NOT drop targets.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import DockRenderer, { type DockRendererProps } from "./DockRenderer";
 import { dockStore, useDockStore } from "./dockStore";
+import { dragStore, startDrag } from "./dragStore";
 import { emptyLayout, type DockLayout, type GroupNode, type SplitNode } from "./layout";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
@@ -62,7 +72,7 @@ function Harness(hooks: Hooks) {
   );
 }
 
-function renderDock(_layout: DockLayout, hooks: Hooks = {}) {
+function renderDock(_layout?: DockLayout, hooks: Hooks = {}) {
   return render(<Harness {...hooks} />);
 }
 
@@ -79,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("DockRenderer structure", () => {
@@ -304,5 +315,168 @@ describe("DockRenderer split-bar drag", () => {
 
     const root = dockStore.getState().layout.root;
     expect(root && root.kind === "split" && root.sizes[0]).toBe(0.5); // untouched
+  });
+});
+
+describe("DockRenderer drag & drop (Stage C)", () => {
+  /** Two side-by-side single-panel groups — a clean drag source/target pair. */
+  function pairLayout(): DockLayout {
+    return {
+      root: split("s1", [group("g1", ["a"]), group("g2", ["b"])], [0.5, 0.5]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+  }
+
+  /** jsdom rects are 0; fake a 300x300 host rect so zone math is exact. */
+  function mockRect(): void {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 300,
+      right: 300,
+      bottom: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  }
+
+  /** jsdom lacks window.DragEvent; fireEvent would fall back to a plain Event
+   *  and drop clientX/clientY. Dispatch a real MouseEvent instead — React's
+   *  delegation keys off the event type string, so onDragOver/onDrop fire. */
+  function dragFire(el: Element, type: string, x: number, y: number): void {
+    act(() => {
+      el.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+      );
+    });
+  }
+
+  it("tab dragStart begins a drag, dragEnd clears it", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+
+    fireEvent.dragStart(tab);
+    expect(dragStore.getState().dragging).toBe("a");
+
+    fireEvent.dragEnd(tab);
+    expect(dragStore.getState().dragging).toBeNull();
+  });
+
+  it("dragging over a host highlights the resolved zone with a nine-cell overlay", () => {
+    dockStore.setLayout(pairLayout(), false);
+    mockRect();
+    const view = renderDock();
+    act(() => {
+      startDrag("a");
+    });
+
+    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+    dragFire(hostB, "dragover", 150, 150);
+    expect(dragStore.getState()).toEqual({ dragging: "a", targetId: "b", zone: "center" });
+
+    let overlay = hostB.querySelector(".nv-drop-overlay");
+    expect(overlay).not.toBeNull();
+    expect(overlay!.children).toHaveLength(9);
+    expect(overlay!.querySelector('[data-drop-zone="center"]')!.className).toContain("active");
+    expect(overlay!.querySelector('[data-drop-zone="topLeft"]')!.className).toContain(
+      "nv-drop-corner",
+    );
+    expect(overlay!.querySelector('[data-drop-zone="top"]')!.className).toContain("nv-drop-edge");
+
+    // Moving to a corner re-highlights only that cell.
+    dragFire(hostB, "dragover", 10, 10);
+    expect(dragStore.getState().zone).toBe("topLeft");
+    overlay = hostB.querySelector(".nv-drop-overlay")!;
+    expect(overlay.querySelector('[data-drop-zone="topLeft"]')!.className).toContain("active");
+    expect(overlay.querySelector('[data-drop-zone="center"]')!.className).not.toContain("active");
+  });
+
+  it("a center drop merges the dragged panel into the target's tab group", () => {
+    dockStore.setLayout(pairLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+
+    fireEvent.dragStart(tab);
+    dragFire(hostB, "dragover", 150, 150);
+    dragFire(hostB, "drop", 150, 150);
+
+    // Detaching "a" prunes its group; the merge leaves ONE group ["b","a"].
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "group" && root.panels).toEqual(["b", "a"]);
+    expect(root && root.kind === "group" && root.active).toBe("a");
+    expect(dragStore.getState().dragging).toBeNull(); // drop ended the drag
+  });
+
+  it("an edge drop splits directionally beside the target", () => {
+    dockStore.setLayout(pairLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+
+    fireEvent.dragStart(tab);
+    dragFire(hostB, "dragover", 150, 10); // top band
+    dragFire(hostB, "drop", 150, 10);
+
+    // dropOn("top"): the dragged panel's group is placed ABOVE the target's.
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "split" && root.children).toHaveLength(2);
+    const first = root!.kind === "split" && root!.children[0];
+    expect(first && first.kind === "group" && first.panels).toEqual(["a"]);
+    expect(dockStore.getState().layout.panels["a"]).toBeDefined();
+  });
+
+  it("a drop on the dragged panel itself is an identity no-op", () => {
+    dockStore.setLayout(pairLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const hostA = view.container.querySelector('.nv-panel[data-panel-id="a"]')!;
+
+    fireEvent.dragStart(tab);
+    dragFire(hostA, "dragover", 150, 150);
+    dragFire(hostA, "drop", 150, 150);
+
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "split" && root.children).toHaveLength(2);
+    expect(dockStore.getState().layout.floating).toEqual([]);
+  });
+
+  it("floating panels are not drop targets", () => {
+    dockStore.setLayout(
+      { root: group("g1", ["b"]), floating: ["a"], panels: { a: panel("a"), b: panel("b") } },
+      false,
+    );
+    mockRect();
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="b"]')!;
+    const hostA = view.container.querySelector('.nv-panel[data-panel-id="a"]')!;
+
+    fireEvent.dragStart(tab);
+    dragFire(hostA, "dragover", 150, 150);
+    expect(dragStore.getState().targetId).toBeNull();
+    expect(hostA.querySelector(".nv-drop-overlay")).toBeNull();
+  });
+
+  it("the overlay disappears when the drag ends without a drop", () => {
+    dockStore.setLayout(pairLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tab = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+
+    fireEvent.dragStart(tab);
+    dragFire(hostB, "dragover", 150, 150);
+    expect(hostB.querySelector(".nv-drop-overlay")).not.toBeNull();
+
+    fireEvent.dragEnd(tab);
+    expect(hostB.querySelector(".nv-drop-overlay")).toBeNull();
+    expect(dragStore.getState()).toEqual({ dragging: null, targetId: null, zone: null });
   });
 });

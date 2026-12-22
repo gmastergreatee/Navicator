@@ -9,8 +9,13 @@
  *   the active panel's host below.
  * - panel host  -> `.nv-panel` chrome (title, float, close) + the content
  *   supplied by the caller's `renderPanel` registry.
- * - floating    -> `.nv-dock-floating` overlay list (docked-back via the
- *   engine's dockFloating in Stage C; Stage B only renders + floats).
+ * - floating    -> `.nv-dock-floating` overlay list (docked back via the
+ *   engine's dockFloating / dockStore.dockBack).
+ *
+ * Stage C adds HTML5 drag & drop: tabs are drag sources (startDrag); docked
+ * panel hosts are drop targets — the hover position resolves to one of nine
+ * zones (dragStore.zoneAt) shown as a live overlay, and the drop delegates to
+ * the engine's dropOn (dockStore.dockDrop).
  *
  * All mutations go through the dockStore actions; the renderer is pure view.
  */
@@ -22,9 +27,25 @@ import {
   type DockLayout,
   type DockNode,
   type SplitNode,
+  type DockZone,
   MIN_SPLIT,
 } from "./layout";
-import { dockActivate, dockClose, dockFloat, dockResize } from "./dockStore";
+import { dockActivate, dockClose, dockDrop, dockFloat, dockResize } from "./dockStore";
+import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
+
+/** The nine overlay cells, row-major. Corners/edges/center carry distinct
+ *  affordance classes (acceptance: the gestures are visually distinct). */
+const DROP_CELLS: { zone: DockZone; kind: "corner" | "edge" | "center" }[] = [
+  { zone: "topLeft", kind: "corner" },
+  { zone: "top", kind: "edge" },
+  { zone: "topRight", kind: "corner" },
+  { zone: "left", kind: "edge" },
+  { zone: "center", kind: "center" },
+  { zone: "right", kind: "edge" },
+  { zone: "bottomLeft", kind: "corner" },
+  { zone: "bottom", kind: "edge" },
+  { zone: "bottomRight", kind: "corner" },
+];
 
 export interface DockRendererProps {
   layout: DockLayout;
@@ -99,6 +120,13 @@ function renderGroup(
               data-panel-id={panelId}
               className={active ? "nv-tab active" : "nv-tab"}
               onClick={() => dockActivate(panelId)}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer?.setData("text/plain", panelId);
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                startDrag(panelId);
+              }}
+              onDragEnd={endDrag}
             >
               {layout.panels[panelId]?.title ?? panelId}
             </button>
@@ -243,16 +271,40 @@ function PanelHost({
   panelClassName?: DockRendererProps["panelClassName"];
   docked: boolean;
 }) {
+  const drag = useDragStore();
   const panel = layout.panels[panelId];
   if (!panel) return null;
   const legacy = getLegacyId?.(panelId);
   const extra = docked ? panelClassName?.(panelId) : undefined;
+
+  // Stage C: a docked panel is a drop target. The hover position resolves to
+  // one of nine zones; the drop delegates to the engine (dockDrop -> dropOn).
+  const isTarget = docked && drag.dragging !== null && drag.targetId === panelId;
+
+  const onDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (!docked || drag.dragging === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    setDropTarget(panelId, zoneAt(rect, e.clientX, e.clientY));
+  };
+  const onDrop = (e: React.DragEvent<HTMLElement>) => {
+    if (!docked || drag.dragging === null) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const zone = zoneAt(rect, e.clientX, e.clientY);
+    dockDrop(drag.dragging, panelId, zone);
+    endDrag();
+  };
+
   return (
     <section
       className={extra ? `nv-panel ${extra}` : "nv-panel"}
       data-panel-id={panelId}
       id={legacy}
       data-collapsed={isCollapsed?.(panelId) ? "" : undefined}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
       <div className="nv-panel-head">
         <span className="nv-panel-title">{panel.title}</span>
@@ -278,6 +330,20 @@ function PanelHost({
         </span>
       </div>
       <div className="nv-panel-body">{renderPanel(panelId)}</div>
+      {isTarget && (
+        <div className="nv-drop-overlay" aria-hidden="true">
+          {DROP_CELLS.map(({ zone, kind }) => (
+            <div
+              key={zone}
+              className={
+                `nv-drop-zone nv-drop-${kind}` +
+                (drag.zone === zone ? " active" : "")
+              }
+              data-drop-zone={zone}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

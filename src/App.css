@@ -824,6 +824,61 @@ html[data-motion="off"] *::after {
   font-size: 12px;
 }
 
+/* Stage C: live drop-zone overlay shown while a tab is dragged over a
+   docked panel. 3x3 grid: center merges into a tabbed composite (filled
+   accent), edges split directionally (bars), corners split like Blender
+   (small quadrant squares) — visually distinct per the M5 acceptance. */
+.nv-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  pointer-events: none; /* events bubble to the host's drag handlers */
+}
+
+.nv-drop-zone {
+  border-radius: var(--nv-radius);
+  border: 1px dashed transparent;
+}
+
+.nv-drop-zone.active {
+  border-color: var(--nv-accent);
+}
+
+/* Center: a filled, inviting well — the "merge" affordance. */
+.nv-drop-center {
+  background: color-mix(in srgb, var(--nv-accent) 14%, transparent);
+  border-style: solid;
+}
+
+.nv-drop-center.active {
+  background: color-mix(in srgb, var(--nv-accent) 28%, transparent);
+}
+
+/* Edges: directional split bars hugging the hovered side. */
+.nv-drop-edge {
+  background: color-mix(in srgb, var(--nv-accent) 8%, transparent);
+}
+
+.nv-drop-edge.active {
+  background: color-mix(in srgb, var(--nv-accent) 20%, transparent);
+}
+
+/* Corners: small quadrant squares, Blender-style. */
+.nv-drop-corner {
+  background: transparent;
+  border: 1px dashed color-mix(in srgb, var(--nv-text-muted) 40%, transparent);
+}
+
+.nv-drop-corner.active {
+  background: color-mix(in srgb, var(--nv-accent) 16%, transparent);
+  border-color: var(--nv-accent);
+}
+
 /* --- M3 editor workspace -------------------------------------------------- */
 
 /* Fills the workspace; the tab bar is fixed-height and the Monaco host takes
