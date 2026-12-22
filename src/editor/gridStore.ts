@@ -7,7 +7,8 @@
  * grid UI needs: loaded pages (keyset-paginated via api.tableOpen), the edit
  * buffer, insert rows, delete marks, save state and load generation.
  *
- * Edit-buffer semantics (Stage C minimal; full UX lands in Stage D/E):
+ * Edit-buffer semantics (full semantics in Stage C + D; diff review lands in
+ * Stage E):
  * - A cell edit is a STACK of successive edited values; the top is current.
  *   undoCell pops one entry — restoring an INTERMEDIATE value; with an empty
  *   stack the cell reverts to its original loaded value.
