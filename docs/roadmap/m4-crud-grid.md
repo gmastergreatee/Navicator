@@ -23,7 +23,7 @@ review and conflict-safe saves.
   edit-buffer store (dirty cells keyed by row token + column, per-cell undo
   stack); CRUD grid on the shared ResultGrid windowing; Tree double-click opens
   grid tabs; results-pane gating. 801 frontend tests pass.
-- **Stage D — editing UX** 🚧 in progress:
+- **Stage D — editing UX** ✅ done 2026-12-21/22:
   - **D1 identity toggle** ✅ done 2026-12-21 (`7d68ba5`): per-table
     "Allow identity editing" context-menu toggle persisted in settings;
     identity cells read-only by default with silent no-op; distinct hash
@@ -38,15 +38,21 @@ review and conflict-safe saves.
     no-op), Tab/Shift+Tab move the selection cell by cell in row-major order
     across existing + insert rows (clamped at both ends), insert rows get a
     distinct accent-bar flag. 843 frontend tests pass.
-- **Stage E — diff review + save flow** ⬜ planned (per-change review dialog,
-  conflict reload/retry/force, read-only banners).
+- **Stage E — diff review + save flow** ✅ done 2026-12-22 (`2e2756d`): Save
+  opens a review dialog listing every pending change (row key + old → new)
+  with per-change toggles; commit saves the checked subset and removes only
+  those changes from the buffer (unchecked edits survive for the next save);
+  conflict banner carries Retry (re-send as-is) and Force (key-only WHERE,
+  overwrites conflicting rows). Read-only banners for views / no-PK targets
+  and computed/identity gating already in place since C/D. 852 frontend tests
+  pass.
 - **Stage F — navigation + close-out** ⬜ planned (page controls, jump-to-row,
   filter/sort, docs + gallery close-out).
 
-**v1 framing:** M4 close-out is a few more work sessions (E is the heavy
-remainder); total remaining ≈ 6–7 milestone-equivalents, so v1.0 ≈ 3–5 weeks
-of continued work at the current pace. Risks: Linux artifact verification needs
-CI (no unix host); M5 docking split/composite semantics still open.
+**v1 framing:** M4 close-out is one more work session (F); total remaining
+≈ 5–6 milestone-equivalents, so v1.0 ≈ 3–5 weeks of continued work at the
+current pace. Risks: Linux artifact verification needs CI (no unix host);
+M5 docking split/composite semantics still open.
 
 ## Stage plan (A–F)
 
