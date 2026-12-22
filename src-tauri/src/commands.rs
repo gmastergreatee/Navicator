@@ -14,8 +14,9 @@ use crate::driver::{
     QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
-    CsvOptions, EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress,
-    RunRegistry, run_script, write_csv,
+    CsvOptions, EditorPool, ImportOptions, ImportPreview, ResultPage, ResultStore, RunContext,
+    RunOutcome, RunProgress, RunRegistry, chunk_rows, decode_input, eta_ms, field_to_value,
+    preview, run_script, write_csv,
 };
 use crate::storage::{
     ConnectionSummary, EditorTab, SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest,
@@ -400,6 +401,259 @@ pub fn result_export_csv(
         .flush()
         .map_err(|e| format!("CSV flush failed: {e}"))?;
     Ok(written)
+}
+
+// ---------------------------------------------------------------------------
+// CSV import (M7 Stage B)
+// ---------------------------------------------------------------------------
+
+/// One CSV-column -> table-column mapping decision from the wizard's step 2.
+/// Unmapped CSV columns are simply absent; duplicate `csv_index` entries are
+/// superseded by their last occurrence.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ImportColumnMap {
+    /// 0-based index of the CSV column in the file.
+    pub csv_index: usize,
+    /// Target table column name (validated by the engine on save).
+    pub column: String,
+}
+
+/// Final report of one import run (m7-import-export.md task 2).
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportReport {
+    /// Rows committed to the table.
+    pub inserted: usize,
+    /// Rows in failed batches (committed count excludes them).
+    pub failed: usize,
+    pub batches_committed: usize,
+    pub batches_failed: usize,
+    /// True when a cancel stopped the run mid-file.
+    pub cancelled: bool,
+    pub elapsed_ms: u64,
+    /// First few batch error texts (capped at 5) for the report dialog.
+    pub errors: Vec<String>,
+}
+
+/// Progress event (`import-progress`), emitted after each committed/failed
+/// batch. The frontend learns the `import_id` from the first one and can
+/// cancel mid-run via `import_cancel`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportProgress {
+    pub import_id: Uuid,
+    pub connection_id: String,
+    /// Data rows processed so far (committed + failed).
+    pub rows_done: usize,
+    /// Estimated total data rows (records minus header rows).
+    pub total_rows: usize,
+    /// 0-based batch index.
+    pub batch: usize,
+    pub elapsed_ms: u64,
+    pub eta_ms: u64,
+}
+
+/// Read + decode + sniff + preview one CSV file. Pure filesystem + parse: no
+/// database, no state. `opts.delimiter: None` sniffs. Returns the step-2
+/// payload (header, per-column guesses, 50-row sample, total row count).
+#[tauri::command]
+pub fn import_preview(path: String, opts: Option<ImportOptions>) -> Result<ImportPreview, String> {
+    let opts = opts.unwrap_or_default();
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let text = decode_input(&bytes, opts.encoding);
+    Ok(preview(&text, &opts))
+}
+
+/// Signal one in-flight import to cancel. Unknown or already-finished ids are
+/// an error (the frontend treats it as "already done"). Same registry as
+/// [`editor_cancel`] — one `RunRegistry`, two event families.
+#[tauri::command]
+pub fn import_cancel(runs: State<'_, RunRegistry>, import_id: String) -> Result<(), String> {
+    let id =
+        Uuid::parse_str(&import_id).map_err(|e| format!("invalid import id '{import_id}': {e}"))?;
+    if runs.cancel(id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "no import '{import_id}' in flight (unknown or already finished)"
+        ))
+    }
+}
+
+/// Execute the import (m7-import-export.md task 2): parse the CSV, map each
+/// row onto the target table through `mapping`, and insert in chunks through
+/// the proven M4 `grid_save` mega-batch path (one transaction per batch;
+/// every value binds as a text parameter — the grid's own convention — so SQL
+/// Server's implicit conversion does the type work). Chunk size is capped by
+/// the TDS 2100-parameter limit. Progress events carry an ETA; a cancel stops
+/// between batches; a failed batch aborts the run when `rollback_on_error`
+/// (default) and is skipped otherwise. Returns the report.
+// Tauri injects the `AppHandle` plus one `State` per managed resource, so the
+// argument count is dictated by the command signature, not by us.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn import_execute(
+    app: AppHandle,
+    storage: State<'_, Storage>,
+    registry: State<'_, DriverRegistry>,
+    pool: State<'_, SessionPool>,
+    runs: State<'_, RunRegistry>,
+    id: String,
+    node: String,
+    path: String,
+    opts: Option<ImportOptions>,
+    mapping: Vec<ImportColumnMap>,
+) -> Result<ImportReport, String> {
+    let opts = opts.unwrap_or_default();
+    if mapping.is_empty() {
+        return Err("no columns mapped — nothing to import".into());
+    }
+    // target_by_index[i] = Some(table column) for mapped CSV columns; last
+    // duplicate wins (same convention as the grid's duplicate-cell handling).
+    let mut target_by_index: Vec<Option<String>> = Vec::new();
+    for m in &mapping {
+        while target_by_index.len() <= m.csv_index {
+            target_by_index.push(None);
+        }
+        target_by_index[m.csv_index] = Some(m.column.clone());
+    }
+    let mapped_cols = target_by_index.iter().filter(|c| c.is_some()).count();
+
+    let config = storage.connection_config(&id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = registry
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool
+        .open(driver, &id, &config)
+        .await
+        .map_err(crate::editor::err)?;
+
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let text = decode_input(&bytes, opts.encoding);
+    let quote = opts.quote.chars().next().unwrap_or('"');
+    let delim = match opts.delimiter.as_deref().and_then(|d| d.chars().next()) {
+        Some(d) => d,
+        None => crate::editor::importcsv::sniff_delimiter(&text, quote),
+    };
+
+    let (import_id, cancel_rx) = runs.new_run();
+    let started = std::time::Instant::now();
+    let mut report = ImportReport {
+        inserted: 0,
+        failed: 0,
+        batches_committed: 0,
+        batches_failed: 0,
+        cancelled: false,
+        elapsed_ms: 0,
+        errors: Vec::new(),
+    };
+    // Total count for the ETA (records minus header rows). Blank rows are
+    // skipped at insert time, so this is an estimate — documented.
+    let total_rows = crate::editor::importcsv::records_iter(&text, delim, quote)
+        .count()
+        .saturating_sub(opts.header_rows as usize);
+    let chunk_size = chunk_rows(opts.batch_size, mapped_cols);
+
+    let mut chunk: Vec<GridChange> = Vec::new();
+    let mut batch = 0usize;
+    let mut done = 0usize;
+
+    // One batch: grid_save in its own transaction; fold the outcome into the
+    // report. A Timeout discards the pooled session (M0 policy) and ends the
+    // run — the session is desynced and unusable either way.
+    macro_rules! flush_batch {
+        () => {
+            if !chunk.is_empty() {
+                let rows_in_batch = chunk.len();
+                let changes = std::mem::take(&mut chunk);
+                match session.grid_save(NodeId::new(node.clone()), changes, false).await {
+                    Ok(res) if res.committed => {
+                        report.inserted += rows_in_batch;
+                        report.batches_committed += 1;
+                    }
+                    Ok(_) => {
+                        // Insert-only changes never conflict in practice; a
+                        // non-committed result still counts as a failed batch.
+                        report.failed += rows_in_batch;
+                        report.batches_failed += 1;
+                        push_error(&mut report, "batch rolled back by the engine");
+                    }
+                    Err(e) => {
+                        report.failed += rows_in_batch;
+                        report.batches_failed += 1;
+                        let timed_out = matches!(e, DriverError::Timeout { .. });
+                        push_error(&mut report, &crate::editor::err(e));
+                        if timed_out {
+                            pool.close(&id).await;
+                            batch = usize::MAX; // sentinel: abort the loop
+                        }
+                    }
+                }
+                chunk.clear();
+                batch += 1;
+                done += rows_in_batch;
+                let _ = app.emit(
+                    "import-progress",
+                    &ImportProgress {
+                        import_id,
+                        connection_id: id.clone(),
+                        rows_done: done,
+                        total_rows,
+                        batch: batch - 1,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                        eta_ms: eta_ms(
+                            done,
+                            total_rows.saturating_sub(done),
+                            started.elapsed().as_millis() as u64,
+                        ),
+                    },
+                );
+            }
+        };
+    }
+
+    for record in
+        crate::editor::importcsv::records_iter(&text, delim, quote).skip(opts.header_rows as usize)
+    {
+        if batch == usize::MAX || *cancel_rx.borrow() {
+            report.cancelled = true;
+            break;
+        }
+        // Blank line (every field NULL) — skipped, never counted as a row.
+        if record.iter().all(Option::is_none) {
+            continue;
+        }
+        let mut cells: Vec<(String, serde_json::Value)> = Vec::new();
+        for (i, field) in record.iter().enumerate() {
+            if let Some(column) = target_by_index.get(i).and_then(|c| c.as_ref()) {
+                cells.push((column.clone(), field_to_value(field, &opts.null_repr)));
+            }
+        }
+        if cells.is_empty() {
+            continue; // nothing mapped for this row
+        }
+        chunk.push(GridChange::Insert { cells });
+        if chunk.len() >= chunk_size {
+            flush_batch!();
+            if opts.rollback_on_error && report.batches_failed > 0 {
+                break;
+            }
+        }
+    }
+    if batch != usize::MAX {
+        flush_batch!();
+    }
+
+    runs.finish(import_id);
+    report.elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(report)
+}
+
+/// Keep the first 5 batch errors — the report dialog summarizes, the engine
+/// log has the rest.
+fn push_error(report: &mut ImportReport, text: &str) {
+    if report.errors.len() < 5 {
+        report.errors.push(text.to_owned());
+    }
 }
 
 /// Autocomplete metadata for the editor (M3 Stage B): databases when
