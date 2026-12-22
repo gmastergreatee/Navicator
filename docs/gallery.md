@@ -80,7 +80,10 @@ type-aware editors (checkboxes, date pickers, long-text dialogs, NULL buttons).
 
 <img src="screenshots/m4-review-dialog.png" alt="Diff review dialog" width="720">
 
-**Diff review dialog** — Save lists every pending change (row key, column,
-old → new) with per-change toggles; committing saves only the checked subset
-and leaves unchecked edits in the buffer. Conflicts surface Retry / Force in
-the banner instead of a modal storm.
+**Diff review dialog** — Save opens structured diff cards: an op pill per
+change (UPDATE / INSERT / DELETE), the row-key chip, and old value struck
+through → new value as a chip. Per-change checkboxes dim unchecked rows; the
+footer counts the selection and the commit button pluralizes ("Save 2
+changes"). Committing saves only the checked subset and leaves unchecked edits
+in the buffer. Conflicts surface Retry / Force in the banner instead of a
+modal storm.

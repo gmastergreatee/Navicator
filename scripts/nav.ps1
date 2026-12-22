@@ -10,7 +10,8 @@ param(
   [int]$WheelSteps = 3,        # wheel action: negative scrolls down
   [int]$WinW = 0,              # resize action: new window width
   [int]$WinH = 0,              # resize action: new window height
-  [switch]$Dump
+  [switch]$Dump,
+  [switch]$Dot             # draw a magenta ring at the cursor position on saved screenshots
 )
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes, Microsoft.VisualBasic, PresentationCore
@@ -75,6 +76,32 @@ function Click-At([int]$x, [int]$y) {
   Start-Sleep -Milliseconds 60
   [W32f]::mouse_event(4,0,0,0,0)
 }
+# Capture the window; with -Dot, stamp a magenta ring where the cursor sits so
+# the screenshot itself shows where automation clicks land.
+function Capture-Shot([string]$path) {
+  $r = New-Object W32f+RECT
+  [void][W32f]::GetWindowRect($hwnd, [ref]$r)
+  $w = $r.R - $r.L; $ht = $r.B - $r.T
+  $bmp = New-Object System.Drawing.Bitmap $w, $ht
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
+  if ($Dot) {
+    $cp = New-Object W32f+POINT
+    [void][W32f]::GetCursorPos([ref]$cp)
+    $cx = $cp.X - $r.L; $cy = $cp.Y - $r.T
+    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::Magenta), 2
+    $g.DrawEllipse($pen, ($cx - 8), ($cy - 8), 16, 16)
+    $g.DrawLine($pen, ($cx - 14), $cy, ($cx - 9), $cy)
+    $g.DrawLine($pen, ($cx + 9), $cy, ($cx + 14), $cy)
+    $g.DrawLine($pen, $cx, ($cy - 14), $cx, ($cy - 9))
+    $g.DrawLine($pen, $cx, ($cy + 9), $cx, ($cy + 14))
+    $pen.Dispose()
+    Write-Host "DOT ($($cp.X),$($cp.Y)) -> image ($cx,$cy)"
+  }
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+  Write-Host "SAVED: $path (${w}x${ht} at $($r.L),$($r.T))"
+}
 $script:matches = @()
 function Find-Named([string]$want) {
   $script:matches = @()
@@ -108,6 +135,25 @@ switch ($Action) {
   "where" {
     Show-Cursor
     if ($Screen -ne "") { $xy = $Screen.Split(","); Show-ElemAt ([int]$xy[0]) ([int]$xy[1]) }
+    if ($Dump) {
+      $ae = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+      $script:n = 0; $script:v = 0
+      function Dump($el, $d) {
+        $script:v++
+        if ($d -gt 9 -or $script:n -gt 150 -or $script:v -gt 6000) { return }
+        $name = $el.Current.Name
+        if ($name) {
+          $script:n++
+          $ct = [string]$el.Current.ControlType.ProgrammaticName
+          $ct = $ct.Substring($ct.LastIndexOf('.') + 1)
+          $rect = $el.Current.BoundingRectangle
+          Write-Host ((((" " * ($d * 2))) + "$ct [$name] ($([int]$rect.X),$([int]$rect.Y) $([int]$rect.Width)x$([int]$rect.Height))"))
+        }
+        foreach ($c in $el.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) { Dump $c ($d + 1) }
+      }
+      Dump $ae 0
+      Write-Host "DUMP DONE nodes=$script:v named=$script:n"
+    }
   }
   "elem" {
     $xy = $Screen.Split(",")
@@ -141,15 +187,7 @@ switch ($Action) {
       Start-Sleep -Milliseconds 400
     }
     if ($Out -ne "") {
-      $r = New-Object W32f+RECT
-      [void][W32f]::GetWindowRect($hwnd, [ref]$r)
-      $w = $r.R - $r.L; $ht = $r.B - $r.T
-      $bmp = New-Object System.Drawing.Bitmap $w, $ht
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-      $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-      $g.Dispose(); $bmp.Dispose()
-      Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
+      Capture-Shot $Out
     }
     if ($Dump) {
       $ae = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
@@ -182,15 +220,7 @@ switch ($Action) {
     [W32f]::mouse_event(2,0,0,0,0); [W32f]::mouse_event(4,0,0,0,0)
     Start-Sleep -Milliseconds $WaitMs
     if ($Out -ne "") {
-      $r = New-Object W32f+RECT
-      [void][W32f]::GetWindowRect($hwnd, [ref]$r)
-      $w = $r.R - $r.L; $ht = $r.B - $r.T
-      $bmp = New-Object System.Drawing.Bitmap $w, $ht
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-      $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-      $g.Dispose(); $bmp.Dispose()
-      Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
+      Capture-Shot $Out
     }
   }
   "keys" {
@@ -198,15 +228,7 @@ switch ($Action) {
     Start-Sleep -Milliseconds $WaitMs
     Show-Cursor
     if ($Out -ne "") {
-      $r = New-Object W32f+RECT
-      [void][W32f]::GetWindowRect($hwnd, [ref]$r)
-      $w = $r.R - $r.L; $ht = $r.B - $r.T
-      $bmp = New-Object System.Drawing.Bitmap $w, $ht
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-      $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-      $g.Dispose(); $bmp.Dispose()
-      Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
+      Capture-Shot $Out
     }
   }
   "resize" {
@@ -226,28 +248,12 @@ switch ($Action) {
     Start-Sleep -Milliseconds $WaitMs
     Write-Host "WHEELED ($cx,$cy) steps=$WheelSteps"
     if ($Out -ne "") {
-      $r = New-Object W32f+RECT
-      [void][W32f]::GetWindowRect($hwnd, [ref]$r)
-      $w = $r.R - $r.L; $ht = $r.B - $r.T
-      $bmp = New-Object System.Drawing.Bitmap $w, $ht
-      $g = [System.Drawing.Graphics]::FromImage($bmp)
-      $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-      $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-      $g.Dispose(); $bmp.Dispose()
-      Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
+      Capture-Shot $Out
     }
   }
   "shot" {
     Show-Cursor
-    $r = New-Object W32f+RECT
-    [void][W32f]::GetWindowRect($hwnd, [ref]$r)
-    $w = $r.R - $r.L; $ht = $r.B - $r.T
-    $bmp = New-Object System.Drawing.Bitmap $w, $ht
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $ht))
-    $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
-    Write-Host "SAVED: $Out (${w}x${ht} at $($r.L),$($r.T))"
+    Capture-Shot $Out
     if ($Dump) {
       $ae = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
       $script:n = 0; $script:v = 0
