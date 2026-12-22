@@ -28,11 +28,14 @@ import {
   openManager,
   openPalette,
   openSettings,
+  selectActiveMode,
   setMode,
+  store,
   testConnection,
   toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
+import { saveArrangementToMode } from "../dock/dockStore";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
 import {
   copyActive,
@@ -141,6 +144,9 @@ export default function MenuBar() {
       // grid listens for (focus its jump-to-row / filter field).
       gridGoToRow: () => window.dispatchEvent(new CustomEvent("nv-grid-goto-row")),
       gridFilter: () => window.dispatchEvent(new CustomEvent("nv-grid-filter")),
+      // M5 Stage F — persist the live dock arrangement into the active mode
+      // (View menu); reads through store.getState() so the memo never goes stale.
+      saveArrangement: () => void saveArrangementToMode(selectActiveMode(store.getState()).id),
     }),
     [selectedId],
   );

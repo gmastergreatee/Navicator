@@ -86,6 +86,8 @@ function spyActions(): MenuActions {
     // M4 Stage F grid navigation.
     gridGoToRow: vi.fn(),
     gridFilter: vi.fn(),
+    // M5 Stage F arrangement save.
+    saveArrangement: vi.fn(),
   };
 }
 
@@ -317,6 +319,21 @@ describe("View menu", () => {
       expect(c.label).toBe(`${en.menu.switchMode}: ${BUILTIN_MODES.find((m) => m.id === id)!.name}`);
       expect(c.checked).toBe(id === DEFAULT_MODE_ID);
     }
+  });
+
+  it("Save arrangement to mode sits after the mode list and is wired", () => {
+    const sections = buildMenu(baseState(), actions, en);
+    const view = sections.find((s) => s.id === "view")!;
+    const ids = view.commands.map((c) => c.id);
+    expect(ids).toContain("view.saveArrangement");
+    // Ordered right after the last mode item (before the separator).
+    const lastMode = ids.filter((id) => id.startsWith("view.mode.")).pop()!;
+    expect(ids.indexOf("view.saveArrangement")).toBe(ids.indexOf(lastMode) + 1);
+    const cmd = find(sections, "view.saveArrangement");
+    expect(cmd.label).toBe(en.menu.saveArrangement);
+    expect(cmd.enabled).not.toBe(false);
+    cmd.run!();
+    expect(actions.saveArrangement).toHaveBeenCalledTimes(1);
   });
 
   it("mode items follow the active mode when it changes", () => {

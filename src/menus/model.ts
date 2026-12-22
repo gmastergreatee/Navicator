@@ -79,6 +79,8 @@ export interface MenuActions {
   // M4 Stage F — grid navigation (dispatch window events the grid listens for).
   gridGoToRow: () => void;
   gridFilter: () => void;
+  // M5 Stage F — persist the live dock arrangement into the active mode.
+  saveArrangement: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -163,6 +165,11 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           checked: activeMode.id === m.id,
           run: () => actions.setMode(m.id),
         })),
+        {
+          id: "view.saveArrangement",
+          label: t.menu.saveArrangement,
+          run: actions.saveArrangement,
+        },
         { id: "view.sep2", role: "separator" },
         { id: "view.reload", label: t.menu.reload, shortcut: modKey("R"), run: actions.reload },
         { id: "view.sep3", role: "separator" },

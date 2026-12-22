@@ -25,12 +25,15 @@ import {
   dockResize,
   dockRetype,
   dockStore,
+  flushDockSession,
   initDockLayout,
+  restoreDockSession,
+  saveArrangementToMode,
   syncEdge,
   toggleSidebarEdge,
   EDGE_OPEN_SIZE,
 } from "./dockStore";
-import { PANEL_ID, type DockLayout } from "./layout";
+import { defaultLayout, PANEL_ID, serializeLayout, type DockLayout } from "./layout";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 
@@ -201,5 +204,109 @@ describe("edge toggle", () => {
     const before = currentLayout();
     syncEdge(true);
     expect(currentLayout()).toBe(before);
+  });
+});
+
+describe("Stage F: arrangements + session restore", () => {
+  /** The settings_set invoke calls, as [key, value] pairs. */
+  function settingsWrites(): Array<[string, Record<string, unknown>]> {
+    return invokeMock.mock.calls
+      .filter((c) => c[0] === "settings_set")
+      .map((c) => [c[1].key, c[1].value as Record<string, unknown>]);
+  }
+
+  it("a saved mode arrangement replaces the code default and stays clean", () => {
+    const saved = defaultLayout("advanced"); // has the inspector panel
+    store.set({
+      settings: {
+        ...structuredClone(DEFAULT_SETTINGS),
+        mode: "normal",
+        modeArrangements: { normal: serializeLayout(saved) },
+      },
+    });
+    initDockLayout("normal", { sidebar: true, inspector: false }); // flag says NO inspector
+    expect(currentLayout().panels[PANEL_ID.inspector]).toBeDefined(); // saved wins
+    expect(dockStore.getState().dirty).toBe(false);
+  });
+
+  it("a corrupt saved arrangement falls back to the derived default", () => {
+    store.set({
+      settings: {
+        ...structuredClone(DEFAULT_SETTINGS),
+        mode: "normal",
+        modeArrangements: { normal: "{not json" },
+      },
+    });
+    expect(() => initDockLayout("normal", { sidebar: true, inspector: false })).not.toThrow();
+    expect(sizeOfConnections()).toBeCloseTo(EDGE_OPEN_SIZE, 6); // normal default
+    expect(dockStore.getState().dirty).toBe(false);
+  });
+
+  it("restoreDockSession restores the session exactly; false when absent", () => {
+    expect(restoreDockSession()).toBe(false); // no session in the seeded defaults
+    const session = defaultLayout("advanced");
+    store.set({
+      settings: { ...structuredClone(DEFAULT_SETTINGS), dockSession: serializeLayout(session) },
+    });
+    expect(restoreDockSession()).toBe(true);
+    expect(currentLayout().panels[PANEL_ID.inspector]).toBeDefined();
+    expect(dockStore.getState().dirty).toBe(false);
+  });
+
+  it("a corrupt session payload degrades to the current layout, never throws", () => {
+    store.set({
+      settings: { ...structuredClone(DEFAULT_SETTINGS), dockSession: "{{{" },
+    });
+    const before = currentLayout();
+    expect(restoreDockSession()).toBe(true); // a session existed
+    expect(currentLayout()).toBe(before); // engine fallback = unchanged
+  });
+
+  it("saveArrangementToMode persists the arrangement and clears dirty", async () => {
+    dockFloat(PANEL_ID.tree);
+    expect(dockStore.getState().dirty).toBe(true);
+    await saveArrangementToMode("normal");
+    expect(dockStore.getState().dirty).toBe(false);
+    const writes = settingsWrites();
+    expect(writes).toHaveLength(1);
+    const saved = writes[0][1].modeArrangements as Record<string, string>;
+    expect(saved.normal).toBe(serializeLayout(currentLayout()));
+  });
+
+  it("mutations schedule ONE debounced session persist for the final layout", () => {
+    vi.useFakeTimers();
+    try {
+      dockFloat(PANEL_ID.tree);
+      vi.advanceTimersByTime(300);
+      dockFloat(PANEL_ID.queryEditor); // re-bounce inside the window
+      expect(settingsWrites()).toHaveLength(0); // nothing persisted yet
+      vi.advanceTimersByTime(800);
+      const writes = settingsWrites();
+      expect(writes).toHaveLength(1); // exactly one write
+      expect(writes[0][1].dockSession).toBe(serializeLayout(currentLayout()));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushDockSession persists immediately and cancels the debounce", () => {
+    vi.useFakeTimers();
+    try {
+      dockFloat(PANEL_ID.tree);
+      flushDockSession();
+      expect(settingsWrites()).toHaveLength(1); // flushed now
+      vi.advanceTimersByTime(2000);
+      expect(settingsWrites()).toHaveLength(1); // debounce was cancelled
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an unchanged persist is skipped (no redundant writes)", async () => {
+    dockFloat(PANEL_ID.tree);
+    flushDockSession();
+    expect(settingsWrites()).toHaveLength(1);
+    flushDockSession(); // same layout again — persistDockSession dedupes
+    expect(settingsWrites()).toHaveLength(1);
   });
 });

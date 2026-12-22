@@ -47,6 +47,15 @@ export interface UiSettings {
    * read-only (the Navicat-style default with a silent no-op on edit
    * attempts). The table-tab context menu toggles this. */
   gridIdentityEditing: Record<string, boolean>;
+  /** M5 Stage F: serialized dock arrangement of the LAST-used layout —
+   * restored exactly on startup (mode-based or custom, saved or unsaved).
+   * null = never persisted; fall back to the active mode's arrangement. */
+  dockSession: string | null;
+  /** M5 Stage F: saved per-mode arrangements ("save to mode" flow), keyed by
+   * mode id -> serialized layout. A saved entry REPLACES the code default
+   * when that mode is selected. Existing ui_modes rows carry no arrangement
+   * and keep deriving from their flags (the migration path). */
+  modeArrangements: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: UiSettings = {
@@ -63,6 +72,8 @@ export const DEFAULT_SETTINGS: UiSettings = {
   sidebarCollapsed: {},
   showSystemObjects: false,
   gridIdentityEditing: {},
+  dockSession: null,
+  modeArrangements: {},
 };
 
 const MOTION_LEVELS = new Set<string>(["off", "normal", "extra", "party"]);
@@ -145,8 +156,24 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
+  // M5 Stage F: session snapshot + saved mode arrangements. Only non-empty
+  // strings survive — a corrupt record degrades to "no session" / "derive
+  // from flags" instead of throwing.
+  const dockSession =
+    typeof raw.dockSession === "string" && raw.dockSession.length > 0 ? raw.dockSession : null;
+  const modeArrangements: Record<string, string> = {};
+  if (typeof raw.modeArrangements === "object" && raw.modeArrangements !== null) {
+    for (const [modeId, value] of Object.entries(raw.modeArrangements as Record<string, unknown>)) {
+      if (modeId.length > 0 && typeof value === "string" && value.length > 0) {
+        modeArrangements[modeId] = value;
+      }
+    }
+  }
+
   return {
     mode,
+    dockSession,
+    modeArrangements,
     theme: { base, variant, schemes, overrides },
     fonts: mergeFonts(raw.fonts as Record<string, unknown> | undefined),
     density:

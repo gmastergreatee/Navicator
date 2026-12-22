@@ -465,6 +465,28 @@ export async function deleteScheme(id: string): Promise<void> {
   });
 }
 
+// --- M5 Stage F: dock arrangement persistence -------------------------------
+
+/** Persist the live dock arrangement as the startup session snapshot
+ * (restored exactly on the next launch, whatever its origin). */
+export async function persistDockSession(layoutJson: string): Promise<void> {
+  const s = store.getState().settings;
+  if (s.dockSession === layoutJson) return; // unchanged — skip the write
+  await persistSettings({ ...s, dockSession: layoutJson });
+}
+
+/** "Save to mode": persist the serialized arrangement under the mode id so
+ * selecting that mode rebuilds exactly this arrangement (overrides the code
+ * default). Custom mode rows keep deriving from flags when this is absent —
+ * that IS the migration path for existing ui_modes rows. */
+export async function saveModeArrangement(modeId: string, layoutJson: string): Promise<void> {
+  const s = store.getState().settings;
+  await persistSettings({
+    ...s,
+    modeArrangements: { ...s.modeArrangements, [modeId]: layoutJson },
+  });
+}
+
 // --- Custom modes ----------------------------------------------------------
 
 export async function saveCustomMode(name: string, def: UiModeDef): Promise<void> {

@@ -20,7 +20,7 @@
  * this same structure via their layout flags (they may hide the sidebar).
  */
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
 import {
   closeAbout,
@@ -54,7 +54,14 @@ import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
 import AboutDialog from "./AboutDialog";
 import DockRenderer from "../dock/DockRenderer";
-import { initDockLayout, syncEdge, toggleSidebarEdge, useDockStore } from "../dock/dockStore";
+import {
+  flushDockSession,
+  initDockLayout,
+  restoreDockSession,
+  syncEdge,
+  toggleSidebarEdge,
+  useDockStore,
+} from "../dock/dockStore";
 import { findPanelSlot, PANEL_ID } from "../dock/layout";
 
 /** Caption-button cluster for the borderless titlebar (Windows/Linux
@@ -119,15 +126,29 @@ export default function AppShell() {
   const selected =
     state.connections.find((c) => c.id === state.selectedConnectionId) ?? null;
 
-  // M5: the dock arrangement is rebuilt whenever the active mode changes,
-  // then the per-mode sidebar override is reconciled with the dock slot.
-  // The effect flushes inside the render's act() boundary, so observers see
-  // the final layout synchronously.
+  // M5 Stage F: boot restores the LAST-used arrangement exactly (session —
+  // mode-based or custom, saved or unsaved); only when no session exists does
+  // the mode default build. Every later mode switch rebuilds (saved
+  // arrangements included, via initDockLayout). The effect flushes inside the
+  // render's act() boundary, so observers see the final layout synchronously.
   const modeId = mode.id;
+  const booted = useRef(false);
   useEffect(() => {
-    initDockLayout(modeId, mode.layout);
+    if (!booted.current) {
+      booted.current = true;
+      if (!restoreDockSession()) initDockLayout(modeId, mode.layout);
+    } else {
+      initDockLayout(modeId, mode.layout);
+    }
     syncEdge(selectSidebarCollapsed(store.getState()));
   }, [modeId]); // mode.layout is stable per mode id; modeId is the reactive input.
+
+  // Exit safety net: flush any pending session persist on unload.
+  useEffect(() => {
+    const flush = () => flushDockSession();
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+  }, []);
 
   // The edge toggle exists only while the connections panel is docked —
   // custom modes with layout.sidebar false float it (no toggle, no sidebar).

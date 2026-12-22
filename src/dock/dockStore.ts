@@ -3,11 +3,14 @@
  * engine (src/dock/layout.ts), same pattern as gridStore/workspace/store:
  * private state, listener set, exported actions, useSyncExternalStore.
  *
- * The layout is rebuilt from the built-in default whenever the active mode
- * changes (initDockLayout); custom modes derive from Advanced/Normal and may
- * float the connections panel when their layout hides the sidebar. User
- * mutations (dock/drop/float/resize/retype/mirror) mark the layout dirty —
- * Stage F persists arrangements and adds the save-to-mode flow.
+ * Stage F ("modes = arrangements + session restore"):
+ * - A mode's arrangement comes from settings.modeArrangements (the "save to
+ *   mode" flow) when present; otherwise it derives from the built-in default
+ *   via flags (existing ui_modes rows carry no arrangement — deriving IS the
+ *   migration path).
+ * - Every user mutation marks the layout dirty and schedules a debounced
+ *   persist of the live layout as the startup session; startup restores that
+ *   session EXACTLY (AppShell boot path via restoreDockSession).
  */
 
 import { useSyncExternalStore } from "react";
@@ -17,6 +20,7 @@ import {
   activate,
   closePanel,
   defaultLayout,
+  deserializeLayout,
   dockFloating,
   dropOn,
   findNodeById,
@@ -24,10 +28,17 @@ import {
   floatPanel,
   retypePanel,
   resizeSplit,
+  serializeLayout,
   splitMirror,
   type DockZone,
 } from "./layout";
-import { selectSidebarCollapsed, store, toggleSidebarCollapsed } from "../state/store";
+import {
+  persistDockSession,
+  saveModeArrangement,
+  selectSidebarCollapsed,
+  store,
+  toggleSidebarCollapsed,
+} from "../state/store";
 
 export interface DockStoreState {
   layout: DockLayout;
@@ -53,10 +64,12 @@ class DockStore {
     for (const fn of this.listeners) fn();
   }
 
-  /** Apply a new layout produced by the engine. */
+  /** Apply a new layout produced by the engine. Dirty changes schedule the
+   * debounced session persist (Stage F safety net); clean builds do not. */
   setLayout(layout: DockLayout, dirty = true): void {
     this.state = { layout, dirty };
     this.emit();
+    if (dirty) scheduleDockPersist();
   }
 }
 
@@ -67,10 +80,59 @@ export function useDockStore(): DockStoreState {
   return useSyncExternalStore(dockStore.subscribe, dockStore.getState);
 }
 
-/** Rebuild the arrangement for the active mode. Built-in ids map 1:1; custom
- *  modes derive from Advanced (inspector flag) or Normal and float the
- *  connections panel when their layout hides the sidebar. */
+// --- Stage F: session persistence -------------------------------------------
+
+/** Debounce window for the automatic session persist (ms). */
+const PERSIST_DEBOUNCE_MS = 800;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleDockPersist(): void {
+  if (persistTimer !== null) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void persistDockSession(serializeLayout(dockStore.getState().layout));
+  }, PERSIST_DEBOUNCE_MS);
+}
+
+/** Persist the live arrangement immediately (window close / tests). Cancels
+ * any pending debounce so the last mutation always wins. */
+export function flushDockSession(): void {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  void persistDockSession(serializeLayout(dockStore.getState().layout));
+}
+
+/** Restore the startup session: the LAST-used arrangement, exactly as left —
+ * mode-based or custom, saved or unsaved. Returns false when no session was
+ * persisted (the caller then builds the mode default). Corrupt payloads fall
+ * back through the engine's deserialize fallback rather than throwing. */
+export function restoreDockSession(): boolean {
+  const session = store.getState().settings.dockSession;
+  if (!session) return false;
+  const layout = deserializeLayout(session, dockStore.getState().layout);
+  dockStore.setLayout(layout, false);
+  return true;
+}
+
+/** "Save to mode": persist the live arrangement under the mode id and mark
+ * the layout clean — it is now exactly what the mode will rebuild. */
+export async function saveArrangementToMode(modeId: string): Promise<void> {
+  await saveModeArrangement(modeId, serializeLayout(dockStore.getState().layout));
+  dockStore.setLayout(dockStore.getState().layout, false);
+}
+
+/** Rebuild the arrangement for the active mode. A saved arrangement
+ * (settings.modeArrangements, the save-to-mode flow) wins; otherwise the
+ * built-in default derives from flags: custom modes take Advanced (inspector
+ * flag) or Normal, and layout.sidebar false floats the connections panel. */
 export function initDockLayout(modeId: string, flags: { sidebar: boolean; inspector: boolean }): void {
+  const saved = store.getState().settings.modeArrangements[modeId];
+  if (saved !== undefined) {
+    dockStore.setLayout(deserializeLayout(saved, defaultLayout("normal")), false);
+    return;
+  }
   const builtin =
     modeId === "minimal" || modeId === "normal" || modeId === "advanced" ? modeId : null;
   let layout: DockLayout;

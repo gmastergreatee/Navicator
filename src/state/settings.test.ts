@@ -244,3 +244,50 @@ describe("mergeSettings — gridIdentityEditing (M4 Stage D)", () => {
     expect(m.showSystemObjects).toBe(false);
   });
 });
+
+describe("mergeSettings — dock session (M5 Stage F)", () => {
+  it("the default is no session / no saved arrangements", () => {
+    expect(DEFAULT_SETTINGS.dockSession).toBeNull();
+    expect(DEFAULT_SETTINGS.modeArrangements).toEqual({});
+    expect(mergeSettings(null).dockSession).toBeNull();
+    expect(mergeSettings({}).modeArrangements).toEqual({});
+  });
+
+  it("a non-empty session string round-trips", () => {
+    const json = '{"version":1,"root":{"kind":"group"}}';
+    expect(mergeSettings({ dockSession: json }).dockSession).toBe(json);
+  });
+
+  it("empty/non-string sessions degrade to null (never throws)", () => {
+    for (const bad of ["", 42, null, [], {}, true]) {
+      expect(mergeSettings({ dockSession: bad }).dockSession).toBeNull();
+    }
+  });
+
+  it("arrangements keep non-empty string values only", () => {
+    const m = mergeSettings({
+      modeArrangements: {
+        normal: '{"v":1}',
+        minimal: "", // empty -> dropped
+        advanced: 5, // non-string -> dropped
+        cx: null, // null -> dropped
+        "": "x", // empty mode id -> dropped
+      },
+    });
+    expect(m.modeArrangements).toEqual({ normal: '{"v":1}' });
+  });
+
+  it("corrupt arrangement records degrade to empty (never throws)", () => {
+    for (const bad of ["nope", 42, null, [], true]) {
+      expect(mergeSettings({ modeArrangements: bad }).modeArrangements).toEqual({});
+    }
+  });
+
+  it("the result does not alias DEFAULT_SETTINGS and leaves other fields alone", () => {
+    const m = mergeSettings({ mode: "advanced", dockSession: "{}", modeArrangements: { normal: "{}" } });
+    expect(m.mode).toBe("advanced");
+    expect(m.theme).toEqual(DEFAULT_SETTINGS.theme);
+    m.modeArrangements["extra"] = "x";
+    expect(DEFAULT_SETTINGS.modeArrangements).toEqual({});
+  });
+});

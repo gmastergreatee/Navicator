@@ -33,6 +33,7 @@ import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS, type UiSettings } from "../state/settings";
 import { en as t } from "../i18n/en";
 import { BUILTIN_MODES } from "../theme/modes";
+import { defaultLayout, serializeLayout } from "../dock/layout";
 import type { ConnectionSummary, UiMode } from "../api";
 import {
   closeWindow,
@@ -223,6 +224,30 @@ describe("AppShell sidebar collapse", () => {
     });
     const view = render(<AppShell />);
     expect(view.container.querySelector(".nv-sidebar")).not.toBeNull();
+  });
+});
+
+describe("AppShell Stage F: session restore beats mode default", () => {
+  it("a persisted session is restored EXACTLY on boot, overriding the mode default", () => {
+    // Minimal mode (no inspector by default) + a saved ADVANCED session:
+    // boot must rebuild the session, inspector included.
+    resetStore({
+      settings: withMode("minimal", { dockSession: serializeLayout(defaultLayout("advanced")) }),
+    });
+    const view = render(<AppShell />);
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).not.toBeNull();
+  });
+
+  it("with no session the mode default builds (minimal has no inspector)", () => {
+    resetStore({ settings: withMode("minimal") });
+    const view = render(<AppShell />);
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).toBeNull();
+  });
+
+  it("with no session, advanced mode builds its default (inspector present)", () => {
+    resetStore({ settings: withMode("advanced") });
+    const view = render(<AppShell />);
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).not.toBeNull();
   });
 });
 

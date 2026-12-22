@@ -305,6 +305,7 @@ export const en = {
     preferences: "Preferences…",
     connectionList: "Connection list",
     switchMode: "Switch mode",
+    saveArrangement: "Save arrangement to mode",
     reload: "Reload",
     goToRow: "Go to Row…",
     filterGrid: "Filter Grid…",
