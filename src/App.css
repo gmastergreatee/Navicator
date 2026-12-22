@@ -739,6 +739,19 @@ html[data-motion="off"] *::after {
   gap: 2px;
 }
 
+/* Stage D: Blender-converter type dropdown (top-left of every panel). */
+.nv-panel-type {
+  max-width: 140px;
+  font-size: 11px;
+  color: var(--nv-text-muted);
+  background: var(--nv-bg-raised);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  padding: 1px 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .nv-panel-body {
   flex: 1 1 auto;
   min-height: 0;

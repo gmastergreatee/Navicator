@@ -28,7 +28,14 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import DockRenderer, { type DockRendererProps } from "./DockRenderer";
 import { dockStore, useDockStore } from "./dockStore";
 import { dragStore, startDrag } from "./dragStore";
-import { emptyLayout, type DockLayout, type GroupNode, type SplitNode } from "./layout";
+import {
+  closePanel,
+  dropOn,
+  emptyLayout,
+  type DockLayout,
+  type GroupNode,
+  type SplitNode,
+} from "./layout";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 
@@ -478,5 +485,93 @@ describe("DockRenderer drag & drop (Stage C)", () => {
     fireEvent.dragEnd(tab);
     expect(hostB.querySelector(".nv-drop-overlay")).toBeNull();
     expect(dragStore.getState()).toEqual({ dragging: null, targetId: null, zone: null });
+  });
+});
+
+describe("DockRenderer type dropdown (Stage D)", () => {
+  /** Two side-by-side single-panel groups — a clean retype/drop pair. */
+  function pairLayout(): DockLayout {
+    return {
+      root: split("s1", [group("g1", ["a"]), group("g2", ["b"])], [0.5, 0.5]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+  }
+
+  function selectOf(view: ReturnType<typeof renderDock>, panelId: string): HTMLSelectElement {
+    return view.container.querySelector(
+      `.nv-panel[data-panel-id="${panelId}"] .nv-panel-type`,
+    )!;
+  }
+
+  it("every panel host carries a type dropdown listing all base types", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const select = selectOf(view, "a");
+    expect(select).toBeTruthy();
+    const values = Array.from(select.options).map((o) => o.value);
+    expect(values).toEqual(
+      expect.arrayContaining(["connections", "tree", "queryEditor", "inspector"]),
+    );
+    expect(select.value).toBe("queryEditor"); // the panel's current type
+  });
+
+  it("floating panels carry the dropdown too", () => {
+    dockStore.setLayout(
+      { root: group("g1", ["b"]), floating: ["a"], panels: { a: panel("a"), b: panel("b") } },
+      false,
+    );
+    const view = renderDock();
+    expect(selectOf(view, "a")).toBeTruthy();
+  });
+
+  it("selecting a type converts the panel in place (engine retypePanel)", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const select = selectOf(view, "a");
+
+    fireEvent.change(select, { target: { value: "tree" } });
+
+    const layout = dockStore.getState().layout;
+    expect(layout.panels["a"].type).toBe("tree");
+    expect(layout.panels["a"].title).toBe("Schema Tree"); // title follows type
+    // Structure untouched — only the panel record changed.
+    expect(layout.root && layout.root.kind === "split").toBe(true);
+  });
+
+  it("a tab group of 2+ registers its composite type; closing drops it", () => {
+    // Merge a into b's group first via the engine, then inspect the dropdown.
+    dockStore.setLayout(pairLayout(), false);
+    dockStore.setLayout(dropOn(dockStore.getState().layout, "a", "b", "center"));
+    const view = renderDock();
+    // The merge activates the dragged panel — its host is the rendered one.
+    const select = selectOf(view, "a");
+    const values = Array.from(select.options).map((o) => o.value);
+    // Composite named after its tabs ("b, a") is offered to every panel.
+    expect(values).toContain("b, a");
+
+    // Close panel "a": the group drops to one panel, the composite vanishes.
+    act(() => {
+      dockStore.setLayout(closePanel(dockStore.getState().layout, "a"));
+    });
+    const valuesAfter = Array.from(selectOf(view, "b").options).map((o) => o.value);
+    expect(valuesAfter).not.toContain("b, a");
+  });
+
+  it("a stale composite type stays selectable on its panel", () => {
+    // Panel "a" carries a composite type but its group holds only itself —
+    // the derived collection would omit it; the dropdown must still offer it.
+    dockStore.setLayout(
+      {
+        root: group("g1", ["a"]),
+        floating: [],
+        panels: { a: { id: "a", type: "Connections, Query Editor", title: "x" } },
+      },
+      false,
+    );
+    const view = renderDock();
+    const select = selectOf(view, "a");
+    expect(select.value).toBe("Connections, Query Editor");
+    expect(Array.from(select.options).map((o) => o.value)).toContain("Connections, Query Editor");
   });
 });

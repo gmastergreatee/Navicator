@@ -160,6 +160,7 @@ export const en = {
     close: "Close panel",
     floating: "Floating panels",
     empty: "No panel",
+    type: "Window type",
   },
   tree: {
     title: "Schema",

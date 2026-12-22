@@ -29,8 +29,10 @@ import {
   type SplitNode,
   type DockZone,
   MIN_SPLIT,
+  panelTypeCollection,
+  typeTitle,
 } from "./layout";
-import { dockActivate, dockClose, dockDrop, dockFloat, dockResize } from "./dockStore";
+import { dockActivate, dockClose, dockDrop, dockFloat, dockResize, dockRetype } from "./dockStore";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
@@ -307,6 +309,7 @@ function PanelHost({
       onDrop={onDrop}
     >
       <div className="nv-panel-head">
+        <TypeSelect panelId={panelId} current={panel.type} layout={layout} />
         <span className="nv-panel-title">{panel.title}</span>
         <span className="nv-panel-actions">
           <button
@@ -345,6 +348,42 @@ function PanelHost({
         </div>
       )}
     </section>
+  );
+}
+
+/** Stage D — the Blender converter: a type dropdown at the panel's top-left
+ *  listing every window type (base types + live composite types). Selecting
+ *  one converts the panel IN PLACE via the engine (dockRetype -> retypePanel;
+ *  title follows the type). Composite types are derived from tab groups, so
+ *  the lifecycle is automatic: a composite appears while any group holds 2+
+ *  panels and drops from the collection when its last reference closes.
+ *  The panel's CURRENT type is always offered (a stale composite on a
+ *  dissolved group must remain selectable). */
+function TypeSelect({
+  panelId,
+  current,
+  layout,
+}: {
+  panelId: string;
+  current: string;
+  layout: DockLayout;
+}) {
+  const types = panelTypeCollection(layout);
+  const options = types.includes(current) ? types : [current, ...types];
+  return (
+    <select
+      className="nv-panel-type"
+      aria-label={t.dock.type}
+      title={t.dock.type}
+      value={current}
+      onChange={(e) => dockRetype(panelId, e.target.value)}
+    >
+      {options.map((type) => (
+        <option key={type} value={type}>
+          {typeTitle(type)}
+        </option>
+      ))}
+    </select>
   );
 }
 

@@ -583,7 +583,9 @@ export function retypePanel(
   };
 }
 
-function typeTitle(type: string): string {
+/** Display name for a window type (base types map to their human labels;
+ *  composite names map per part). Used for titles AND dropdown labels. */
+export function typeTitle(type: string): string {
   const known: Record<string, string> = {
     connections: "Connections",
     tree: "Schema Tree",

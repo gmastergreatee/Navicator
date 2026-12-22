@@ -133,21 +133,27 @@ export default function AppShell() {
   // custom modes with layout.sidebar false float it (no toggle, no sidebar).
   const sidebarDocked = findPanelSlot(layout, PANEL_ID.connections) !== null;
 
-  // Panel content registry (M5 Stage B). The queryEditor panel preserves the
-  // pre-dock workspace semantics exactly: a selected tree node shows its
-  // property pane, otherwise a selected connection opens its SQL editor,
-  // otherwise the welcome screen.
+  // Panel content registry (M5 Stage B; Stage D made it TYPE-driven). The
+  // type dropdown converts a panel in place, so content follows the panel's
+  // CURRENT type, not its id — built-in panels carry their base type by
+  // default, so the pre-dock semantics are preserved exactly: the connections
+  // panel renders the Sidebar; the tree panel renders the schema Tree for the
+  // selected connection; the queryEditor panel shows the node property pane
+  // when a tree node is selected, else the SQL editor for the selected
+  // connection, else the welcome screen. Composite types render as their
+  // first base type (the mirror composite itself lands in Stage E/F).
   const renderPanel = (panelId: string): ReactNode => {
-    switch (panelId) {
-      case PANEL_ID.connections:
+    const type = layout.panels[panelId]?.type ?? panelId;
+    switch (type.split(",")[0].trim()) {
+      case "connections":
         return <Sidebar />;
-      case PANEL_ID.tree:
+      case "tree":
         return selected ? (
           <Tree connId={selected.id} />
         ) : (
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );
-      case PANEL_ID.queryEditor:
+      case "queryEditor":
         return state.selectedNode !== null && selected ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
         ) : selected ? (
@@ -155,7 +161,7 @@ export default function AppShell() {
         ) : (
           <Welcome />
         );
-      case PANEL_ID.inspector:
+      case "inspector":
         return state.selectedNode !== null && selected ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
         ) : (
