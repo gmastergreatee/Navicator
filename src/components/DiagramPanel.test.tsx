@@ -41,13 +41,23 @@ const browseCatalog = vi.hoisted(() => vi.fn());
 const diagramGraph = vi.hoisted(() => vi.fn());
 const openGridTab = vi.hoisted(() => vi.fn());
 const fitView = vi.hoisted(() => vi.fn(async () => true));
+const flowProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../api", () => ({ browseCatalog, diagramGraph }));
 vi.mock("../editor/workspace", () => ({ openGridTab }));
 // Only the AutoFit helper consumes useReactFlow; everything else React Flow
-// renders passes through untouched.
+// renders passes through untouched. ReactFlow is wrapped to record the props
+// it receives (the minZoom regression test asserts on them).
 vi.mock("@xyflow/react", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@xyflow/react")>();
-  return { ...mod, useReactFlow: () => ({ fitView }) };
+  const React = await import("react");
+  return {
+    ...mod,
+    useReactFlow: () => ({ fitView }),
+    ReactFlow: (props: Record<string, unknown>) => {
+      flowProps.push(props);
+      return React.createElement(mod.ReactFlow as never, props as never);
+    },
+  };
 });
 
 // The Stage C ELK step makes the first React Flow mount slower; under a full
@@ -464,5 +474,13 @@ describe("DiagramPanel", () => {
       target: { value: "orders" },
     });
     expect(fitView.mock.calls.length).toBe(callsAfterLoad);
+  });
+
+  it("ReactFlow gets a low minZoom so fitView can zoom out for big schemas (regression)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    // Default minZoom 0.5 clamps the fit of a 188-table layout to a corner.
+    const last = flowProps[flowProps.length - 1];
+    expect(last?.minZoom).toBeLessThanOrEqual(0.1);
   });
 });

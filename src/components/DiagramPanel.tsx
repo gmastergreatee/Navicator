@@ -557,6 +557,9 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
           }}
           nodeTypes={nodeTypes}
           fitView
+          /* 188-table schemas lay out thousands of px wide; the default
+             minZoom 0.5 clamps fitView and shows only a corner of the graph. */
+          minZoom={0.05}
           proOptions={{ hideAttribution: true }}
           nodesConnectable={false}
         >
