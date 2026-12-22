@@ -1,0 +1,287 @@
+/**
+ * M5 Stage B — the dock renderer. Recursively renders a DockLayout (the pure
+ * engine, src/dock/layout.ts) into Blender-style docking surfaces:
+ *
+ * - split node  -> `.nv-split` with flex-sized children and draggable
+ *   `.nv-split-bar` separators (pointer drag calls dockResize; the engine
+ *   clamps to MIN_SPLIT and re-normalizes).
+ * - group node  -> `.nv-dock-group` with a tab strip (click activates) and
+ *   the active panel's host below.
+ * - panel host  -> `.nv-panel` chrome (title, float, close) + the content
+ *   supplied by the caller's `renderPanel` registry.
+ * - floating    -> `.nv-dock-floating` overlay list (docked-back via the
+ *   engine's dockFloating in Stage C; Stage B only renders + floats).
+ *
+ * All mutations go through the dockStore actions; the renderer is pure view.
+ */
+
+import { Fragment, useCallback, useRef } from "react";
+import { en as t } from "../i18n/en";
+import { Icon } from "../components/icons";
+import {
+  type DockLayout,
+  type DockNode,
+  type SplitNode,
+  MIN_SPLIT,
+} from "./layout";
+import { dockActivate, dockClose, dockFloat, dockResize } from "./dockStore";
+
+export interface DockRendererProps {
+  layout: DockLayout;
+  /** Content for a docked/floating panel id. */
+  renderPanel: (panelId: string) => React.ReactNode;
+  /** Optional legacy DOM id (contract anchors like #nv-connection-list). */
+  getLegacyId?: (panelId: string) => string | undefined;
+  /** Optional per-panel collapsed marker (data-collapsed=""). */
+  isCollapsed?: (panelId: string) => boolean | undefined;
+  /** Optional extra class for DOCKED panels only (e.g. the legacy
+   *  `.nv-sidebar` contract anchor on the connections panel). */
+  panelClassName?: (panelId: string) => string | undefined;
+}
+
+export default function DockRenderer(props: DockRendererProps) {
+  const { layout, renderPanel, getLegacyId, isCollapsed, panelClassName } = props;
+  return (
+    <div className="nv-dock" data-layout-root={layout.root ? "docked" : "empty"}>
+      {layout.root &&
+        renderNode(layout, layout.root, renderPanel, getLegacyId, isCollapsed, panelClassName)}
+      {layout.floating.length > 0 && (
+        <div className="nv-dock-floating" aria-label={t.dock.floating}>
+          {layout.floating.map((panelId) => (
+            <PanelHost
+              key={panelId}
+              layout={layout}
+              panelId={panelId}
+              renderPanel={renderPanel}
+              getLegacyId={getLegacyId}
+              isCollapsed={isCollapsed}
+              docked={false}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function renderNode(
+  layout: DockLayout,
+  node: DockNode,
+  renderPanel: DockRendererProps["renderPanel"],
+  getLegacyId: DockRendererProps["getLegacyId"],
+  isCollapsed: DockRendererProps["isCollapsed"],
+  panelClassName: DockRendererProps["panelClassName"],
+): React.ReactNode {
+  if (node.kind === "group")
+    return renderGroup(layout, node, renderPanel, getLegacyId, isCollapsed, panelClassName);
+  return renderSplit(layout, node, renderPanel, getLegacyId, isCollapsed, panelClassName);
+}
+
+function renderGroup(
+  layout: DockLayout,
+  node: Extract<DockNode, { kind: "group" }>,
+  renderPanel: DockRendererProps["renderPanel"],
+  getLegacyId: DockRendererProps["getLegacyId"],
+  isCollapsed: DockRendererProps["isCollapsed"],
+  panelClassName: DockRendererProps["panelClassName"],
+): React.ReactNode {
+  return (
+    <div className="nv-dock-group" data-group-id={node.id}>
+      <div className="nv-tabstrip" role="tablist">
+        {node.panels.map((panelId) => {
+          const active = panelId === node.active;
+          return (
+            <button
+              key={panelId}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-panel-id={panelId}
+              className={active ? "nv-tab active" : "nv-tab"}
+              onClick={() => dockActivate(panelId)}
+            >
+              {layout.panels[panelId]?.title ?? panelId}
+            </button>
+          );
+        })}
+      </div>
+      {node.panels.includes(node.active) && (
+        <PanelHost
+          layout={layout}
+          panelId={node.active}
+          renderPanel={renderPanel}
+          getLegacyId={getLegacyId}
+          isCollapsed={isCollapsed}
+          panelClassName={panelClassName}
+          docked
+        />
+      )}
+    </div>
+  );
+}
+
+function renderSplit(
+  layout: DockLayout,
+  node: Extract<DockNode, { kind: "split" }>,
+  renderPanel: DockRendererProps["renderPanel"],
+  getLegacyId: DockRendererProps["getLegacyId"],
+  isCollapsed: DockRendererProps["isCollapsed"],
+  panelClassName: DockRendererProps["panelClassName"],
+): React.ReactNode {
+  return (
+    <div
+      className="nv-split"
+      data-split-id={node.id}
+      data-dir={node.dir}
+      style={{ flexDirection: node.dir === "h" ? "row" : "column" }}
+    >
+      {node.children.map((child, i) => (
+        <Fragment key={child.id}>
+          {i > 0 && (
+            <SplitBar
+              splitId={node.id}
+              index={i - 1}
+              dir={node.dir}
+              startSize={node.sizes[i - 1]}
+            />
+          )}
+          <div
+            className="nv-split-child"
+            data-child-index={i}
+            style={{
+              flex: `${node.sizes[i]} 1 0`,
+              minWidth: 0,
+              minHeight: 0,
+              display: node.sizes[i] === 0 ? "none" : undefined,
+              overflow: "hidden",
+            }}
+          >
+            {renderNode(layout, child, renderPanel, getLegacyId, isCollapsed, panelClassName)}
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** Drag-resize separator between split children `index-1` and `index`.
+ *  Pointer drag computes the delta fraction along the split axis and calls
+ *  dockResize; the engine clamps (MIN_SPLIT) and redistributes. */
+function SplitBar({
+  splitId,
+  index,
+  dir,
+  startSize,
+}: {
+  splitId: string;
+  index: number;
+  dir: "h" | "v";
+  startSize: number;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const host = barRef.current?.parentElement;
+      if (!host) return;
+      const rect = host.getBoundingClientRect();
+      const total = dir === "h" ? rect.width : rect.height;
+      if (total <= 0) return;
+      const startPos = dir === "h" ? e.clientX : e.clientY;
+      try {
+        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      } catch {
+        // jsdom/older environments: window listeners below still work.
+      }
+
+      const onMove = (ev: PointerEvent) => {
+        const pos = dir === "h" ? ev.clientX : ev.clientY;
+        const delta = (pos - startPos) / total;
+        const next = Math.max(0, startSize + delta);
+        dockResize(splitId, index, next);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [splitId, index, dir, startSize],
+  );
+
+  return (
+    <div
+      ref={barRef}
+      className="nv-split-bar"
+      data-split-bar={splitId}
+      role="separator"
+      aria-orientation={dir === "h" ? "vertical" : "horizontal"}
+      onPointerDown={onPointerDown}
+    />
+  );
+}
+
+function PanelHost({
+  layout,
+  panelId,
+  renderPanel,
+  getLegacyId,
+  isCollapsed,
+  panelClassName,
+  docked,
+}: {
+  layout: DockLayout;
+  panelId: string;
+  renderPanel: DockRendererProps["renderPanel"];
+  getLegacyId?: DockRendererProps["getLegacyId"];
+  isCollapsed?: DockRendererProps["isCollapsed"];
+  panelClassName?: DockRendererProps["panelClassName"];
+  docked: boolean;
+}) {
+  const panel = layout.panels[panelId];
+  if (!panel) return null;
+  const legacy = getLegacyId?.(panelId);
+  const extra = docked ? panelClassName?.(panelId) : undefined;
+  return (
+    <section
+      className={extra ? `nv-panel ${extra}` : "nv-panel"}
+      data-panel-id={panelId}
+      id={legacy}
+      data-collapsed={isCollapsed?.(panelId) ? "" : undefined}
+    >
+      <div className="nv-panel-head">
+        <span className="nv-panel-title">{panel.title}</span>
+        <span className="nv-panel-actions">
+          <button
+            type="button"
+            className="nv-icon-btn nv-panel-float"
+            title={t.dock.float}
+            aria-label={t.dock.float}
+            onClick={() => dockFloat(panelId)}
+          >
+            <Icon name="restore" />
+          </button>
+          <button
+            type="button"
+            className="nv-icon-btn nv-panel-close"
+            title={t.dock.close}
+            aria-label={t.dock.close}
+            onClick={() => dockClose(panelId)}
+          >
+            <Icon name="x" />
+          </button>
+        </span>
+      </div>
+      <div className="nv-panel-body">{renderPanel(panelId)}</div>
+    </section>
+  );
+}
+
+/** Exported for tests: the minimum a split bar can shrink a child to. */
+export { MIN_SPLIT };
+export type { SplitNode };

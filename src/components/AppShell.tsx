@@ -20,7 +20,7 @@
  * this same structure via their layout flags (they may hide the sidebar).
  */
 
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { en as t } from "../i18n/en";
 import {
   closeAbout,
@@ -31,7 +31,7 @@ import {
   selectActiveMode,
   selectConnection,
   selectSidebarCollapsed,
-  toggleSidebarCollapsed,
+  store,
   useApp,
 } from "../state/store";
 import {
@@ -46,12 +46,16 @@ import MenuBar from "./MenuBar";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Welcome from "./Welcome";
+import Tree from "./Tree";
 import EditorWorkspace from "../editor/EditorWorkspace";
 import NodeDetail from "./NodeDetail";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
 import AboutDialog from "./AboutDialog";
+import DockRenderer from "../dock/DockRenderer";
+import { initDockLayout, syncEdge, toggleSidebarEdge, useDockStore } from "../dock/dockStore";
+import { findPanelSlot, PANEL_ID } from "../dock/layout";
 
 /** Caption-button cluster for the borderless titlebar (Windows/Linux
  *  convention: right-aligned, flush, full-height; close hover fills danger).
@@ -111,8 +115,56 @@ export default function AppShell() {
   const state = useApp();
   const mode = selectActiveMode(state);
   const collapsed = selectSidebarCollapsed(state);
+  const { layout } = useDockStore();
   const selected =
     state.connections.find((c) => c.id === state.selectedConnectionId) ?? null;
+
+  // M5: the dock arrangement is rebuilt whenever the active mode changes,
+  // then the per-mode sidebar override is reconciled with the dock slot.
+  // The effect flushes inside the render's act() boundary, so observers see
+  // the final layout synchronously.
+  const modeId = mode.id;
+  useEffect(() => {
+    initDockLayout(modeId, mode.layout);
+    syncEdge(selectSidebarCollapsed(store.getState()));
+  }, [modeId]); // mode.layout is stable per mode id; modeId is the reactive input.
+
+  // The edge toggle exists only while the connections panel is docked —
+  // custom modes with layout.sidebar false float it (no toggle, no sidebar).
+  const sidebarDocked = findPanelSlot(layout, PANEL_ID.connections) !== null;
+
+  // Panel content registry (M5 Stage B). The queryEditor panel preserves the
+  // pre-dock workspace semantics exactly: a selected tree node shows its
+  // property pane, otherwise a selected connection opens its SQL editor,
+  // otherwise the welcome screen.
+  const renderPanel = (panelId: string): ReactNode => {
+    switch (panelId) {
+      case PANEL_ID.connections:
+        return <Sidebar />;
+      case PANEL_ID.tree:
+        return selected ? (
+          <Tree connId={selected.id} />
+        ) : (
+          <div className="nv-dock-hint">{t.dock.empty}</div>
+        );
+      case PANEL_ID.queryEditor:
+        return state.selectedNode !== null && selected ? (
+          <NodeDetail connection={selected} node={state.selectedNode} />
+        ) : selected ? (
+          <EditorWorkspace connection={selected} />
+        ) : (
+          <Welcome />
+        );
+      case PANEL_ID.inspector:
+        return state.selectedNode !== null && selected ? (
+          <NodeDetail connection={selected} node={state.selectedNode} />
+        ) : (
+          <div className="nv-dock-hint">{t.dock.empty}</div>
+        );
+      default:
+        return <div className="nv-dock-hint">{t.dock.empty}</div>;
+    }
+  };
 
   return (
     <div className="nv-app">
@@ -144,16 +196,10 @@ export default function AppShell() {
       <MenuBar />
 
       <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
-        {mode.layout.sidebar && (
-          <aside className="nv-sidebar" id="nv-connection-list" data-collapsed={collapsed ? "" : undefined}>
-            <Sidebar />
-          </aside>
-        )}
-
-        {mode.layout.sidebar && (
+        {sidebarDocked && (
           <button
             className="nv-edge-toggle"
-            onClick={() => void toggleSidebarCollapsed()}
+            onClick={() => toggleSidebarEdge()}
             title={collapsed ? t.sidebar.expand : t.sidebar.collapse}
             aria-label={collapsed ? t.sidebar.expand : t.sidebar.collapse}
             aria-expanded={!collapsed}
@@ -175,17 +221,13 @@ export default function AppShell() {
               <Icon name="alert" /> {state.loadError}
             </div>
           )}
-          {/* M3: a selected tree node shows its wire-driven property pane;
-              otherwise a selected connection opens its SQL editor workspace
-              (tabbed documents). selectedNode is always cleared on connection
-              switch/delete (store actions), but the guard stays explicit. */}
-          {state.selectedNode !== null && selected ? (
-            <NodeDetail connection={selected} node={state.selectedNode} />
-          ) : selected ? (
-            <EditorWorkspace connection={selected} />
-          ) : (
-            <Welcome />
-          )}
+          <DockRenderer
+            layout={layout}
+            renderPanel={renderPanel}
+            getLegacyId={(id) => (id === PANEL_ID.connections ? "nv-connection-list" : undefined)}
+            isCollapsed={(id) => (id === PANEL_ID.connections ? collapsed : undefined)}
+            panelClassName={(id) => (id === PANEL_ID.connections ? "nv-sidebar" : undefined)}
+          />
         </main>
       </div>
 

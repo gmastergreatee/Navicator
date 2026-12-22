@@ -155,6 +155,12 @@ export const en = {
     collapse: "Collapse connection list",
     expand: "Show connection list",
   },
+  dock: {
+    float: "Float panel",
+    close: "Close panel",
+    floating: "Floating panels",
+    empty: "No panel",
+  },
   tree: {
     title: "Schema",
     loading: "Loading…",

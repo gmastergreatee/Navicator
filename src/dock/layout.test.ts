@@ -304,6 +304,19 @@ describe("resizeSplit", () => {
     expect(m.kind === "split" && m.sizes[0]).toBeCloseTo(0.5, 9);
   });
 
+  it("explicit zero collapses the slot and redistributes the rest (adversarial)", () => {
+    const two = resizeSplit(normalLayout(), "s:root", 0, 0);
+    const r2 = two.root!;
+    expect(r2.kind === "split" && r2.sizes).toEqual([0, 1]);
+    expectValid(two);
+
+    const three = resizeSplit(defaultLayout("advanced"), "s:root", 1, 0);
+    const r3 = three.root!;
+    expect(r3.kind === "split" && r3.sizes[1]).toBe(0);
+    expect(r3.kind === "split" && r3.sizes[0] + r3.sizes[2]).toBeCloseTo(1, 9);
+    expectValid(three);
+  });
+
   it("throws on non-split id or bad index", () => {
     expect(() => resizeSplit(normalLayout(), "g:sidebar", 0, 0.5)).toThrow(DockError);
     expect(() => resizeSplit(normalLayout(), "s:root", 5, 0.5)).toThrow(DockError);

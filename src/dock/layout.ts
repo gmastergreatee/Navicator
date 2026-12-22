@@ -385,6 +385,27 @@ export function findNodeById(root: DockNode | null, id: string): DockNode | null
   return null;
 }
 
+/** The split slot (split id + child index) whose group holds panelId —
+ *  the edge toggle uses it to collapse/expand the sidebar slot. */
+export function findPanelSlot(
+  layout: DockLayout,
+  panelId: string,
+): { splitId: string; index: number } | null {
+  const walk = (node: DockNode | null): { splitId: string; index: number } | null => {
+    if (!node || node.kind !== "split") return null;
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i];
+      if (child.kind === "group" && child.panels.includes(panelId)) {
+        return { splitId: node.id, index: i };
+      }
+      const hit = walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(layout.root);
+}
+
 /** Drop a dragged panel onto a target panel:
  *  - `center` — merge into the target's tab group (a composite),
  *  - edges  — directional split beside the target's container,
@@ -607,6 +628,16 @@ export function resizeSplit(layout: DockLayout, splitId: string, index: number, 
   if (!node || node.kind !== "split") throw new DockError(`not a split: ${splitId}`);
   if (index < 0 || index >= node.children.length) throw new DockError("index out of range");
   const sizes = [...node.sizes];
+  if (size === 0 && node.children.length >= 2) {
+    // Explicit collapse (the edge toggle): the slot goes to 0 and the rest
+    // redistributes proportionally among the open children.
+    sizes[index] = 0;
+    const others = sizes.reduce((a, s, i) => (i === index ? a : a + s), 0);
+    for (let i = 0; i < sizes.length; i++) {
+      if (i !== index) sizes[i] = others > 0 ? sizes[i] / others : 1 / (sizes.length - 1);
+    }
+    return { ...layout, root: replaceNode(layout.root, splitId, { ...node, sizes }) };
+  }
   if (node.children.length === 2) {
     sizes[index] = Math.min(1 - MIN_SPLIT, Math.max(MIN_SPLIT, size));
     sizes[1 - index] = 1 - sizes[index];
