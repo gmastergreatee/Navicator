@@ -243,6 +243,8 @@ export const en = {
     removeInsertHint: "Removes this new row",
     allowIdentityEditing: "Allow identity editing",
     identityColumn: "Identity (auto-increment) column",
+    setNull: "Set NULL",
+    editValue: "Edit value",
   },
   menu: {
     file: "File",

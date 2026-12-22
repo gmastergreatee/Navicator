@@ -135,6 +135,35 @@ function columnEditable(meta: GridMeta, colIndex: number, identityAllowed: boole
   return true;
 }
 
+// --- type-aware editor classification (M4 Stage D) ---------------------------------
+
+/** Long-form columns open a modal textarea editor instead of the inline
+ *  overlay: legacy LOBs (`text`/`ntext`), every `(max)` variant, and the
+ *  free-form structured types (`xml`, `json`). */
+export function isLongText(col: GridColumn): boolean {
+  const tag = col.type_tag.toLowerCase();
+  return (
+    tag === "text" ||
+    tag === "ntext" ||
+    tag === "xml" ||
+    tag === "json" ||
+    tag.endsWith("(max)")
+  );
+}
+
+/** Bit columns render as a checkbox toggle (values are booleans on the wire). */
+export function isBit(col: GridColumn): boolean {
+  return col.type_tag.toLowerCase() === "bit";
+}
+
+/** Date-only columns get the native date picker — the backend emits strict
+ *  ISO `YYYY-MM-DD` for them, so seeding and commit are lossless. Datetime
+ *  family keeps the text editor (space-separated wire format; a native
+ *  datetime-local input would silently truncate seconds/milliseconds). */
+export function isDateOnly(col: GridColumn): boolean {
+  return col.type_tag.toLowerCase() === "date";
+}
+
 /** Draft text for one cell: the current value without the NULL ghost. */
 function draftFor(doc: GridDoc, token: string | null, colIndex: number): string {
   if (token === null) return "";
@@ -202,6 +231,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   // Table-tab context menu (Stage D): null = closed. Only offered when the
   // target has identity columns and is not read-only — nothing else to toggle.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  // Long-value modal editor (Stage D): null = closed. Seeded from the cell's
+  // current value when a long-text column starts editing instead of the
+  // inline overlay.
+  const [longText, setLongText] = useState<{ rowToken: string; colIndex: number; text: string } | null>(
+    null,
+  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
@@ -238,12 +273,32 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       const fresh = docAt(docKey(connectionId, nodeId));
       if (fresh === undefined || fresh.meta === null) return;
       if (!columnEditable(fresh.meta, colIndex, identityAllowed)) return;
+      // Long-form columns edit in a modal textarea — no inline draft.
+      const col = fresh.meta.columns[colIndex];
+      if (col !== undefined && isLongText(col)) {
+        setDocUiState(connectionId, nodeId, { selectedCell: { rowToken, colIndex }, draftText: null });
+        setLongText({ rowToken, colIndex, text: draftFor(fresh, rowToken, colIndex) });
+        return;
+      }
       setDocUiState(connectionId, nodeId, {
         selectedCell: { rowToken, colIndex },
         draftText: draftFor(fresh, rowToken, colIndex),
       });
     },
     [connectionId, nodeId, identityAllowed],
+  );
+
+  /** Write one committed value into the edit buffer — insert rows go through
+   *  setInsertCell, loaded rows through setCellEdit (stack semantics). */
+  const applyEdit = useCallback(
+    (token: string, colIndex: number, value: unknown): void => {
+      if (token.startsWith(INSERT_TOKEN_PREFIX)) {
+        setInsertCell(connectionId, nodeId, Number(token.slice(INSERT_TOKEN_PREFIX.length)), colIndex, value);
+      } else {
+        setCellEdit(connectionId, nodeId, token, colIndex, value);
+      }
+    },
+    [connectionId, nodeId],
   );
 
   /** Commit the draft to the selected cell. Race-free: reads FRESH state and
@@ -261,20 +316,44 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       setDocUiState(connectionId, nodeId, { draftText: null });
       return;
     }
-    const value = commitValue(fresh.draftText, col);
-    if (sel.rowToken.startsWith(INSERT_TOKEN_PREFIX)) {
-      setInsertCell(
-        connectionId,
-        nodeId,
-        Number(sel.rowToken.slice(INSERT_TOKEN_PREFIX.length)),
-        sel.colIndex,
-        value,
-      );
-    } else {
-      setCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex, value);
-    }
+    applyEdit(sel.rowToken, sel.colIndex, commitValue(fresh.draftText, col));
     setDocUiState(connectionId, nodeId, { draftText: null });
-  }, [connectionId, nodeId, identityAllowed]);
+  }, [connectionId, nodeId, identityAllowed, applyEdit]);
+
+  /** Explicit NULL (Stage D): the editor overlay's NULL button on nullable
+   *  columns writes a real null without needing to clear text first. Same
+   *  race-free fresh-state reads as commitDraft. */
+  const commitNull = useCallback((): void => {
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined || fresh.meta === null) return;
+    const sel = fresh.selectedCell;
+    if (sel === null) return;
+    const col = fresh.meta.columns[sel.colIndex];
+    if (col === undefined || !columnEditable(fresh.meta, sel.colIndex, identityAllowed)) {
+      setDocUiState(connectionId, nodeId, { draftText: null });
+      return;
+    }
+    applyEdit(sel.rowToken, sel.colIndex, null);
+    setDocUiState(connectionId, nodeId, { draftText: null });
+  }, [connectionId, nodeId, identityAllowed, applyEdit]);
+
+  /** Commit/cancel the long-value modal editor. Empty text on a nullable
+   *  column follows the same empty→NULL convention as the inline editors. */
+  const commitLongText = useCallback((): void => {
+    if (longText === null) return;
+    const fresh = docAt(docKey(connectionId, nodeId));
+    const col = fresh?.meta?.columns[longText.colIndex];
+    if (fresh === undefined || fresh.meta === null || col === undefined) {
+      setLongText(null);
+      return;
+    }
+    applyEdit(longText.rowToken, longText.colIndex, commitValue(longText.text, col));
+    setLongText(null);
+  }, [longText, connectionId, nodeId, applyEdit]);
+
+  const cancelLongText = useCallback((): void => {
+    setLongText(null);
+  }, []);
 
   /** Cancel the draft (Escape). The subsequent blur sees a null draft and no-ops. */
   const cancelDraft = useCallback((): void => {
@@ -376,6 +455,16 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         }
         return;
       }
+      // The long-value modal owns the keyboard while it is open. Its textarea
+      // stops propagation anyway — this backstop closes on Escape if focus ever
+      // lands outside it (e.g. after clicking a non-focusable area of the card).
+      if (longText !== null) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setLongText(null);
+        }
+        return;
+      }
       const fresh = docAt(docKey(connectionId, nodeId));
       if (fresh === undefined || fresh.meta === null) return;
       // While editing the input owns the keys (it stops propagation); this is
@@ -431,7 +520,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
       }
     },
-    [connectionId, nodeId, selectCell, startEdit, ctxMenu],
+    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText],
   );
 
   // --- render -------------------------------------------------------------------------
@@ -461,6 +550,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const pending = hasPendingChanges(doc);
   const sel = doc.selectedCell;
 
+  // Heading for the long-value modal editor (Stage D): column name + type,
+  // degrading to a generic label if schema drift removed the column.
+  let longTextHeading: string = t.grid.editValue;
+  if (longText !== null) {
+    const ltCol = meta.columns[longText.colIndex];
+    if (ltCol !== undefined) longTextHeading = `${ltCol.name} (${ltCol.type_tag})`;
+  }
+
   /** Click selects; clicking the already-selected cell starts editing. Reads
    *  FRESH state (the closure's `sel` can be stale) and ignores clicks inside
    *  its own overlay — those bubble up from the input and must not re-seed the
@@ -475,7 +572,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     if (same) startEdit(token, ci);
   };
 
-  /** The inline editor overlay for the cell being edited. Enter commits,
+  /** Inline text editor (default for most column types). Enter commits,
    *  Escape cancels, blur commits — all race-free via fresh-state reads. */
   const draftInput = (): ReactNode => (
     <input
@@ -497,6 +594,82 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     />
   );
 
+  /** Bit editor (Stage D): a checkbox that commits its boolean immediately on
+   *  toggle — values are booleans on the wire, so no text round-trip. Escape
+   *  cancels; a focus blurs away without toggling simply closes the editor. */
+  const bitEditor = (token: string, ci: number): ReactNode => (
+    <input
+      type="checkbox"
+      className="nv-grid-cell-input nv-grid-bit-input"
+      autoFocus
+      checked={doc.draftText === "true" || doc.draftText === "1"}
+      onChange={(ev) => {
+        applyEdit(token, ci, ev.target.checked);
+        setDocUiState(connectionId, nodeId, { draftText: null });
+      }}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          cancelDraft();
+        }
+      }}
+      onBlur={() => setDocUiState(connectionId, nodeId, { draftText: null })}
+    />
+  );
+
+  /** Date editor (Stage D): the native picker. The backend emits strict ISO
+   *  `YYYY-MM-DD`, so seeding and committing are lossless. A COMPLETE date on
+   *  change commits immediately (picker UX); partial typing just updates the
+   *  draft; Enter/blur commit whatever is there under the empty→NULL rule. */
+  const dateEditor = (token: string, ci: number): ReactNode => (
+    <input
+      type="date"
+      className="nv-grid-cell-input nv-grid-date-input"
+      autoFocus
+      value={doc.draftText ?? ""}
+      onChange={(ev) => {
+        const v = ev.target.value;
+        setDocUiState(connectionId, nodeId, { draftText: v });
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+          applyEdit(token, ci, v);
+          setDocUiState(connectionId, nodeId, { draftText: null });
+        }
+      }}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          commitDraft();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          cancelDraft();
+        }
+      }}
+      onBlur={() => commitDraft()}
+    />
+  );
+
+  /** The editor overlay for the cell being edited: type-aware editor plus an
+   *  explicit NULL button on nullable columns. The wrapper stops click
+   *  propagation so clicks inside it never re-seed the draft or re-trigger
+   *  the select-then-edit click cycle after an immediate commit. */
+  const draftEditor = (token: string, ci: number): ReactNode => {
+    const col = meta.columns[ci];
+    if (col === undefined) return null; // schema drift — caller guards, belt-and-braces
+    const editor = isBit(col) ? bitEditor(token, ci) : isDateOnly(col) ? dateEditor(token, ci) : draftInput();
+    return (
+      <div className="nv-grid-edit-overlay" onClick={(ev) => ev.stopPropagation()}>
+        {editor}
+        {col.nullable && (
+          <button type="button" className="nv-grid-null-btn" title={t.grid.setNull} onClick={commitNull}>
+            {t.editor.nullValue}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   /** One cell of an existing row: NULL ghost, numeric alignment, dirty and
    *  selected states, or the edit overlay. */
   const existingCell = (token: string, row: unknown[], ci: number): ReactNode => {
@@ -517,7 +690,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         onDoubleClick={() => startEdit(token, ci)}
       >
         {editing
-          ? draftInput()
+          ? draftEditor(token, ci)
           : display.isNull
             ? <span className="nv-null">{t.editor.nullValue}</span>
             : display.text}
@@ -545,7 +718,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         onClick={() => handleCellClick(token, ci)}
         onDoubleClick={() => startEdit(token, ci)}
       >
-        {editing ? draftInput() : display.text}
+        {editing ? draftEditor(token, ci) : display.text}
       </div>
     );
   };
@@ -681,6 +854,44 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             </button>
           </div>
         </>
+      )}
+      {longText !== null && (
+        // Long-value modal editor (Stage D): textarea for long-form columns.
+        // Scrim click and Escape cancel; Save or Ctrl+Enter commits.
+        <div className="nv-overlay nv-modal-overlay" onClick={cancelLongText}>
+          <div
+            className="nv-modal-card nv-grid-text-card"
+            role="dialog"
+            aria-label={t.grid.editValue}
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="nv-grid-text-head">{longTextHeading}</div>
+            <textarea
+              className="nv-grid-text-area"
+              autoFocus
+              value={longText.text}
+              onChange={(ev) => setLongText({ ...longText, text: ev.target.value })}
+              onKeyDown={(ev) => {
+                ev.stopPropagation();
+                if (ev.key === "Escape") {
+                  ev.preventDefault();
+                  cancelLongText();
+                } else if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+                  ev.preventDefault();
+                  commitLongText();
+                }
+              }}
+            />
+            <div className="nv-grid-text-actions">
+              <button type="button" className="nv-btn" onClick={cancelLongText}>
+                {t.editor.cancel}
+              </button>
+              <button type="button" className="nv-btn primary" onClick={commitLongText}>
+                {t.grid.save}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

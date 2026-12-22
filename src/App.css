@@ -2325,6 +2325,84 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   position: relative; /* anchor for the cell editor overlay */
 }
 
+/* Type-aware editor overlay (M4 Stage D): fills the cell as a flex row —
+   [editor][NULL button]. The base .nv-grid-cell-input rule is absolute; inside
+   this wrapper the flex layout governs instead. */
+.nv-grid-edit-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.nv-grid-edit-overlay > .nv-grid-cell-input {
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Bit editor: intrinsic checkbox size, not stretched across the cell. */
+.nv-grid-bit-input {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  align-self: center;
+  margin-left: 6px;
+}
+
+/* Explicit NULL button on nullable columns (M4 Stage D). */
+.nv-grid-null-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  border: none;
+  background: transparent;
+  color: var(--nv-text-muted);
+  font-size: 10px;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
+.nv-grid-null-btn:hover {
+  color: var(--nv-accent);
+}
+
+/* Long-value modal editor (M4 Stage D): textarea dialog for long-form columns.
+   Reuses .nv-overlay/.nv-modal-card chrome; this card is narrower than the
+   Settings modal because it edits one value, not a form. */
+.nv-grid-text-card {
+  width: 640px;
+}
+
+.nv-grid-text-head {
+  padding: 12px 16px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--nv-border);
+}
+
+.nv-grid-text-area {
+  flex: 1 1 auto;
+  min-height: 240px;
+  margin: 12px 16px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: 6px;
+  background: var(--nv-editor-bg);
+  color: var(--nv-text);
+  font: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.nv-grid-text-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
 /* Identity-column header glyph (M4 Stage D) — hash marker, distinct from the
    key glyph so PK and identity columns never look alike. */
 .nv-grid-th-identity {

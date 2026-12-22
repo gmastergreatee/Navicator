@@ -7,8 +7,11 @@
  * blur commit, revert-to-original pops the edit, bit coercion, empty→NULL on
  * nullable cells, keyboard navigation (arrows), Delete row-mark toggle,
  * Ctrl+Z undo, insert rows (add/edit/remove), save enable/disable + committed
- * buffer clear + reload, and scroll-past-page fetching. The api module is
- * fully mocked; the gridStore is reset per test.
+ * buffer clear + reload, and scroll-past-page fetching. Stage D2 adds the
+ * type-aware editor contract: classification helpers, bit checkbox toggling,
+ * native date picker seeding/commit, the long-value modal dialog, and the
+ * explicit NULL button. The api module is fully mocked; the gridStore is
+ * reset per test.
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -33,7 +36,7 @@ vi.mock("../api", () => ({
 
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
 import { en as t } from "../i18n/en";
-import CrudGrid from "./CrudGrid";
+import CrudGrid, { isBit, isDateOnly, isLongText } from "./CrudGrid";
 import { docKey, GRID_PAGE_SIZE, gridStore, resetGridStore } from "./gridStore";
 import { ROW_HEIGHT } from "./ResultGrid";
 
@@ -305,17 +308,40 @@ describe("selection and editing", () => {
     expect(cell.textContent).toBe("alice");
   });
 
-  it("bit columns coerce typed strings to booleans", async () => {
+  it("bit columns render a checkbox and commit booleans on toggle", async () => {
     const m = meta({ columns: [column("id", { identity: true }), column("flag", { type_tag: "bit" })] });
     const view = await renderLoaded([[1, true]], m);
     fireEvent.doubleClick(cellAt(view, 0, 1));
-    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
-    expect(input.value).toBe("true"); // draft seeds from the rendered value
-    fireEvent.change(input, { target: { value: "0" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    const box = view.container.querySelector(".nv-grid-bit-input") as HTMLInputElement;
+    expect(box.type).toBe("checkbox");
+    expect(box.checked).toBe(true); // seeds from the boolean value
 
+    // Toggle commits false immediately — no Enter needed (picker-style UX).
+    fireEvent.click(box);
     expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: true, stack: [false] });
     expect(cellAt(view, 0, 1).textContent).toBe("false");
+    expect(cellAt(view, 0, 1).className).toContain("dirty");
+
+    // Toggle back to the original pops the stack — not dirty again.
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const box2 = view.container.querySelector(".nv-grid-bit-input") as HTMLInputElement;
+    expect(box2.checked).toBe(false);
+    fireEvent.click(box2);
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: true, stack: [] });
+    expect(cellAt(view, 0, 1).className).not.toContain("dirty");
+  });
+
+  it("bit editor Escape cancels without touching the buffer", async () => {
+    const m = meta({ columns: [column("id", { identity: true }), column("flag", { type_tag: "bit" })] });
+    const view = await renderLoaded([[1, false]], m);
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const box = view.container.querySelector(".nv-grid-bit-input") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(docState().draftText).toBeNull();
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined(); // no edit recorded
+    expect(view.container.querySelector(".nv-grid-bit-input")).toBeNull(); // overlay closed
   });
 
   it("empty text on a nullable column commits NULL", async () => {
@@ -442,6 +468,281 @@ describe("keyboard navigation", () => {
     fireEvent.doubleClick(cellAt(view, 0, 1)); // editing starts on (row 0, col 1)
     fireEvent.keyDown(gridOf(view), { key: "ArrowDown" }); // would move selection — guard drops it
     expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 }); // unchanged
+  });
+});
+
+// --- type-aware editors (M4 Stage D2) ------------------------------------------------
+
+describe("editor classification helpers", () => {
+  it("isLongText covers LOBs, every (max) variant and structured types", () => {
+    expect(isLongText(column("a", { type_tag: "text" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "ntext" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "xml" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "json" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "varchar(max)" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "nvarchar(max)" }))).toBe(true);
+    expect(isLongText(column("a", { type_tag: "TEXT" }))).toBe(true); // case-insensitive
+    expect(isLongText(column("a", { type_tag: "varchar(50)" }))).toBe(false);
+    expect(isLongText(column("a", { type_tag: "int" }))).toBe(false);
+    expect(isLongText(column("a", { type_tag: "datetime2(7)" }))).toBe(false);
+  });
+
+  it("isBit matches only bit, case-insensitively", () => {
+    expect(isBit(column("a", { type_tag: "bit" }))).toBe(true);
+    expect(isBit(column("a", { type_tag: "BIT" }))).toBe(true);
+    expect(isBit(column("a", { type_tag: "int" }))).toBe(false);
+    expect(isBit(column("a", { type_tag: "tinyint" }))).toBe(false);
+  });
+
+  it("isDateOnly matches only date — the datetime family stays text", () => {
+    expect(isDateOnly(column("a", { type_tag: "date" }))).toBe(true);
+    expect(isDateOnly(column("a", { type_tag: "DATE" }))).toBe(true);
+    expect(isDateOnly(column("a", { type_tag: "datetime" }))).toBe(false);
+    expect(isDateOnly(column("a", { type_tag: "datetime2" }))).toBe(false);
+    expect(isDateOnly(column("a", { type_tag: "smalldatetime" }))).toBe(false);
+  });
+});
+
+describe("date editor", () => {
+  const dateMeta = (): GridMeta =>
+    meta({ columns: [column("id", { identity: true }), column("day", { type_tag: "date" })] });
+
+  it("renders a native date input seeded from the ISO value", async () => {
+    const view = await renderLoaded([[1, "2024-05-01"]], dateMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-date-input") as HTMLInputElement;
+    expect(input.type).toBe("date");
+    expect(input.value).toBe("2024-05-01"); // lossless seeding (backend emits strict ISO)
+  });
+
+  it("a complete date commits immediately on change", async () => {
+    const view = await renderLoaded([[1, "2024-05-01"]], dateMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-date-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2024-06-15" } });
+
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "2024-05-01",
+      stack: ["2024-06-15"],
+    });
+    expect(docState().draftText).toBeNull(); // picker UX: committed, overlay closed
+    expect(cellAt(view, 0, 1).textContent).toBe("2024-06-15");
+    expect(cellAt(view, 0, 1).className).toContain("dirty");
+  });
+
+  it("a partial date does not commit prematurely", async () => {
+    const view = await renderLoaded([[1, "2024-05-01"]], dateMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-date-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2024-06" } }); // incomplete — no commit yet
+
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined();
+    expect(docState().draftText).not.toBeNull(); // still editing (Enter/blur commits later)
+  });
+
+  it("empty date + Enter on a nullable column commits NULL", async () => {
+    const view = await renderLoaded([[1, "2024-05-01"]], dateMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-date-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "2024-05-01", stack: [null] });
+    expect(cellAt(view, 0, 1).querySelector(".nv-null")).not.toBeNull();
+  });
+});
+
+describe("long-value modal editor", () => {
+  const longMeta = (): GridMeta =>
+    meta({ columns: [column("id", { identity: true }), column("doc", { type_tag: "text" })] });
+
+  /** The dialog's own buttons (the toolbar also has a Save — scope to the card). */
+  function dialogButtons(view: ReturnType<typeof render>): { save: HTMLElement; cancel: HTMLElement } {
+    const card = view.container.querySelector(".nv-modal-card");
+    expect(card).not.toBeNull();
+    const all = Array.from((card as HTMLElement).querySelectorAll("button"));
+    const save = all.find((b) => b.textContent === t.grid.save)!;
+    const cancel = all.find((b) => b.textContent === t.editor.cancel)!;
+    return { save, cancel };
+  }
+
+  it("double-click opens the modal seeded from the current value, no inline input", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+
+    expect(view.container.querySelector(".nv-grid-cell-input")).toBeNull(); // no inline overlay
+    expect(docState().draftText).toBeNull();
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    expect(area.value).toBe("hello world");
+  });
+
+  it("the modal respects the read-only gate", async () => {
+    const ro = await renderLoaded([[1, "hello world"]], {
+      ...longMeta(),
+      read_only_reason: "views are read-only",
+    });
+    fireEvent.doubleClick(cellAt(ro, 0, 1));
+    expect(ro.container.querySelector(".nv-modal-card")).toBeNull();
+  });
+
+  it("the modal respects the computed-column gate", async () => {
+    const comp = await renderLoaded(
+      [[1, "hello world"]],
+      meta({ columns: [column("id", { identity: true }), column("doc", { type_tag: "text", computed: true })] }),
+    );
+    fireEvent.doubleClick(cellAt(comp, 0, 1));
+    expect(comp.container.querySelector(".nv-modal-card")).toBeNull();
+  });
+
+  it("Save commits the typed text and closes the dialog", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "updated body" } });
+
+    fireEvent.click(dialogButtons(view).save);
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "hello world",
+      stack: ["updated body"],
+    });
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull(); // closed
+    expect(cellAt(view, 0, 1).textContent).toBe("updated body");
+    expect(cellAt(view, 0, 1).className).toContain("dirty");
+  });
+
+  it("empty text + Save on a nullable column commits NULL", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "" } });
+
+    fireEvent.click(dialogButtons(view).save);
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "hello world", stack: [null] });
+    expect(cellAt(view, 0, 1).querySelector(".nv-null")).not.toBeNull();
+  });
+
+  it("Escape cancels without touching the buffer", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "discarded" } });
+
+    fireEvent.keyDown(area, { key: "Escape" });
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull();
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined(); // nothing committed
+  });
+
+  it("scrim click cancels; clicks inside the card do not", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+
+    // Clicking the card body must NOT close (stopPropagation).
+    fireEvent.click(view.container.querySelector(".nv-modal-card")!);
+    expect(view.container.querySelector(".nv-modal-card")).not.toBeNull();
+
+    // Clicking the scrim cancels.
+    fireEvent.click(view.container.querySelector(".nv-modal-overlay")!);
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull();
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined();
+  });
+
+  it("the Cancel button discards", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "discarded" } });
+
+    fireEvent.click(dialogButtons(view).cancel);
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull();
+    expect(docState().edits.get(tokenOf(1))).toBeUndefined();
+  });
+
+  it("Ctrl+Enter commits", async () => {
+    const view = await renderLoaded([[1, "hello world"]], longMeta());
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: "via keyboard" } });
+
+    fireEvent.keyDown(area, { key: "Enter", ctrlKey: true });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "hello world",
+      stack: ["via keyboard"],
+    });
+    expect(view.container.querySelector(".nv-modal-card")).toBeNull();
+  });
+
+  it("the dialog works on insert rows too (value lands in the insert cells)", async () => {
+    const view = await renderLoaded(ROWS, longMeta());
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    fireEvent.doubleClick(cellAt(view, 2, 1));
+
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    expect(area.value).toBe(""); // untouched insert cell seeds empty
+    fireEvent.change(area, { target: { value: "new row body" } });
+    fireEvent.click(dialogButtons(view).save);
+
+    expect(docState().inserts[0]).toEqual({ 1: "new row body" });
+    expect(cellAt(view, 2, 1).textContent).toBe("new row body");
+  });
+});
+
+describe("explicit NULL button", () => {
+  it("applies null on a nullable column and marks the cell dirty", async () => {
+    const view = await renderLoaded([[1, "alice"]]); // name is nullable
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const nullBtn = view.container.querySelector(".nv-grid-null-btn")!;
+    expect(nullBtn).not.toBeNull();
+
+    fireEvent.click(nullBtn);
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: [null] });
+    expect(docState().draftText).toBeNull(); // overlay closed after commit
+    const cell = cellAt(view, 0, 1);
+    expect(cell.querySelector(".nv-null")).not.toBeNull(); // NULL ghost renders
+    expect(cell.className).toContain("dirty");
+  });
+
+  it("is absent on non-nullable columns", async () => {
+    const m = meta({
+      columns: [
+        column("id", { identity: true, nullable: false }),
+        column("name", { type_tag: "varchar", nullable: false }),
+      ],
+    });
+    const view = await renderLoaded([[1, "alice"]], m);
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    expect(view.container.querySelector(".nv-grid-cell-input")).not.toBeNull(); // inline editor opens
+    expect(view.container.querySelector(".nv-grid-null-btn")).toBeNull();
+  });
+
+  it("NULL on an insert cell stores null in the insert row", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    fireEvent.doubleClick(cellAt(view, 2, 1));
+    const nullBtn = view.container.querySelector(".nv-grid-null-btn")!;
+    expect(nullBtn).not.toBeNull();
+
+    fireEvent.click(nullBtn);
+    expect(docState().inserts[0]).toEqual({ 1: null });
+  });
+});
+
+describe("numeric precision", () => {
+  it("full-precision decimal strings survive editing verbatim (no float round-trip)", async () => {
+    const m = meta({
+      columns: [column("id", { identity: true }), column("amount", { type_tag: "decimal(38,10)" })],
+    });
+    const view = await renderLoaded([[1, "12345678901234567890.1234567890"]], m);
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input.value).toBe("12345678901234567890.1234567890"); // seeded verbatim
+
+    fireEvent.change(input, { target: { value: "98765432109876543210.9876543210" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "12345678901234567890.1234567890",
+      stack: ["98765432109876543210.9876543210"], // exact string, every digit intact
+    });
   });
 });
 
