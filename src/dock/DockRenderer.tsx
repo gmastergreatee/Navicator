@@ -32,7 +32,7 @@ import {
   panelTypeCollection,
   typeTitle,
 } from "./layout";
-import { dockActivate, dockClose, dockDrop, dockFloat, dockResize, dockRetype } from "./dockStore";
+import { dockActivate, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype } from "./dockStore";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
@@ -312,6 +312,7 @@ function PanelHost({
         <TypeSelect panelId={panelId} current={panel.type} layout={layout} />
         <span className="nv-panel-title">{panel.title}</span>
         <span className="nv-panel-actions">
+          {docked && <MirrorHandle panelId={panelId} />}
           <button
             type="button"
             className="nv-icon-btn nv-panel-float"
@@ -348,6 +349,48 @@ function PanelHost({
         </div>
       )}
     </section>
+  );
+}
+
+/** Stage E — the Blender split→mirror gesture: drag this handle outward and
+ *  the panel splits into a MIRROR of the same live window (same type/title,
+ *  independent view state) on the dominant edge of the drag. Docked panels
+ *  only — the engine's splitMirror needs a docked source. */
+function MirrorHandle({ panelId }: { panelId: string }) {
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return; // below threshold
+      cleanup();
+      const edge =
+        Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "bottom" : "top";
+      dockMirrorFrom(panelId, edge);
+    };
+    const onUp = () => cleanup();
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+  return (
+    <button
+      type="button"
+      className="nv-icon-btn nv-mirror-handle"
+      title={t.dock.mirror}
+      aria-label={t.dock.mirror}
+      onPointerDown={onPointerDown}
+    >
+      <Icon name="split" />
+    </button>
   );
 }
 

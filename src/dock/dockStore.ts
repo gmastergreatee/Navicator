@@ -124,6 +124,17 @@ export function dockMirror(panelId: string, edge: "top" | "bottom" | "left" | "r
   dockStore.setLayout(splitMirror(dockStore.getState().layout, panelId, edge, newId));
 }
 
+/** Stage E: mirror via the Blender gesture (drag a panel's handle outward).
+ *  Generates a unique mirror id and delegates to the engine — the mirror is
+ *  the SAME live window (same type/title), a new instance with independent
+ *  view state (the renderer keys instances by id). */
+let mirrorSeq = 0;
+export function dockMirrorFrom(panelId: string, edge: "top" | "bottom" | "left" | "right"): void {
+  dockStore.setLayout(
+    splitMirror(dockStore.getState().layout, panelId, edge, `mirror:${panelId}:${++mirrorSeq}`),
+  );
+}
+
 /** The expanded edge size the edge toggle restores (fraction of the split). */
 export const EDGE_OPEN_SIZE = 0.24;
 

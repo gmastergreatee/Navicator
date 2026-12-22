@@ -161,6 +161,7 @@ export const en = {
     floating: "Floating panels",
     empty: "No panel",
     type: "Window type",
+    mirror: "Split into mirror",
   },
   tree: {
     title: "Schema",

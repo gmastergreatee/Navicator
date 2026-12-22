@@ -575,3 +575,85 @@ describe("DockRenderer type dropdown (Stage D)", () => {
     expect(Array.from(select.options).map((o) => o.value)).toContain("Connections, Query Editor");
   });
 });
+
+describe("DockRenderer split mirror (Stage E)", () => {
+  function pairLayout(): DockLayout {
+    return {
+      root: split("s1", [group("g1", ["a"]), group("g2", ["b"])], [0.5, 0.5]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+  }
+
+  /** Drag the mirror handle: pointerdown, then window pointermove/up. */
+  function dragMirror(handle: Element, dx: number, dy: number): void {
+    act(() => {
+      fireEvent.pointerDown(handle, { clientX: 100, clientY: 100, pointerId: 7 });
+      fireEvent(window, new PointerEvent("pointermove", { clientX: 100 + dx, clientY: 100 + dy }));
+      fireEvent(window, new PointerEvent("pointerup", {}));
+    });
+  }
+
+  it("docked panels carry the mirror handle; floating panels do not", () => {
+    dockStore.setLayout(
+      { root: group("g1", ["b"]), floating: ["a"], panels: { a: panel("a"), b: panel("b") } },
+      false,
+    );
+    const view = renderDock();
+    expect(
+      view.container.querySelector('.nv-panel[data-panel-id="b"] .nv-mirror-handle'),
+    ).not.toBeNull();
+    expect(
+      view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle'),
+    ).toBeNull();
+  });
+
+  it("dragging the handle outward splits into a same-type mirror", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const handle = view.container
+      .querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle')!;
+
+    dragMirror(handle, 80, 0); // right-dominant
+
+    const layout = dockStore.getState().layout;
+    const mirrorId = Object.keys(layout.panels).find((id) => id.startsWith("mirror:"));
+    expect(mirrorId).toBeDefined();
+    expect(layout.panels[mirrorId!].type).toBe("queryEditor"); // same live window
+    expect(layout.panels[mirrorId!].title).toBe("a");
+    // A new split exists holding the mirror beside the original.
+    const root = layout.root!;
+    expect(root.kind).toBe("split");
+    const all = JSON.stringify(root);
+    expect(all).toContain(mirrorId);
+  });
+
+  it("a drag below the threshold creates no mirror", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const handle = view.container
+      .querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle')!;
+
+    dragMirror(handle, 5, 3); // below 12px
+
+    expect(Object.keys(dockStore.getState().layout.panels)).toEqual(["a", "b"]);
+  });
+
+  it("the mirror is an independent instance: close it, original stays", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const handle = view.container
+      .querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle')!;
+    dragMirror(handle, 0, 80); // bottom-dominant
+
+    const layout = dockStore.getState().layout;
+    const mirrorId = Object.keys(layout.panels).find((id) => id.startsWith("mirror:"))!;
+    act(() => {
+      dockStore.setLayout(closePanel(dockStore.getState().layout, mirrorId));
+    });
+    const after = dockStore.getState().layout;
+    expect(after.panels[mirrorId]).toBeUndefined();
+    expect(after.panels["a"]).toBeDefined();
+    expect(after.panels["b"]).toBeDefined();
+  });
+});

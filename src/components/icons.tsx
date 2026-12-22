@@ -31,6 +31,7 @@ export type IconName =
   | "minus"
   | "square"
   | "restore"
+  | "split"
   // M2: schema browser kinds + tree/node actions
   | "table"
   | "view"
@@ -165,6 +166,14 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect width="8" height="14" x="8" y="8" rx="2" />
       <path d="M16 12V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h4" />
+    </>
+  ),
+  // M5 Stage E: split-into-mirror gesture
+  split: (
+    <>
+      <rect width="7" height="16" x="3" y="4" rx="1.5" />
+      <rect width="7" height="16" x="14" y="4" rx="1.5" />
+      <path d="M12 9v6" />
     </>
   ),
   // --- M2: schema browser kind icons ---------------------------------------
