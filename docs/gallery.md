@@ -87,3 +87,12 @@ footer counts the selection and the commit button pluralizes ("Save 2
 changes"). Committing saves only the checked subset and leaves unchecked edits
 in the buffer. Conflicts surface Retry / Force in the banner instead of a
 modal storm.
+
+<img src="screenshots/m4-grid-sort.png" alt="Grid sort, filter and paging" width="720">
+
+**Sort, filter & paging** — clicking a column header cycles
+none → ascending → descending with a server-side reload (the active sort shows
+an amber header tint and ▲/▼ glyph); the filter box narrows the loaded rows
+client-side, case-insensitive; the pager shows "Rows 1–5 of 5" with prev/next
+and a jump-to-row field. View → Go to Row… / Filter Grid… (or the command
+palette) focus those controls directly.
