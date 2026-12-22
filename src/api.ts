@@ -476,10 +476,57 @@ export async function queryPage(
   return invoke<ResultPage>("query_page", { resultId, offset, limit });
 }
 
-/** Export one stored result set as RFC 4180 CSV to `path`; returns rows
- *  written. The path comes from the frontend save dialog (Stage D). */
-export async function resultExportCsv(resultId: string, path: string): Promise<number> {
-  return invoke<number>("result_export_csv", { resultId, path });
+// --- M7: CSV export options (mirrors editor/csv.rs CsvOptions) --------------
+
+/** Output encoding for the CSV writer (wire mirror of `CsvEncoding`). */
+export type CsvEncoding = "utf8" | "win1252";
+
+/** Line terminator style (wire mirror of `LineEnding`). */
+export type CsvLineEnding = "crlf" | "lf";
+
+/** Date re-shaping for temporal-looking strings (wire mirror of `DateFormat`). */
+export type CsvDateFormat = "iso" | "dmy_slash" | "dmy_dash";
+
+/** Full CSV export configuration. Every field has a backend default, so the
+ *  dialog always sends a complete object — never rely on serde defaults. */
+export interface CsvOptions {
+  /** Single-character field delimiter, `,` by default. */
+  delimiter: string;
+  /** Single-character quote character, `"` by default. */
+  quote: string;
+  /** Write the header row from column metadata. */
+  header: boolean;
+  /** Text written for NULL cells (empty string by default). */
+  null_repr: string;
+  /** Output encoding. */
+  encoding: CsvEncoding;
+  /** Line terminator. */
+  line_ending: CsvLineEnding;
+  /** Date layout for temporal-looking fields. */
+  date_format: CsvDateFormat;
+}
+
+/** RFC 4180 defaults — what the backend writes when opts is omitted. */
+export function defaultCsvOptions(): CsvOptions {
+  return {
+    delimiter: ",",
+    quote: '"',
+    header: true,
+    null_repr: "",
+    encoding: "utf8",
+    line_ending: "crlf",
+    date_format: "iso",
+  };
+}
+
+/** Export one stored result set as CSV to `path` under `opts`; returns rows
+ *  written. The path comes from the frontend save dialog (M3 Stage D). */
+export async function resultExportCsv(
+  resultId: string,
+  path: string,
+  opts: CsvOptions,
+): Promise<number> {
+  return invoke<number>("result_export_csv", { resultId, path, opts });
 }
 
 /** Autocomplete metadata: databases when `database` is null, otherwise that

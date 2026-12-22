@@ -1223,6 +1223,26 @@ html[data-motion="off"] *::after {
   color: var(--nv-text-muted);
 }
 
+/* M7 Stage C: CSV export options dialog — compact centered card with three
+   fieldsets and a slide-out footer (house modal chrome). */
+
+.export-overlay {
+  align-items: center;
+  justify-content: center;
+}
+
+.export-dialog-card {
+  width: 480px;
+  padding: 18px 20px;
+  gap: 12px;
+}
+
+.export-dialog-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .nv-result-grid {
   flex: 1 1 auto;
   min-height: 0;

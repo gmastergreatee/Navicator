@@ -5,8 +5,9 @@
  * numbered across the whole run and the first is auto-selected when a run
  * completes (Navicat behavior); while running the pane stays on Messages with
  * a running line; run-level errors and discarded sessions surface there; an
- * empty finished run shows "No messages."; CSV export goes save dialog →
- * resultExportCsv with success/cancel/rejection handling. hasRunContent gates
+ * empty finished run shows "No messages."; CSV export goes options dialog →
+ * save dialog → resultExportCsv with edited options, plus export-all for
+ * multi-set runs; cancel/failure paths surface cleanly. hasRunContent gates
  * visibility: running, outcomes or error.
  */
 
@@ -15,9 +16,13 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resultExportCsvMock = vi.hoisted(() => vi.fn());
-vi.mock("../api", () => ({
-  resultExportCsv: (...a: unknown[]) => resultExportCsvMock(...a),
-}));
+vi.mock("../api", async () => {
+  const actual = await vi.importActual<typeof import("../api")>("../api");
+  return {
+    ...actual,
+    resultExportCsv: (...a: unknown[]) => resultExportCsvMock(...a),
+  };
+});
 
 const saveMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -32,6 +37,7 @@ vi.mock("./ResultGrid", () => ({
 }));
 
 import ResultsPane, { hasRunContent } from "./ResultsPane";
+import { __resetLastOptions } from "./ExportDialog";
 import { resetRuns, runs } from "./runs";
 import type { RunState } from "./runs";
 import type { BatchOutcome, ConnectionSummary } from "../api";
@@ -252,21 +258,50 @@ describe("result tabs", () => {
 });
 
 describe("CSV export", () => {
-  async function mountWithResult() {
-    seed({ generation: 1, outcomes: [outcome(0, { row_count: 3, result_ids: ["r1"] })] });
+  async function mountWithResults(count: number) {
+    seed({
+      generation: 1,
+      outcomes: Array.from({ length: count }, (_, i) =>
+        outcome(i, { row_count: 3, result_ids: [`r${i + 1}`] }),
+      ),
+    });
     const view = render(<ResultsPane connection={CONNECTION} />);
     await waitFor(() => expect(view.container.querySelector(".nv-export-btn")).not.toBeNull());
     return view;
   }
 
+  /** Click the export button, then confirm the options dialog. */
+  async function confirmExport(view: ReturnType<typeof render>, all = false) {
+    fireEvent.click(
+      view.container.querySelectorAll(".nv-export-btn")[all ? 1 : 0]!,
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector(".export-overlay")).not.toBeNull(),
+    );
+    fireEvent.click(view.container.querySelector(".export-overlay .nv-btn.primary")!);
+    await waitFor(() =>
+      expect(view.container.querySelector(".export-overlay")).toBeNull(),
+    );
+  }
+
+  beforeEach(__resetLastOptions);
+
   it("exports through the save dialog and reports the row count", async () => {
     saveMock.mockResolvedValue("C:\\out\\result-1.csv");
     resultExportCsvMock.mockResolvedValue(3);
-    const view = await mountWithResult();
+    const view = await mountWithResults(1);
 
-    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await confirmExport(view);
     await waitFor(() =>
-      expect(resultExportCsvMock).toHaveBeenCalledWith("r1", "C:\\out\\result-1.csv"),
+      expect(resultExportCsvMock).toHaveBeenCalledWith("r1", "C:\\out\\result-1.csv", {
+        delimiter: ",",
+        quote: '"',
+        header: true,
+        null_repr: "",
+        encoding: "utf8",
+        line_ending: "crlf",
+        date_format: "iso",
+      }),
     );
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
@@ -275,21 +310,64 @@ describe("CSV export", () => {
     );
   });
 
+  it("flows edited options through to the backend", async () => {
+    saveMock.mockResolvedValue("C:\\out\\result-1.csv");
+    resultExportCsvMock.mockResolvedValue(3);
+    const view = await mountWithResults(1);
+
+    fireEvent.click(view.container.querySelectorAll(".nv-export-btn")[0]!);
+    await waitFor(() =>
+      expect(view.container.querySelector(".export-overlay")).not.toBeNull(),
+    );
+    fireEvent.change(view.container.querySelector(".export-overlay input")!, {
+      target: { value: ";" },
+    });
+    fireEvent.click(view.container.querySelector(".export-overlay .nv-btn.primary")!);
+
+    await waitFor(() =>
+      expect(resultExportCsvMock).toHaveBeenCalledWith("r1", "C:\\out\\result-1.csv", {
+        delimiter: ";",
+        quote: '"',
+        header: true,
+        null_repr: "",
+        encoding: "utf8",
+        line_ending: "crlf",
+        date_format: "iso",
+      }),
+    );
+  });
+
+  it("cancelling the options dialog exports nothing", async () => {
+    const view = await mountWithResults(1);
+
+    fireEvent.click(view.container.querySelectorAll(".nv-export-btn")[0]!);
+    await waitFor(() =>
+      expect(view.container.querySelector(".export-overlay")).not.toBeNull(),
+    );
+    fireEvent.click(
+      view.container.querySelector(".export-overlay .nv-slide-foot .nv-btn:not(.primary)")!,
+    );
+
+    await flush();
+    expect(view.container.querySelector(".export-overlay")).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(resultExportCsvMock).not.toHaveBeenCalled();
+  });
+
   it("does nothing when the save dialog is cancelled", async () => {
     saveMock.mockResolvedValue(null);
-    const view = await mountWithResult();
+    const view = await mountWithResults(1);
 
-    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
-    await flush();
+    await confirmExport(view);
     expect(resultExportCsvMock).not.toHaveBeenCalled();
     expect(view.container.querySelector(".nv-export-status")).toBeNull();
   });
 
   it("surfaces a dialog failure", async () => {
     saveMock.mockRejectedValue(new Error("dialog blew up"));
-    const view = await mountWithResult();
+    const view = await mountWithResults(1);
 
-    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await confirmExport(view);
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe("dialog blew up"),
     );
@@ -298,12 +376,39 @@ describe("CSV export", () => {
   it("surfaces an export command failure", async () => {
     saveMock.mockResolvedValue("C:\\out\\result-1.csv");
     resultExportCsvMock.mockRejectedValue(new Error("disk full"));
-    const view = await mountWithResult();
+    const view = await mountWithResults(1);
 
-    fireEvent.click(view.container.querySelector(".nv-export-btn")!);
+    await confirmExport(view);
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe("disk full"),
     );
+  });
+
+  it("export all writes one result-N.csv sibling per result set", async () => {
+    saveMock.mockResolvedValue("C:\\out\\report.csv");
+    resultExportCsvMock.mockResolvedValue(3);
+    const view = await mountWithResults(3);
+
+    await confirmExport(view, true);
+    await waitFor(() => expect(resultExportCsvMock).toHaveBeenCalledTimes(3));
+    expect(resultExportCsvMock.mock.calls.map((c) => c[1])).toEqual([
+      "C:\\out\\result-1.csv",
+      "C:\\out\\result-2.csv",
+      "C:\\out\\result-3.csv",
+    ]);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
+        t.editor.exportAllDone.replace("{n}", "3").replace("{r}", "9"),
+      ),
+    );
+  });
+
+  it("offers export all only for multi-set runs", async () => {
+    const single = await mountWithResults(1);
+    expect(single.container.querySelectorAll(".nv-export-btn")).toHaveLength(1);
+    cleanup();
+    const multi = await mountWithResults(2);
+    expect(multi.container.querySelectorAll(".nv-export-btn")).toHaveLength(2);
   });
 });
 

@@ -2,15 +2,17 @@
  * Results pane (M3 Stage D): one Messages tab plus one tab per result set
  * ("Result 1", "Result 2", … — batch order, Navicat-style). The Messages tab
  * synthesizes SQL echoes + status lines from the run outcomes; each result
- * tab hosts the virtualized grid and a CSV export button that goes through
- * the native save dialog (tauri-plugin-dialog) into api.resultExportCsv.
+ * tab hosts the virtualized grid, a per-set CSV export (M7 Stage C: options
+ * dialog → save dialog → api.resultExportCsv) and, for multi-set runs, an
+ * "export all" action that writes one file per result set.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import type { ConnectionSummary } from "../api";
+import type { ConnectionSummary, CsvOptions } from "../api";
 import { resultExportCsv } from "../api";
 import { en as t } from "../i18n/en";
+import ExportDialog from "./ExportDialog";
 import ResultGrid from "./ResultGrid";
 import {
   buildMessages,
@@ -21,6 +23,12 @@ import {
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** Directory part of a native path (both separators tolerated). */
+function dirOf(path: string): string {
+  const i = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return i < 0 ? "" : path.slice(0, i + 1);
 }
 
 /** True when the pane has anything to show (run in flight or finished). */
@@ -35,6 +43,13 @@ export default function ResultsPane({ connection }: { connection: ConnectionSumm
   const tabs = resultTabsFor(st.outcomes);
   const [active, setActive] = useState<string>("messages");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // Non-null while the export options dialog is open: which result ids to
+  // export (one = single-set export, many = export all) + the save dialog's
+  // suggested file name.
+  const [exportQueue, setExportQueue] = useState<{
+    resultIds: string[];
+    defaultName: string;
+  } | null>(null);
 
   // Navicat selects the first result tab when a run finishes; with no result
   // sets it stays on Messages. Fires once per COMPLETED generation — the
@@ -49,22 +64,45 @@ export default function ResultsPane({ connection }: { connection: ConnectionSumm
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.generation, st.running, tabs.length]);
 
-  const exportCsv = async (resultId: string, number: number): Promise<void> => {
+  /** Options dialog confirmed → save dialog → export each queued result set.
+   *  A single export keeps the chosen path verbatim; export-all derives
+   *  `result-N.csv` siblings in the chosen file's directory. */
+  const runExport = async (
+    queue: string[],
+    opts: CsvOptions,
+    defaultName: string,
+  ): Promise<void> => {
     setExportStatus(null);
     let path: string | null;
     try {
-      path = await save({ defaultPath: `result-${number}.csv` });
+      path = await save({ defaultPath: defaultName });
     } catch (e) {
       setExportStatus(errText(e));
       return;
     }
     if (path === null) return; // dialog cancelled
+
+    const targets =
+      queue.length === 1
+        ? queue.map((resultId) => ({ resultId, path }))
+        : queue.map((resultId, i) => ({ resultId, path: `${dirOf(path)}result-${i + 1}.csv` }));
+
+    let rows = 0;
     try {
-      const rows = await resultExportCsv(resultId, path);
-      setExportStatus(t.editor.exportedRows.replace("{n}", String(rows)));
+      for (const { resultId, path: p } of targets) {
+        rows += await resultExportCsv(resultId, p, opts);
+      }
     } catch (e) {
       setExportStatus(errText(e));
+      return;
     }
+    setExportStatus(
+      targets.length === 1
+        ? t.editor.exportedRows.replace("{n}", String(rows))
+        : t.editor.exportAllDone
+            .replace("{n}", String(targets.length))
+            .replace("{r}", String(rows)),
+    );
   };
 
   const messages = buildMessages(st.outcomes);
@@ -129,10 +167,29 @@ export default function ResultsPane({ connection }: { connection: ConnectionSumm
                   <button
                     type="button"
                     className="nv-export-btn"
-                    onClick={() => void exportCsv(tab.resultId, tab.number)}
+                    onClick={() =>
+                      setExportQueue({
+                        resultIds: [tab.resultId],
+                        defaultName: `result-${tab.number}.csv`,
+                      })
+                    }
                   >
                     {t.editor.exportCsv}
                   </button>
+                  {tabs.length > 1 && (
+                    <button
+                      type="button"
+                      className="nv-export-btn"
+                      onClick={() =>
+                        setExportQueue({
+                          resultIds: tabs.map((x) => x.resultId),
+                          defaultName: "result-1.csv",
+                        })
+                      }
+                    >
+                      {t.editor.exportAll}
+                    </button>
+                  )}
                   {exportStatus !== null && (
                     <span className="nv-export-status">{exportStatus}</span>
                   )}
@@ -143,6 +200,17 @@ export default function ResultsPane({ connection }: { connection: ConnectionSumm
           })()
         )}
       </div>
+
+      {exportQueue !== null && (
+        <ExportDialog
+          onCancel={() => setExportQueue(null)}
+          onSubmit={(opts) => {
+            const queue = exportQueue;
+            setExportQueue(null);
+            void runExport(queue.resultIds, opts, queue.defaultName);
+          }}
+        />
+      )}
     </div>
   );
 }
