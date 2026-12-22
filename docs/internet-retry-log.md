@@ -108,12 +108,12 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
 - Connectivity watcher (`aut_283fe415d001qKiEDDw7034DGU`) had already fired
   and been removed; no duplicate prompt to handle.
 
-## 2026-12-22 — Stage F push failed (offline)
+## 2026-12-22 — Stage F push failed (offline) — DONE
 
-- `git push Github master` after commit `e1de4bb` (M4 Stage F) failed twice:
-  `fatal: unable to access 'https://github.com/gmastergreatee/Navicator.git/':`
-  `Could not resolve host: github.com` — DNS-level outage, not auth.
-- Third attempt after `2cef76b` (MenuBar gating fix) + `6b93122` (gallery)
-  failed the same way. Local queue: `e1de4bb`, `7d8eef2`, `2cef76b`,
-  `6b93122`. Retry push when connectivity returns.
+- `git push Github master` after commit `e1de4bb` (M4 Stage F) failed three
+  times over ~3.5 hours: `Could not resolve host: github.com` — DNS-level
+  outage, not auth. Queue was `e1de4bb`, `7d8eef2`, `2cef76b`, `6b93122`,
+  `9cb9143`.
+- DONE 2026-12-22: connectivity restored; all five commits pushed in one
+  pass (`00aaa5d..9cb9143`). Watcher automation removed.
 
