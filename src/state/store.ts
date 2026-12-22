@@ -49,12 +49,16 @@ export interface AppState {
   settingsOpen: boolean;
   /** About dialog (Help menu). No exit phase in M1 — closes immediately. */
   aboutOpen: boolean;
+  /** M7 Stage D: CSV import wizard (Tools menu / palette). Two-phase close
+   *  like the manager/palette/settings overlays. */
+  importOpen: boolean;
   /** Exit phase of the overlays: while true, `open` stays true so the
    * element stays mounted and plays its exit animation; `closeX()` finishes
    * it. `openX()` clears the flag, cancelling an in-flight exit. */
   managerClosing: boolean;
   paletteClosing: boolean;
   settingsClosing: boolean;
+  importClosing: boolean;
   /** Per-connection test feedback, keyed by connection id. */
   testResults: Record<string, ConnectTest | string>;
   busy: boolean;
@@ -103,9 +107,11 @@ const initialState: AppState = {
   paletteOpen: false,
   settingsOpen: false,
   aboutOpen: false,
+  importOpen: false,
   managerClosing: false,
   paletteClosing: false,
   settingsClosing: false,
+  importClosing: false,
   testResults: {},
   busy: false,
   trees: {},
@@ -349,6 +355,22 @@ export function openAbout(): void {
 
 export function closeAbout(): void {
   store.set({ aboutOpen: false });
+}
+
+// --- M7 Stage D: CSV import wizard overlay -----------------------------------
+
+export function openImport(): void {
+  store.set({ importOpen: true, importClosing: false });
+}
+
+export function requestCloseImport(): void {
+  const s = store.getState();
+  if (!s.importOpen || s.importClosing) return;
+  store.set({ importClosing: true });
+}
+
+export function closeImport(): void {
+  store.set({ importOpen: false, importClosing: false });
 }
 
 // --- Sidebar collapse ---------------------------------------------------------

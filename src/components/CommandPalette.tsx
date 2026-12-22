@@ -17,6 +17,7 @@ import {
   useApp,
   openManager,
   openSettings,
+  openImport,
   requestClosePalette,
 } from "../state/store";
 import { BUILTIN_THEMES } from "../theme/builtin";
@@ -84,6 +85,18 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         run: () => openSettings(),
       },
     );
+
+    if (state.selectedConnectionId !== null) {
+      // M7 Stage D: CSV import needs a selected connection (Tools → Import
+      // CSV is gated the same way).
+      list.push({
+        key: "cmd-import-csv",
+        section: "commands",
+        label: t.palette.importCsv,
+        icon: "table",
+        run: () => openImport(),
+      });
+    }
 
     if (editorActive !== null) {
       // M3 Stage F editor commands — the registry guarantees an instance, but

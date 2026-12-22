@@ -15,6 +15,7 @@ import {
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
+  requestCloseImport,
   startSystemWatch,
   useApp,
 } from "./state/store";
@@ -57,6 +58,7 @@ export default function App() {
         requestCloseManager();
         requestClosePalette();
         requestCloseSettings();
+        requestCloseImport();
         closeAbout();
       }
     }

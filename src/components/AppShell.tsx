@@ -27,6 +27,7 @@ import {
   closeManager,
   closePalette,
   closeSettings,
+  closeImport,
   openPalette,
   selectActiveMode,
   selectConnection,
@@ -54,6 +55,7 @@ import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
 import AboutDialog from "./AboutDialog";
+import ImportWizard from "../editor/ImportWizard";
 import DockRenderer from "../dock/DockRenderer";
 import {
   flushDockSession,
@@ -276,6 +278,7 @@ export default function AppShell() {
       {state.paletteOpen && <CommandPalette onClose={closePalette} />}
       {state.settingsOpen && <SettingsPanel onClose={closeSettings} />}
       {state.aboutOpen && <AboutDialog onClose={closeAbout} />}
+      {state.importOpen && selected && <ImportWizard connection={selected} onClose={closeImport} />}
     </div>
   );
 }

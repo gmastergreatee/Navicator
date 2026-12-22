@@ -81,6 +81,8 @@ export interface MenuActions {
   gridFilter: () => void;
   // M5 Stage F — persist the live dock arrangement into the active mode.
   saveArrangement: () => void;
+  // M7 Stage D — open the CSV import wizard (connection-gated by buildMenu).
+  importCsv: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -215,6 +217,10 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
         { id: "tools.sep2", role: "separator" },
         { id: "tools.test", label: t.menu.testConnection, enabled: hasSelection, run: actions.testSelected },
         { id: "tools.delete", label: t.menu.deleteConnection, enabled: hasSelection, run: actions.deleteSelected },
+        { id: "tools.sep3", role: "separator" },
+        // M7 Stage D: CSV import needs a selected connection (the wizard
+        // imports into a table on that connection).
+        { id: "tools.importCsv", label: t.menu.importCsv, enabled: hasSelection, run: actions.importCsv },
       ],
     },
     {

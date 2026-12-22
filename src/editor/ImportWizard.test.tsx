@@ -1,0 +1,420 @@
+// @vitest-environment jsdom
+/**
+ * CSV import wizard contract (src/editor/ImportWizard.tsx): the three steps
+ * (File -> Mapping -> Run), the table enumeration chain (root -> database ->
+ * schema -> tables) with selected-node preselection, preview on file pick and
+ * on every option change, case-insensitive header auto-mapping, the mapping
+ * gate (no mapped columns -> Next disabled), execute with the mapping array,
+ * progress filtered by connection id, cancel via the first event's import_id
+ * (rejection = already done), report + open-table, preview/run error surfacing
+ * with retry, scrim close, and unmount cancelling an in-flight import.
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import ImportWizard, { __resetLastOptions } from "./ImportWizard";
+import { defaultImportOptions, type ConnectionSummary, type ImportProgress } from "../api";
+import { en as t } from "../i18n/en";
+
+const mocks = vi.hoisted(() => ({
+  useApp: vi.fn(),
+  requestCloseImport: vi.fn(),
+  browseCatalog: vi.fn(),
+  importPreview: vi.fn(),
+  importExecute: vi.fn(),
+  importCancel: vi.fn(),
+  open: vi.fn(),
+  listen: vi.fn(),
+  openGridTab: vi.fn(),
+}));
+
+vi.mock("../state/store", () => ({
+  useApp: () => mocks.useApp(),
+  requestCloseImport: mocks.requestCloseImport,
+}));
+
+vi.mock("../api", async () => {
+  const actual = await vi.importActual<typeof import("../api")>("../api");
+  return {
+    ...actual,
+    browseCatalog: mocks.browseCatalog,
+    importPreview: mocks.importPreview,
+    importExecute: mocks.importExecute,
+    importCancel: mocks.importCancel,
+  };
+});
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("./workspace", () => ({ openGridTab: mocks.openGridTab }));
+
+const CONNECTION = {
+  id: "conn1",
+  name: "c",
+  engine: "mssql",
+  host: "h",
+  port: 1433,
+  database: "TestDb",
+  user: "u",
+  auth_mode: "sql",
+  tls: false,
+  color: null,
+  note: null,
+  has_password: false,
+  created_at: 0,
+  updated_at: 0,
+  config: {},
+} as unknown as ConnectionSummary;
+
+const DB = { id: "database:TestDb", kind: "database", label: "TestDb", has_children: true, meta: {} };
+const SCH = { id: "schema:TestDb:dbo", kind: "schema", label: "dbo", has_children: true, meta: {} };
+const TBL = { id: "table:TestDb:dbo:Orders", kind: "table", label: "Orders", has_children: true, meta: {} };
+const COLS = [
+  { id: "column:TestDb:dbo:Orders:Id", kind: "column", label: "Id", has_children: false, meta: { type: "Int" } },
+  { id: "column:TestDb:dbo:Orders:Name", kind: "column", label: "Name", has_children: false, meta: { type: "Nvarchar" } },
+];
+
+const PREVIEW = {
+  delimiter: ",",
+  header: ["id", "NAME"],
+  columns: [
+    { index: 0, name: "id", guess: "int" },
+    { index: 1, name: "NAME", guess: "string" },
+  ],
+  rows: [
+    [1, "a"],
+    [2, "b"],
+  ],
+  data_rows: 2,
+};
+
+const REPORT = {
+  inserted: 2,
+  failed: 0,
+  batches_committed: 1,
+  batches_failed: 0,
+  cancelled: false,
+  elapsed_ms: 42,
+  errors: [],
+};
+
+const onClose = vi.fn();
+
+function mount() {
+  return render(<ImportWizard connection={CONNECTION} onClose={onClose} />);
+}
+
+const overlay = (view: ReturnType<typeof mount>) => view.container.querySelector(".import-overlay")!;
+
+function btn(view: ReturnType<typeof mount>, label: string): HTMLButtonElement | undefined {
+  return [...view.container.querySelectorAll<HTMLButtonElement>(".import-overlay button")].find(
+    (b) => b.textContent === label,
+  );
+}
+
+/** The last progress callback handed to listen() (null when none). */
+let progressCb: ((ev: { payload: ImportProgress }) => void) | null = null;
+
+beforeEach(() => {
+  __resetLastOptions();
+  onClose.mockReset();
+  mocks.requestCloseImport.mockReset();
+  mocks.useApp.mockReturnValue({ importClosing: false, selectedNode: null });
+  mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+    if (parent === "") return [DB];
+    if (parent === DB.id) return [SCH];
+    if (parent === SCH.id) return [TBL];
+    if (parent === TBL.id) return COLS;
+    return [];
+  });
+  mocks.importPreview.mockResolvedValue(structuredClone(PREVIEW));
+  mocks.importExecute.mockResolvedValue(structuredClone(REPORT));
+  mocks.importCancel.mockResolvedValue(undefined);
+  mocks.open.mockResolvedValue("C:\\data\\in.csv");
+  progressCb = null;
+  mocks.listen.mockImplementation(async (_name: string, cb: (ev: { payload: ImportProgress }) => void) => {
+    progressCb = cb;
+    return vi.fn();
+  });
+  mocks.openGridTab.mockReset();
+});
+
+afterEach(cleanup);
+
+/** Walk the wizard to the mapping step with a picked file + preview. */
+async function toMapping(view: ReturnType<typeof mount>) {
+  fireEvent.click(btn(view, t.import.selectFile)!);
+  await waitFor(() => expect(overlay(view).querySelector(".import-preview-grid")).not.toBeNull());
+  const sel = overlay(view).querySelector<HTMLSelectElement>(
+    'select[aria-label="' + t.import.targetTable + '"]',
+  )!;
+  fireEvent.change(sel, { target: { value: TBL.id } });
+  await waitFor(() => expect(btn(view, t.import.next)!.disabled).toBe(false));
+  fireEvent.click(btn(view, t.import.next)!);
+  await waitFor(() =>
+    expect(overlay(view).querySelector(".import-mapping-table")).not.toBeNull(),
+  );
+}
+
+/** Walk the wizard to the run step (mapping auto-applied). */
+async function toRun(view: ReturnType<typeof mount>) {
+  await toMapping(view);
+  fireEvent.click(btn(view, t.import.next)!);
+  await waitFor(() => expect(btn(view, t.import.run)).not.toBeUndefined());
+}
+
+describe("step 1: file", () => {
+  it("enumerates target tables and renders the picker", async () => {
+    const view = mount();
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel).not.toBeNull();
+      expect([...sel!.options].some((o) => o.value === TBL.id)).toBe(true);
+    });
+  });
+
+  it("preselects the selected tree node when it is a table", async () => {
+    mocks.useApp.mockReturnValue({
+      importClosing: false,
+      selectedNode: { ...TBL, label: "Orders" },
+    });
+    const view = mount();
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel?.value).toBe(TBL.id);
+    });
+  });
+
+  it("table enumeration error offers the Load tables retry", async () => {
+    mocks.browseCatalog.mockRejectedValue(new Error("no session"));
+    const view = mount();
+    await waitFor(() => expect(btn(view, t.import.loadTables)).not.toBeUndefined());
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB];
+      if (parent === DB.id) return [SCH];
+      if (parent === SCH.id) return [TBL];
+      if (parent === TBL.id) return COLS;
+      return [];
+    });
+    fireEvent.click(btn(view, t.import.loadTables)!);
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel?.value).toBe("");
+    });
+  });
+
+  it("picking a file previews with the default options", async () => {
+    const view = mount();
+    await waitFor(() =>
+      expect(
+        overlay(view).querySelector('select[aria-label="' + t.import.targetTable + '"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(1));
+    expect(mocks.importPreview).toHaveBeenCalledWith("C:\\data\\in.csv", defaultImportOptions());
+    expect(overlay(view).querySelector(".import-preview-grid td")).not.toBeNull();
+    expect(overlay(view).textContent).toContain(t.import.dataRows.replace("{n}", "2"));
+  });
+
+  it("preview error surfaces and the file button flips to Change file", async () => {
+    mocks.importPreview.mockRejectedValue(new Error("bad csv"));
+    const view = mount();
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(overlay(view).textContent).toContain("bad csv"));
+    expect(btn(view, t.import.changeFile)).not.toBeUndefined();
+  });
+
+  it("changing an option re-previews with the new options", async () => {
+    const view = mount();
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(1));
+    const delim = overlay(view).querySelector<HTMLSelectElement>(
+      'select[aria-label="' + t.import.delimiter + '"]',
+    )!;
+    fireEvent.change(delim, { target: { value: ";" } });
+    await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(2));
+    expect(mocks.importPreview.mock.calls[1][1]).toMatchObject({ delimiter: ";" });
+  });
+
+  it("header-only file shows the empty-preview note", async () => {
+    mocks.importPreview.mockResolvedValue({ ...structuredClone(PREVIEW), rows: [], data_rows: 0 });
+    const view = mount();
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(overlay(view).textContent).toContain(t.import.previewEmpty));
+  });
+
+  it("Next stays disabled until file + target + preview exist", async () => {
+    const view = mount();
+    await waitFor(() => expect(btn(view, t.import.next)).not.toBeUndefined());
+    expect(btn(view, t.import.next)!.disabled).toBe(true);
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(1));
+    expect(btn(view, t.import.next)!.disabled).toBe(true); // no target yet
+    const sel = overlay(view).querySelector<HTMLSelectElement>(
+      'select[aria-label="' + t.import.targetTable + '"]',
+    )!;
+    fireEvent.change(sel, { target: { value: TBL.id } });
+    await waitFor(() => expect(btn(view, t.import.next)!.disabled).toBe(false));
+  });
+});
+
+describe("step 2: mapping", () => {
+  it("auto-maps case-insensitively and previews the first mapped insert", async () => {
+    const view = mount();
+    await toMapping(view);
+    const selects = [...overlay(view).querySelectorAll<HTMLSelectElement>(".import-mapping-table select")];
+    expect(selects.map((s) => s.value)).toEqual(["Id", "Name"]);
+    expect(overlay(view).textContent).toContain("Id=1");
+    expect(overlay(view).textContent).toContain('Name="a"');
+  });
+
+  it("skip clears a mapping and disables Next when nothing is mapped", async () => {
+    const view = mount();
+    await toMapping(view);
+    const selects = [...overlay(view).querySelectorAll<HTMLSelectElement>(".import-mapping-table select")];
+    fireEvent.change(selects[0], { target: { value: "" } });
+    fireEvent.change(selects[1], { target: { value: "" } });
+    await waitFor(() => expect(btn(view, t.import.next)!.disabled).toBe(true));
+  });
+
+  it("Back returns to the file step", async () => {
+    const view = mount();
+    await toMapping(view);
+    fireEvent.click(btn(view, t.import.back)!);
+    await waitFor(() =>
+      expect(overlay(view).querySelector(".import-preview-grid")).not.toBeNull(),
+    );
+  });
+});
+
+describe("step 3: run", () => {
+  it("executes with the mapping array and shows the report", async () => {
+    const view = mount();
+    await toRun(view);
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(mocks.importExecute).toHaveBeenCalledTimes(1));
+    expect(mocks.importExecute).toHaveBeenCalledWith("conn1", TBL.id, "C:\\data\\in.csv", defaultImportOptions(), [
+      { csv_index: 0, column: "Id" },
+      { csv_index: 1, column: "Name" },
+    ]);
+    await waitFor(() =>
+      expect(overlay(view).textContent).toContain("2 inserted"),
+    );
+    expect(btn(view, t.import.openTable)).not.toBeUndefined();
+  });
+
+  it("progress updates only for this connection", async () => {
+    const view = mount();
+    await toRun(view);
+    mocks.importExecute.mockReturnValue(new Promise(() => {})); // keep the run open
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(progressCb).not.toBeNull());
+    progressCb!({
+      payload: {
+        import_id: "imp-1",
+        connection_id: "other",
+        rows_done: 5,
+        total_rows: 10,
+        batch: 1,
+        elapsed_ms: 10,
+        eta_ms: 10,
+      },
+    });
+    expect(overlay(view).textContent).toContain(t.import.running);
+    progressCb!({
+      payload: {
+        import_id: "imp-1",
+        connection_id: "conn1",
+        rows_done: 5,
+        total_rows: 10,
+        batch: 1,
+        elapsed_ms: 10,
+        eta_ms: 2000,
+      },
+    });
+    await waitFor(() => expect(overlay(view).textContent).toContain("5 / 10"));
+  });
+
+  it("cancel signals the first event's import id; rejection is swallowed", async () => {
+    const view = mount();
+    await toRun(view);
+    mocks.importExecute.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(progressCb).not.toBeNull());
+    progressCb!({
+      payload: {
+        import_id: "imp-9",
+        connection_id: "conn1",
+        rows_done: 1,
+        total_rows: 10,
+        batch: 1,
+        elapsed_ms: 1,
+        eta_ms: 1,
+      },
+    });
+    mocks.importCancel.mockRejectedValueOnce(new Error("already done"));
+    fireEvent.click(btn(view, t.import.cancelImport)!);
+    await waitFor(() => expect(mocks.importCancel).toHaveBeenCalledWith("imp-9"));
+  });
+
+  it("run failure surfaces with a Retry button", async () => {
+    const view = mount();
+    await toRun(view);
+    mocks.importExecute.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(overlay(view).textContent).toContain("boom"));
+    expect(btn(view, t.import.retry)).not.toBeUndefined();
+    fireEvent.click(btn(view, t.import.retry)!);
+    await waitFor(() => expect(mocks.importExecute).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(overlay(view).textContent).toContain("2 inserted"));
+  });
+
+  it("open table opens the grid tab and closes the wizard", async () => {
+    const view = mount();
+    await toRun(view);
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(btn(view, t.import.openTable)).not.toBeUndefined());
+    fireEvent.click(btn(view, t.import.openTable)!);
+    expect(mocks.openGridTab).toHaveBeenCalledWith("conn1", TBL.id, "Orders");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("overlay chrome", () => {
+  it("scrim click and Cancel request the closing phase", async () => {
+    const view = mount();
+    fireEvent.click(overlay(view));
+    expect(mocks.requestCloseImport).toHaveBeenCalledTimes(1);
+    fireEvent.click(btn(view, t.import.cancel)!);
+    expect(mocks.requestCloseImport).toHaveBeenCalledTimes(2);
+  });
+
+  it("unmounting mid-run cancels the in-flight import", async () => {
+    const view = mount();
+    await toRun(view);
+    mocks.importExecute.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(progressCb).not.toBeNull());
+    progressCb!({
+      payload: {
+        import_id: "imp-7",
+        connection_id: "conn1",
+        rows_done: 1,
+        total_rows: 9,
+        batch: 1,
+        elapsed_ms: 1,
+        eta_ms: 1,
+      },
+    });
+    view.unmount();
+    await waitFor(() => expect(mocks.importCancel).toHaveBeenCalledWith("imp-7"));
+  });
+});

@@ -40,9 +40,11 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    importOpen: false,
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,
+    importClosing: false,
     testResults: {},
     busy: false,
     trees: {},
@@ -88,6 +90,8 @@ function spyActions(): MenuActions {
     gridFilter: vi.fn(),
     // M5 Stage F arrangement save.
     saveArrangement: vi.fn(),
+    // M7 Stage D CSV import wizard.
+    importCsv: vi.fn(),
   };
 }
 
@@ -416,6 +420,20 @@ describe("Tools menu", () => {
     find(sections, "tools.delete").run!();
     expect(actions.testSelected).toHaveBeenCalledTimes(1);
     expect(actions.deleteSelected).toHaveBeenCalledTimes(1);
+  });
+
+  it("Import CSV is enabled only when a connection is selected", () => {
+    // No selection -> disabled (the wizard imports into a table on the
+    // selected connection).
+    let sections = buildMenu(baseState({ selectedConnectionId: null }), actions, en);
+    expect(find(sections, "tools.importCsv").enabled).toBe(false);
+
+    // Selection -> enabled and wired.
+    sections = buildMenu(baseState({ selectedConnectionId: "c1" }), actions, en);
+    const cmd = find(sections, "tools.importCsv");
+    expect(cmd.enabled).toBe(true);
+    cmd.run!();
+    expect(actions.importCsv).toHaveBeenCalledTimes(1);
   });
 });
 

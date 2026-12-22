@@ -529,6 +529,124 @@ export async function resultExportCsv(
   return invoke<number>("result_export_csv", { resultId, path, opts });
 }
 
+// --- M7 Stage D: CSV import wire types (mirrors editor/importcsv.rs +
+//     commands.rs ImportColumnMap/ImportReport/ImportProgress) ---------------
+
+/** Import configuration. `delimiter: null` means "sniff"; every other field
+ *  mirrors the Rust `ImportOptions` defaults (see defaultImportOptions). */
+export interface ImportOptions {
+  /** Explicit field delimiter; null/omitted = auto-detect. */
+  delimiter: string | null;
+  /** Quote character (default `"`). */
+  quote: string;
+  /** File encoding. */
+  encoding: CsvEncoding;
+  /** Unquoted field text that means NULL (default empty string). */
+  null_repr: string;
+  /** Leading records consumed as header (default 1; 0 = no header). */
+  header_rows: number;
+  /** Rows per database chunk (default 5000). */
+  batch_size: number;
+  /** Stop at the first failing chunk (true) vs skip and continue (false). */
+  rollback_on_error: boolean;
+}
+
+/** RFC-default import configuration — mirrors `ImportOptions::default`. */
+export function defaultImportOptions(): ImportOptions {
+  return {
+    delimiter: null,
+    quote: '"',
+    encoding: "utf8",
+    null_repr: "",
+    header_rows: 1,
+    batch_size: 5000,
+    rollback_on_error: true,
+  };
+}
+
+/** One CSV column in the preview: 0-based file index, display name and the
+ *  guessed type (`int` | `decimal` | `float` | `bool` | `datetime` | `guid` |
+ *  `string`). */
+export interface PreviewColumn {
+  index: number;
+  name: string;
+  guess: string;
+}
+
+/** Step-1 payload: detected layout plus a sample of data rows. */
+export interface ImportPreview {
+  /** Delimiter actually used (sniffed when the request left it open). */
+  delimiter: string;
+  /** Header row texts, or null when `header_rows` is 0. */
+  header: string[] | null;
+  columns: PreviewColumn[];
+  /** Up to 50 data rows (post-header), JSON values. */
+  rows: unknown[][];
+  /** Total data-row count (records minus header rows). */
+  data_rows: number;
+}
+
+/** One CSV-column -> table-column mapping decision. Unmapped CSV columns are
+ *  simply absent; duplicate `csv_index` entries are superseded by their last
+ *  occurrence (backend rule). */
+export interface ImportColumnMap {
+  /** 0-based index of the CSV column in the file. */
+  csv_index: number;
+  /** Target table column name (validated by the engine on save). */
+  column: string;
+}
+
+/** Final report of one import run. */
+export interface ImportReport {
+  inserted: number;
+  failed: number;
+  batches_committed: number;
+  batches_failed: number;
+  /** True when a cancel stopped the run mid-file. */
+  cancelled: boolean;
+  elapsed_ms: number;
+  /** First few batch error texts (capped at 5). */
+  errors: string[];
+}
+
+/** Progress event ("import-progress"), emitted after each committed/failed
+ *  batch. The import id arrives with the FIRST event and enables
+ *  `importCancel`. */
+export interface ImportProgress {
+  import_id: string;
+  connection_id: string;
+  rows_done: number;
+  total_rows: number;
+  batch: number;
+  elapsed_ms: number;
+  eta_ms: number;
+}
+
+/** Read + decode + sniff + preview one CSV file. `opts.delimiter: null`
+ *  sniffs. Pure filesystem + parse: no database, no state. */
+export async function importPreview(path: string, opts: ImportOptions): Promise<ImportPreview> {
+  return invoke<ImportPreview>("import_preview", { path, opts });
+}
+
+/** Signal one in-flight import to cancel. Unknown/finished ids reject — treat
+ *  a rejection as "already done". */
+export async function importCancel(importId: string): Promise<void> {
+  await invoke<void>("import_cancel", { importId });
+}
+
+/** Execute the import: map every row onto the target node through `mapping`
+ *  and insert in chunks (one transaction per batch). Progress arrives via the
+ *  "import-progress" event; returns the final report. */
+export async function importExecute(
+  connectionId: string,
+  node: string,
+  path: string,
+  opts: ImportOptions,
+  mapping: ImportColumnMap[],
+): Promise<ImportReport> {
+  return invoke<ImportReport>("import_execute", { id: connectionId, node, path, opts, mapping });
+}
+
 /** Autocomplete metadata: databases when `database` is null, otherwise that
  *  database's schemas + objects + table/view columns. Runs on the pooled
  *  BROWSE session so completions never stall behind a long editor run. */

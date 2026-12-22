@@ -25,6 +25,7 @@ import { en as t } from "../i18n/en";
 import {
   deleteConnection,
   openAbout,
+  openImport,
   openManager,
   openPalette,
   openSettings,
@@ -147,6 +148,8 @@ export default function MenuBar() {
       // M5 Stage F — persist the live dock arrangement into the active mode
       // (View menu); reads through store.getState() so the memo never goes stale.
       saveArrangement: () => void saveArrangementToMode(selectActiveMode(store.getState()).id),
+      // M7 Stage D — CSV import wizard (Tools menu; connection-gated).
+      importCsv: () => openImport(),
     }),
     [selectedId],
   );

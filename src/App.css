@@ -1243,6 +1243,112 @@ html[data-motion="off"] *::after {
   font-weight: 600;
 }
 
+/* M7 Stage D: CSV import wizard — wide centered card, step indicator,
+   scrollable body, slide-out footer (same house chrome as the export dialog). */
+
+.import-overlay {
+  align-items: center;
+  justify-content: center;
+}
+
+.import-wizard-card {
+  width: 720px;
+  padding: 18px 20px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.import-wizard-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.import-steps {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.import-steps li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-border-strong);
+  color: var(--nv-text-muted);
+}
+
+.import-steps li[data-active] {
+  border-color: var(--nv-accent);
+  color: var(--nv-accent-text);
+  background: color-mix(in srgb, var(--nv-accent) 18%, transparent);
+}
+
+.import-steps li[data-done] {
+  color: var(--nv-text);
+}
+
+.import-wizard-card > fieldset {
+  overflow: auto;
+  min-height: 0;
+}
+
+.import-path {
+  font-family: var(--nv-font-editor);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.import-meta {
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.import-error {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--nv-danger, #e5484d);
+}
+
+.import-errors {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.import-preview-grid {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: 6px;
+}
+
+.import-preview-grid table,
+.import-mapping-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.import-preview-grid th,
+.import-preview-grid td,
+.import-mapping-table th,
+.import-mapping-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--nv-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.import-preview-grid th,
+.import-mapping-table th {
+  position: sticky;
+  top: 0;
+  background: var(--nv-bg-raised);
+}
+
 .nv-result-grid {
   flex: 1 1 auto;
   min-height: 0;
