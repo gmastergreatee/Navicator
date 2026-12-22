@@ -20,9 +20,11 @@
  *   position-based token within the load generation (saves clear/rebase
  *   buffers, so drift is acceptable).
  *
- * Save flow (Stage C minimal): build changes -> api.tableSave -> committed
- * clears the buffer and reloads page 0; conflicts keep the buffer and record
- * lastResult (full conflict UI — reload/retry/force banners — is Stage E).
+ * Save flow (Stage E): build changes -> api.tableSave -> committed removes
+ * the committed changes from the buffer (edits revert, delete marks clear,
+ * insert rows drop) and reloads page 0; conflicts keep the buffer and record
+ * lastResult. The review dialog can save a SUBSET — uncommitted changes stay
+ * in the buffer for the next save.
  */
 
 import { useSyncExternalStore } from "react";
@@ -434,27 +436,109 @@ export function setInsertCell(
   gridStore.patchDoc(key, { inserts });
 }
 
-/** Save all pending changes. Committed: buffer cleared + page 0 reloaded.
- *  Conflicts: buffer kept, lastResult recorded (Stage E builds the UI). A save
- *  in flight blocks overlapping saves; an empty change list is a no-op success
- *  (mirrors the backend contract — nothing dispatched). */
-export async function saveDoc(
+/** Find the loaded row token for one change's original pairs. Keyed tables:
+ *  rebuild the token from the key-column values (same shape as rowToken).
+ *  Heap tables: scan loaded rows for a full-column-equality match. Returns
+ *  null when no loaded row matches (schema drift). */
+function tokenForChange(doc: GridDoc, original: [string, unknown][]): string | null {
+  const meta = doc.meta;
+  if (meta === null) return null;
+  if (meta.key_columns.length > 0) {
+    const values = meta.key_columns.map((ci) => {
+      const col = meta.columns[ci];
+      const pair = col === undefined ? undefined : original.find(([n]) => n === col.name);
+      return pair === undefined ? null : pair[1];
+    });
+    return JSON.stringify(values);
+  }
+  for (const [offset, rows] of doc.pages) {
+    for (let ri = 0; ri < rows.length; ri += 1) {
+      const pairs = originalPairs(meta, rows[ri]);
+      if (
+        pairs.length === original.length &&
+        pairs.every(([n, v], i) => n === original[i][0] && v === original[i][1])
+      ) {
+        return rowToken(meta, offset, ri, rows[ri]);
+      }
+    }
+  }
+  return null;
+}
+
+/** Remove committed changes from the edit buffer: update cells revert to
+ *  original (stack emptied; tokens left with no dirty cell are dropped),
+ *  delete marks clear, insert rows drop. The buffer keeps everything that
+ *  was NOT committed. Insert changes map to doc.inserts in order — the
+ *  j-th insert change is doc.inserts[j]. */
+function applyCommittedChanges(key: string, changes: GridChange[]): void {
+  const doc = gridStore.getState().docs[key];
+  if (doc === undefined || doc.meta === null) return;
+  const meta = doc.meta;
+  const edits = new Map(doc.edits);
+  const deleted = new Set(doc.deleted);
+  const insertIndices = new Set<number>();
+  let insertPos = 0;
+  for (const change of changes) {
+    if (change.op === "insert") {
+      insertIndices.add(insertPos);
+      insertPos += 1;
+      continue;
+    }
+    const token = tokenForChange(doc, change.original);
+    if (token === null) continue; // schema drift — nothing loaded matches
+    if (change.op === "delete") {
+      deleted.delete(token);
+      edits.delete(token); // the row is gone — its edits are moot
+      continue;
+    }
+    // update: empty the stack of each committed cell (cell becomes clean)
+    const cells = edits.get(token);
+    if (cells === undefined) continue;
+    const nextCells = new Map(cells);
+    for (const [name] of change.changed) {
+      const ci = meta.columns.findIndex((c) => c.name === name);
+      if (ci === -1) continue; // column drifted away — leave as is
+      const edit = nextCells.get(ci);
+      if (edit === undefined) continue;
+      nextCells.set(ci, { original: edit.original, stack: [] });
+    }
+    // Drop the token once no dirty cell remains — keeps the buffer tidy and
+    // mirrors hasPendingChanges semantics (a clean cell is not pending).
+    let dirty = false;
+    for (const edit of nextCells.values()) {
+      if (isDirtyCell(edit)) {
+        dirty = true;
+        break;
+      }
+    }
+    if (dirty) edits.set(token, nextCells);
+    else edits.delete(token);
+  }
+  const inserts = doc.inserts.filter((_, i) => !insertIndices.has(i));
+  gridStore.patchDoc(key, { edits, deleted, inserts });
+}
+
+/** Save a set of changes (possibly a review-dialog subset) and clear the
+ *  committed ones from the buffer. Committed: committed changes leave the
+ *  buffer (edits revert, delete marks clear, insert rows drop), the
+ *  generation bumps and page 0 reloads. Conflicts: buffer kept, lastResult
+ *  recorded (Stage E builds the conflict UI). A save in flight blocks
+ *  overlapping saves. */
+export async function saveChanges(
   connectionId: string,
   nodeId: string,
-  force: boolean = false,
+  changes: GridChange[],
+  force: boolean,
 ): Promise<GridSaveResult | null> {
+  if (changes.length === 0) return null; // nothing checked — no dispatch
   const key = docKey(connectionId, nodeId);
-  const doc = gridStore.getState().docs[key];
-  if (doc === undefined || savingDocs.has(key)) return null;
-  const changes = buildChanges(doc);
-  if (changes.length === 0) return null; // nothing pending — no dispatch
-
+  if (savingDocs.has(key)) return null;
   savingDocs.add(key);
   gridStore.patchDoc(key, { saving: true, saveError: null });
   try {
     const result = await tableSave(connectionId, nodeId, changes, force);
     if (result.committed) {
-      // Clear the buffer and rebase: page 0 reloads under a fresh generation.
+      applyCommittedChanges(key, changes);
       // Read the CURRENT generation — a concurrent reload may have bumped it
       // while this save was in flight; basing the bump on a stale capture
       // would rewind it.
@@ -463,9 +547,6 @@ export async function saveDoc(
         saving: false,
         saveError: null,
         lastResult: result,
-        edits: new Map(),
-        deleted: new Set(),
-        inserts: [],
         generation: curGen + 1,
         selectedCell: null,
         draftText: null,
@@ -481,6 +562,18 @@ export async function saveDoc(
   } finally {
     savingDocs.delete(key);
   }
+}
+
+/** Save all pending changes: build the full change list and dispatch it. */
+export async function saveDoc(
+  connectionId: string,
+  nodeId: string,
+  force: boolean = false,
+): Promise<GridSaveResult | null> {
+  const key = docKey(connectionId, nodeId);
+  const doc = gridStore.getState().docs[key];
+  if (doc === undefined) return null;
+  return saveChanges(connectionId, nodeId, buildChanges(doc), force);
 }
 
 /** Explicit reload: bump generation (stale in-flight responses drop), clear

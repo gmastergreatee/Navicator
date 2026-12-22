@@ -8,8 +8,8 @@
  * unsaved edits.
  *
  * Stage C interaction model (Stage D adds type-aware editors + the identity
- * toggle + the spreadsheet focus model; Stage E adds diff review + conflict
- * UI):
+ * toggle + the spreadsheet focus model; Stage E adds the diff review dialog +
+ * the conflict reload/retry/force actions):
  * - Click selects a cell; double-click (or Enter/F2) starts an inline edit.
  * - Spreadsheet focus model (Stage D3): typing a printable character starts
  *   an edit seeded with that character (it replaces the cell content);
@@ -35,13 +35,14 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
-import type { GridColumn, GridMeta } from "../api";
+import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
 import { setGridIdentityEditing, useApp } from "../state/store";
 import { HEADER_HEIGHT, ROW_HEIGHT, cellDisplay, visibleRange } from "./ResultGrid";
 import {
   addInsertRow,
+  buildChanges,
   cellValue,
   coerceForColumn,
   docKey,
@@ -54,6 +55,7 @@ import {
   reloadDoc,
   removeInsertRow,
   rowToken,
+  saveChanges,
   saveDoc,
   setCellEdit,
   setDocUiState,
@@ -212,6 +214,35 @@ function commitValue(raw: string, col: GridColumn): unknown {
   return coerced;
 }
 
+/** One-line human description of a pending change for the review dialog
+ *  (Stage E): row keys render as their JSON token, old→new pairs show the
+ *  loaded value and the pending value. Exported for unit tests. */
+export function describeChange(change: GridChange, meta: GridMeta): string {
+  const fmt = (v: unknown): string => (v === null || v === undefined ? "NULL" : String(v));
+  const keyLabel = (original: [string, unknown][]): string => {
+    if (meta.key_columns.length === 0) return "?";
+    return JSON.stringify(
+      meta.key_columns.map((ci) => {
+        const col = meta.columns[ci];
+        const pair = col === undefined ? undefined : original.find(([n]) => n === col.name);
+        return pair === undefined ? null : pair[1];
+      }),
+    );
+  };
+  if (change.op === "delete") return `${t.grid.reviewDelete} ${keyLabel(change.original)}`;
+  if (change.op === "insert") {
+    if (change.cells.length === 0) return t.grid.reviewInsertDefaults;
+    return `${t.grid.reviewInsert}: ${change.cells.map(([n, v]) => `${n} = ${fmt(v)}`).join(", ")}`;
+  }
+  const detail = change.changed
+    .map(([n, v]) => {
+      const old = change.original.find(([name]) => name === n)?.[1];
+      return `${n}: ${fmt(old)} → ${fmt(v)}`;
+    })
+    .join(", ");
+  return `${t.grid.reviewUpdate} ${keyLabel(change.original)}: ${detail}`;
+}
+
 // --- component -------------------------------------------------------------------
 
 export interface CrudGridProps {
@@ -241,6 +272,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const [longText, setLongText] = useState<{ rowToken: string; colIndex: number; text: string } | null>(
     null,
   );
+  // Diff review dialog (Stage E): null = closed. `excluded` holds the change
+  // indices the user unchecked — those stay in the buffer for the next save.
+  const [review, setReview] = useState<{ excluded: Set<number> } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
@@ -368,8 +402,41 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   // --- toolbar actions --------------------------------------------------------------
 
+  /** Open the diff review dialog (Stage E): the Save button never dispatches
+   *  directly — the user reviews the pending changes first. */
   const onSave = useCallback((): void => {
-    void saveDoc(connectionId, nodeId);
+    setReview({ excluded: new Set() });
+  }, []);
+
+  /** Toggle one change's inclusion in the review dialog. */
+  const onToggleReviewChange = useCallback((index: number): void => {
+    setReview((prev) => {
+      if (prev === null) return prev;
+      const excluded = new Set(prev.excluded);
+      if (excluded.has(index)) excluded.delete(index);
+      else excluded.add(index);
+      return { excluded };
+    });
+  }, []);
+
+  /** Commit the checked changes (Stage E). The dialog closes; committed
+   *  changes leave the buffer, unchecked ones stay for the next save. */
+  const onReviewCommit = useCallback(
+    (checked: GridChange[]): void => {
+      setReview(null);
+      void saveChanges(connectionId, nodeId, checked, false);
+    },
+    [connectionId, nodeId],
+  );
+
+  /** Conflict follow-ups (Stage E): re-send the full buffer — Retry as-is,
+   *  Force with key-only WHERE conditions (overwrites conflicting rows). */
+  const onRetry = useCallback((): void => {
+    void saveDoc(connectionId, nodeId, false);
+  }, [connectionId, nodeId]);
+
+  const onForce = useCallback((): void => {
+    void saveDoc(connectionId, nodeId, true);
   }, [connectionId, nodeId]);
 
   const onReload = useCallback((): void => {
@@ -453,6 +520,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>): void => {
+      // The review dialog owns the keyboard while it is up.
+      if (review !== null) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setReview(null);
+        }
+        return;
+      }
       // The open context menu owns the keyboard while it is up.
       if (ctxMenu !== null) {
         if (e.key === "Escape") {
@@ -562,7 +637,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
       }
     },
-    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText],
+    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review],
   );
 
   // --- render -------------------------------------------------------------------------
@@ -776,8 +851,16 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         {doc.warning !== null && <span className="nv-crud-banner warn">{doc.warning}</span>}
         {doc.saveError !== null && <span className="nv-crud-banner warn">{doc.saveError}</span>}
         {doc.lastResult !== null && !doc.lastResult.committed && (
-          <span className="nv-crud-banner warn">
-            {t.grid.conflicts.replace("{n}", String(doc.lastResult.conflict_indices.length))}
+          <span className="nv-crud-conflict">
+            <span className="nv-crud-banner warn">
+              {t.grid.conflicts.replace("{n}", String(doc.lastResult.conflict_indices.length))}
+            </span>
+            <button type="button" className="nv-btn sm" title={t.grid.retryTitle} onClick={onRetry}>
+              {t.grid.retry}
+            </button>
+            <button type="button" className="nv-btn sm" title={t.grid.forceTitle} onClick={onForce}>
+              {t.grid.force}
+            </button>
           </span>
         )}
         <span className="nv-crud-spacer" />
@@ -935,6 +1018,53 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           </div>
         </div>
       )}
+      {review !== null &&
+        (() => {
+          // Diff review dialog (Stage E): one entry per pending change with a
+          // per-change toggle; Save commits the checked subset, unchecked
+          // changes stay in the buffer for the next save.
+          const changes = buildChanges(doc);
+          const checked = changes.filter((_, i) => !review.excluded.has(i));
+          return (
+            <div className="nv-overlay nv-modal-overlay" onClick={() => setReview(null)}>
+              <div
+                className="nv-modal-card nv-review-card"
+                role="dialog"
+                aria-label={t.grid.reviewTitle}
+                onClick={(ev) => ev.stopPropagation()}
+              >
+                <div className="nv-grid-text-head">
+                  {t.grid.reviewTitle} ({changes.length})
+                </div>
+                <div className="nv-review-list">
+                  {changes.map((change, i) => (
+                    <label key={i} className="nv-review-row">
+                      <input
+                        type="checkbox"
+                        checked={!review.excluded.has(i)}
+                        onChange={() => onToggleReviewChange(i)}
+                      />
+                      <span className="nv-review-text">{describeChange(change, meta)}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="nv-grid-text-actions">
+                  <button type="button" className="nv-btn" onClick={() => setReview(null)}>
+                    {t.editor.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    className="nv-btn primary"
+                    disabled={checked.length === 0}
+                    onClick={() => onReviewCommit(checked)}
+                  >
+                    {t.grid.reviewSave.replace("{n}", String(checked.length))}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </>
   );
 }

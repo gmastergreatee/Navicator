@@ -10,7 +10,9 @@
  * buffer clear + reload, and scroll-past-page fetching. Stage D2 adds the
  * type-aware editor contract: classification helpers, bit checkbox toggling,
  * native date picker seeding/commit, the long-value modal dialog, and the
- * explicit NULL button. The api module is fully mocked; the gridStore is
+ * explicit NULL button. Stage E adds the diff review dialog (per-change
+ * toggles, subset commit with partial buffer clearing) and the conflict
+ * retry/force actions. The api module is fully mocked; the gridStore is
  * reset per test.
  */
 
@@ -36,8 +38,8 @@ vi.mock("../api", () => ({
 
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
 import { en as t } from "../i18n/en";
-import CrudGrid, { isBit, isDateOnly, isLongText } from "./CrudGrid";
-import { docKey, GRID_PAGE_SIZE, gridStore, resetGridStore } from "./gridStore";
+import CrudGrid, { describeChange, isBit, isDateOnly, isLongText } from "./CrudGrid";
+import { docKey, GRID_PAGE_SIZE, gridStore, resetGridStore, saveChanges } from "./gridStore";
 import { ROW_HEIGHT } from "./ResultGrid";
 
 // --- fixtures -------------------------------------------------------------------
@@ -995,6 +997,14 @@ describe("insert rows", () => {
 // --- save flow ---------------------------------------------------------------------
 
 describe("save flow", () => {
+  /** Stage E: Save opens the review dialog — commit clicks its primary button. */
+  function commitReview(view: ReturnType<typeof render>): HTMLElement {
+    const btn = view.container.querySelector(".nv-review-card button.primary") as HTMLElement;
+    expect(btn).not.toBeNull();
+    fireEvent.click(btn);
+    return btn;
+  }
+
   it("save is disabled with nothing pending; an edit enables it and dispatches the update", async () => {
     const view = await renderLoaded();
     const saveBtn = buttonsByLabel(view, t.grid.save)[0] as HTMLButtonElement;
@@ -1008,6 +1018,7 @@ describe("save flow", () => {
     expect(saveBtn.disabled).toBe(false);
     mockSave.mockResolvedValue({ committed: true, conflict_indices: [], inserted_ids: [] });
     fireEvent.click(saveBtn);
+    commitReview(view);
 
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
     const call = mockSave.mock.calls[0];
@@ -1038,6 +1049,7 @@ describe("save flow", () => {
 
     mockSave.mockResolvedValue({ committed: false, conflict_indices: [0], inserted_ids: [] });
     fireEvent.click(buttonsByLabel(view, t.grid.save)[0]);
+    commitReview(view);
 
     await waitFor(() => {
       const banners = Array.from(view.container.querySelectorAll(".nv-crud-toolbar .nv-crud-banner")).map(
@@ -1045,6 +1057,12 @@ describe("save flow", () => {
       );
       expect(banners).toContain("1 conflicting change(s) — nothing was saved");
     });
+    // Stage E: the conflict banner carries Retry and Force follow-up actions.
+    const conflict = view.container.querySelector(".nv-crud-conflict");
+    expect(conflict).not.toBeNull();
+    expect(
+      Array.from((conflict as HTMLElement).querySelectorAll("button")).map((b) => b.textContent),
+    ).toEqual([t.grid.retry, t.grid.force]);
     // Buffer kept so the user can fix or retry.
     expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: ["carol"] });
     expect((buttonsByLabel(view, t.grid.save)[0] as HTMLButtonElement).disabled).toBe(false);
@@ -1059,6 +1077,7 @@ describe("save flow", () => {
 
     mockSave.mockRejectedValue(new Error("boom"));
     fireEvent.click(buttonsByLabel(view, t.grid.save)[0]);
+    commitReview(view);
 
     await waitFor(() => expect(docState().saveError).toBe("boom"));
     const banners = Array.from(view.container.querySelectorAll(".nv-crud-toolbar .nv-crud-banner")).map(
@@ -1081,6 +1100,186 @@ describe("save flow", () => {
     await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
     expect(docState().edits.size).toBe(0);
     expect(docState().meta?.columns).toHaveLength(2); // refetched metadata
+  });
+});
+
+// --- diff review dialog (M4 Stage E) --------------------------------------------------
+
+describe("diff review dialog", () => {
+  /** Two pending updates: row 0 name → carol, row 1 name → dave. */
+  async function renderTwoEdits(): Promise<ReturnType<typeof render>> {
+    const view = await renderLoaded();
+    const edits: Array<[number, string]> = [
+      [0, "carol"],
+      [1, "dave"],
+    ];
+    for (const [row, value] of edits) {
+      fireEvent.doubleClick(cellAt(view, row, 1));
+      const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    return view;
+  }
+
+  function reviewCheckboxes(view: ReturnType<typeof render>): HTMLInputElement[] {
+    return Array.from(view.container.querySelectorAll(".nv-review-row input"));
+  }
+
+  function reviewCommit(view: ReturnType<typeof render>): HTMLButtonElement {
+    return view.container.querySelector(".nv-review-card button.primary") as HTMLButtonElement;
+  }
+
+  function openReview(view: ReturnType<typeof render>): void {
+    fireEvent.click(buttonsByLabel(view, t.grid.save)[0]);
+    expect(view.container.querySelector(".nv-review-card")).not.toBeNull();
+  }
+
+  it("Save opens the dialog listing every pending change with old → new", async () => {
+    const view = await renderTwoEdits();
+    openReview(view);
+
+    const card = view.container.querySelector(".nv-review-card") as HTMLElement;
+    expect(card.querySelector(".nv-grid-text-head")?.textContent).toBe(`${t.grid.reviewTitle} (2)`);
+    const texts = Array.from(card.querySelectorAll(".nv-review-text")).map((e) => e.textContent);
+    expect(texts).toHaveLength(2);
+    expect(texts).toContain(`${t.grid.reviewUpdate} [1]: name: alice → carol`);
+    expect(texts).toContain(`${t.grid.reviewUpdate} [2]: name: bob → dave`);
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("unchecking a change excludes it from the save and keeps it in the buffer", async () => {
+    const view = await renderTwoEdits();
+    mockSave.mockResolvedValue({ committed: true, conflict_indices: [], inserted_ids: [] });
+    openReview(view);
+
+    fireEvent.click(reviewCheckboxes(view)[0]); // exclude row 0's change
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSave.replace("{n}", "1"));
+    fireEvent.click(reviewCommit(view));
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    const changes = mockSave.mock.calls[0][2] as GridChange[];
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toEqual({
+      op: "update",
+      original: [["id", 2], ["name", "bob"]],
+      changed: [["name", "dave"]],
+    });
+
+    // The committed change leaves the buffer; the unchecked row-0 edit survives.
+    await waitFor(() => expect(docState().edits.size).toBe(1));
+    expect(docState().edits.has(tokenOf(2))).toBe(false); // bob's committed edit left
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: ["carol"] });
+  });
+
+  it("the commit button is disabled when every change is unchecked", async () => {
+    const view = await renderTwoEdits();
+    openReview(view);
+    fireEvent.click(reviewCheckboxes(view)[0]);
+    fireEvent.click(reviewCheckboxes(view)[1]);
+    expect(reviewCommit(view).disabled).toBe(true);
+    expect(reviewCommit(view).textContent).toBe(t.grid.reviewSave.replace("{n}", "0"));
+  });
+
+  it("Escape, the overlay and Cancel all close the dialog without saving", async () => {
+    const view = await renderTwoEdits();
+
+    openReview(view);
+    fireEvent.keyDown(view.container.querySelector(".nv-result-grid") as HTMLElement, { key: "Escape" });
+    expect(view.container.querySelector(".nv-review-card")).toBeNull();
+
+    openReview(view);
+    fireEvent.click(view.container.querySelector(".nv-overlay") as HTMLElement);
+    expect(view.container.querySelector(".nv-review-card")).toBeNull();
+
+    openReview(view);
+    const cancel = Array.from(view.container.querySelectorAll(".nv-review-card button")).find(
+      (b) => b.textContent === t.editor.cancel,
+    ) as HTMLElement;
+    fireEvent.click(cancel);
+    expect(view.container.querySelector(".nv-review-card")).toBeNull();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("labels insert rows and deletes honestly", async () => {
+    const view = await renderLoaded();
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    fireEvent.click(cellAt(view, 0, 1)); // select row 0
+    fireEvent.keyDown(grid, { key: "Delete" }); // delete-mark it
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // append an untouched insert
+
+    openReview(view);
+    const texts = Array.from(
+      (view.container.querySelector(".nv-review-card") as HTMLElement).querySelectorAll(".nv-review-text"),
+    ).map((e) => e.textContent);
+    expect(texts).toContain(`${t.grid.reviewDelete} [1]`);
+    expect(texts).toContain(t.grid.reviewInsertDefaults);
+  });
+
+  it("Retry re-saves the buffer as-is; Force re-saves with key-only conditions", async () => {
+    const view = await renderTwoEdits();
+    mockSave.mockResolvedValue({ committed: false, conflict_indices: [0, 1], inserted_ids: [] });
+    openReview(view);
+    fireEvent.click(reviewCommit(view));
+    await waitFor(() => expect(view.container.querySelector(".nv-crud-conflict")).not.toBeNull());
+    mockSave.mockClear();
+
+    const conflictButtons = (): HTMLElement[] =>
+      Array.from(
+        (view.container.querySelector(".nv-crud-conflict") as HTMLElement).querySelectorAll("button"),
+      );
+
+    fireEvent.click(conflictButtons().find((b) => b.textContent === t.grid.retry) as HTMLElement);
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][2]).toHaveLength(2); // full buffer re-sent
+    expect(mockSave.mock.calls[0][3]).toBe(false);
+    mockSave.mockClear();
+
+    fireEvent.click(conflictButtons().find((b) => b.textContent === t.grid.force) as HTMLElement);
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0][3]).toBe(true);
+  });
+
+  it("an empty change list is a no-op", async () => {
+    await renderLoaded();
+    const result = await saveChanges("c1", "n1", [], false);
+    expect(result).toBeNull();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("describeChange", () => {
+  it("renders updates, inserts, deletes and NULL values", () => {
+    const m = meta();
+    expect(
+      describeChange(
+        { op: "update", original: [["id", 1], ["name", "alice"]], changed: [["name", "carol"]] },
+        m,
+      ),
+    ).toBe(`${t.grid.reviewUpdate} [1]: name: alice → carol`);
+    expect(describeChange({ op: "insert", cells: [["name", "zed"]] }, m)).toBe(
+      `${t.grid.reviewInsert}: name = zed`,
+    );
+    expect(describeChange({ op: "insert", cells: [] }, m)).toBe(t.grid.reviewInsertDefaults);
+    expect(describeChange({ op: "delete", original: [["id", 2], ["name", "bob"]] }, m)).toBe(
+      `${t.grid.reviewDelete} [2]`,
+    );
+    expect(
+      describeChange(
+        { op: "update", original: [["id", 1], ["name", null]], changed: [["name", "x"]] },
+        m,
+      ),
+    ).toBe(`${t.grid.reviewUpdate} [1]: name: NULL → x`);
+  });
+
+  it("falls back to ? for keyless targets", () => {
+    const heap = meta({ key_columns: [] });
+    expect(
+      describeChange(
+        { op: "update", original: [["id", 1], ["name", "alice"]], changed: [["name", "x"]] },
+        heap,
+      ),
+    ).toBe(`${t.grid.reviewUpdate} ?: name: alice → x`);
   });
 });
 
