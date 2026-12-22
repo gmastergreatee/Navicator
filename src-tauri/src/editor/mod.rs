@@ -19,7 +19,7 @@ pub mod runner;
 pub mod store;
 
 pub use batches::{Batch, split_batches};
-pub use csv::write_csv;
+pub use csv::{CsvOptions, write_csv};
 pub use runner::{RunContext, RunOutcome, RunProgress, RunRegistry, run_script};
 pub use store::{ResultPage, ResultSetRecord, ResultStore};
 

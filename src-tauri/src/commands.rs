@@ -14,8 +14,8 @@ use crate::driver::{
     QueryRequest, SessionPool, TreeNode,
 };
 use crate::editor::{
-    EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress, RunRegistry,
-    run_script, write_csv,
+    CsvOptions, EditorPool, ResultPage, ResultStore, RunContext, RunOutcome, RunProgress,
+    RunRegistry, run_script, write_csv,
 };
 use crate::storage::{
     ConnectionSummary, EditorTab, SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest,
@@ -358,29 +358,48 @@ pub fn query_page(
         .map_err(crate::editor::err)
 }
 
-/// Export one stored result set as RFC 4180 CSV (NULL -> empty field, full
-/// numeric precision). The path comes from the frontend save dialog
-/// (tauri-plugin-dialog, Stage D). Returns the number of rows written.
+/// Export one stored result set as CSV under [`CsvOptions`] (M7: delimiter /
+/// quote / header / NULL repr / encoding / line ending / date format all
+/// configurable; defaults = RFC 4180). Rows stream from the store in chunks so
+/// a 1M-row export never materializes the file in memory. The path comes from
+/// the frontend save dialog (tauri-plugin-dialog, M3 Stage D). Returns the
+/// number of rows written.
 #[tauri::command]
 pub fn result_export_csv(
     results: State<'_, ResultStore>,
     result_id: String,
     path: String,
+    opts: Option<CsvOptions>,
 ) -> Result<usize, String> {
     let id =
         Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
-    // i64::MAX = "everything from the start": query_page clamps to the end.
-    let page = results
-        .query_page(id, 0, i64::MAX)
-        .map_err(crate::editor::err)?;
+    let opts = opts.unwrap_or_default();
     let file = std::fs::File::create(&path).map_err(|e| format!("cannot create '{path}': {e}"))?;
     let mut writer = std::io::BufWriter::new(file);
-    write_csv(&mut writer, &page.columns, &page.rows)
-        .map_err(|e| format!("CSV write failed: {e}"))?;
+
+    // Stream in chunks: each query_page clones at most CHUNK rows, writes them,
+    // and the clone is dropped before the next page. Stops when a page comes
+    // back empty (offset at/after the end).
+    const CHUNK: i64 = 20_000;
+    let mut offset: i64 = 0;
+    let mut written = 0usize;
+    loop {
+        let page = results
+            .query_page(id, offset, CHUNK)
+            .map_err(crate::editor::err)?;
+        if page.rows.is_empty() {
+            break;
+        }
+        write_csv(&mut writer, &page.columns, &page.rows, &opts)
+            .map_err(|e| format!("CSV write failed: {e}"))?;
+        written += page.rows.len();
+        offset += page.rows.len() as i64;
+    }
+
     writer
         .flush()
         .map_err(|e| format!("CSV flush failed: {e}"))?;
-    Ok(page.rows.len())
+    Ok(written)
 }
 
 /// Autocomplete metadata for the editor (M3 Stage B): databases when
