@@ -107,6 +107,9 @@ screenshot in the same commit.
   WiX download — offline, so `--bundles nsis` only); post-rebuild runtime
   verification PASSED: F-02 new wording renders, F-03 titles un-truncated,
   F-11 tree dblclick surfaces the workspace panel (Query History → Query
-  Editor, AcademicSession grid tab opens). m5-docking.png + m5-save-arrangement.png
-  regenerated (Advanced 3-panel layout, fixed headers). Commits: fdf9c21, b943708,
-  ceaf353 (+ this round). Push still blocked offline (retry log #10).
+  Editor, AcademicSession grid tab opens). Regenerated all dock-era screenshots
+  with the fixed UI: m5-docking.png, m5-save-arrangement.png (Advanced 3-panel
+  layout), plus query-history.png, query-log.png, query-log-snapshot.png,
+  snippets.png, m6-er-diagram.png, m6-diagram-to-grid.png (F-02 placeholder +
+  un-truncated headers everywhere). Commits: fdf9c21, b943708, ceaf353 (+ this
+  round). Push still blocked offline (retry log #10).
