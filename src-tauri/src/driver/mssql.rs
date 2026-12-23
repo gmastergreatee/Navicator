@@ -300,10 +300,13 @@ fn build_config(cfg: &ConnectionConfig) -> Result<Config, DriverError> {
     } else {
         EncryptionLevel::Off
     });
-    // `trust_cert` only applies while encryption is on (validation already
-    // rejects a CA file without encryption; an untrusted-cert request with
-    // encryption off would be meaningless).
-    if tls.encrypt && tls.trust_cert {
+    // `trust_cert` applies independently of the encryption request: a client
+    // `Off` can still negotiate TLS up when the server forces it
+    // (tiberius `negotiated_encryption`: (Off, On/Req) => On), and the
+    // self-signed certificate must then be trusted — field-verified against
+    // SQL 2012 RTM over named pipes (audit finding F-08). CA files keep the
+    // encrypt-gated validation rule in `ConnectionConfig::validate`.
+    if tls.trust_cert {
         builder.trust_cert();
     }
     if let Some(ca) = tls
@@ -3370,6 +3373,55 @@ mod tests {
         let built = build_config(&cfg).expect("valid");
         // A user-defined port wins over Browser resolution.
         assert_eq!(built.get_addr(), "srv:14330");
+    }
+
+    /// F-08: `trust_cert` must apply even when the client requests encryption
+    /// OFF — SQL Server can force TLS server-side (tiberius negotiates
+    /// (Off, On/Req) => On), and the self-signed certificate of a dev instance
+    /// (SQL 2012 RTM) then fails validation unless the bypass is set.
+    #[test]
+    fn build_config_trust_cert_applies_without_encryption() {
+        let tls_off_trusted = crate::driver::types::MssqlTls {
+            encrypt: false,
+            trust_cert: true,
+            ca_file: None,
+        };
+        let cfg = mssql(
+            "srv",
+            None,
+            Some("SQLEXPRESS"),
+            None,
+            MssqlAuth::Windows,
+            tls_off_trusted,
+            Transport::NamedPipe,
+            None,
+        );
+        let built = build_config(&cfg).expect("valid");
+        assert!(
+            format!("{built:?}").contains("bypass: true"),
+            "trust_cert must set the validation bypass regardless of encrypt"
+        );
+
+        // Counter-case: trust_cert off means no bypass (default posture kept).
+        let cfg = mssql(
+            "srv",
+            None,
+            Some("SQLEXPRESS"),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls {
+                encrypt: false,
+                trust_cert: false,
+                ca_file: None,
+            },
+            Transport::NamedPipe,
+            None,
+        );
+        let built = build_config(&cfg).expect("valid");
+        assert!(
+            !format!("{built:?}").contains("bypass: true"),
+            "trust_cert=false must not bypass validation"
+        );
     }
 
     // -- civil date formatter --------------------------------------------------
