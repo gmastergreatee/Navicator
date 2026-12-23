@@ -741,6 +741,10 @@ html[data-motion="off"] *::after {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* F-03: claim the free space between the type select and the actions so
+   * panel titles are not truncated at default window widths. */
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .nv-panel-actions {

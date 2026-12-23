@@ -214,7 +214,7 @@ export const en = {
     float: "Float panel",
     close: "Close panel",
     floating: "Floating panels",
-    empty: "No panel",
+    empty: "Select a connection or tree node",
     type: "Window type",
     mirror: "Split into mirror",
   },
