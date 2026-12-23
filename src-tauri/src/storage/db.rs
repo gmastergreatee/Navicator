@@ -25,7 +25,10 @@ use crate::storage::{
 /// 2: added `editor_tabs` (M3 Stage C). The table is created by
 /// `CREATE TABLE IF NOT EXISTS` in SCHEMA_SQL, so existing databases pick it
 /// up on the next open without a migration step.
-const SCHEMA_VERSION: i64 = 2;
+/// 3: added `history.database` (M8 Stage A). Pre-existing databases get the
+/// column via the `ALTER TABLE` migration in `open_with`; fresh ones get it
+/// from SCHEMA_SQL directly.
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS connections (
@@ -48,6 +51,7 @@ CREATE TABLE IF NOT EXISTS connections (
 CREATE TABLE IF NOT EXISTS history (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     connection_id TEXT NOT NULL,
+    database      TEXT,
     sql           TEXT NOT NULL,
     started_at    INTEGER NOT NULL,
     duration_ms   INTEGER,
@@ -220,6 +224,84 @@ pub struct SaveEditorTabRequest {
     pub scroll_top: Option<f64>,
 }
 
+// ---------------------------------------------------------------------------
+// Query history & snippets (M8 Stage A)
+// ---------------------------------------------------------------------------
+
+/// One recorded statement execution (M8 history). `started_at` is unix
+/// seconds; `status` is one of `"ok"` / `"error"` / `"cancelled"`.
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryRecord {
+    pub id: i64,
+    pub connection_id: String,
+    pub database: Option<String>,
+    pub sql: String,
+    pub started_at: i64,
+    pub duration_ms: i64,
+    pub row_count: i64,
+    pub status: String,
+}
+
+/// Recorder input for [`Storage::history_add`]; the row id is assigned by
+/// SQLite and returned on the stored [`HistoryRecord`].
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+    pub connection_id: String,
+    pub database: Option<String>,
+    pub sql: String,
+    pub started_at: i64,
+    pub duration_ms: i64,
+    pub row_count: i64,
+    pub status: String,
+}
+
+/// A saved SQL snippet (personal library). `tags` round-trip through the
+/// `tags` column as a JSON array string.
+#[derive(Debug, Clone, Serialize)]
+pub struct Snippet {
+    pub id: String,
+    pub title: String,
+    pub sql: String,
+    pub tags: Vec<String>,
+    pub created_at: i64,
+}
+
+/// Create-or-update request for a snippet. `id`: None = create (a uuid v4 is
+/// generated), Some = update that row (its `created_at` is kept).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveSnippetRequest {
+    pub id: Option<String>,
+    pub title: String,
+    pub sql: String,
+    pub tags: Option<Vec<String>>,
+}
+
+/// Row mapper shared by the history read paths.
+fn map_history_row(row: &rusqlite::Row) -> rusqlite::Result<HistoryRecord> {
+    Ok(HistoryRecord {
+        id: row.get(0)?,
+        connection_id: row.get(1)?,
+        database: row.get(2)?,
+        sql: row.get(3)?,
+        started_at: row.get(4)?,
+        duration_ms: row.get(5)?,
+        row_count: row.get(6)?,
+        status: row.get(7)?,
+    })
+}
+
+/// Row mapper shared by the snippet read paths (`tags` is a JSON array).
+fn map_snippet_row(row: &rusqlite::Row) -> rusqlite::Result<Snippet> {
+    let tags_text: String = row.get(3)?;
+    Ok(Snippet {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        sql: row.get(2)?,
+        tags: serde_json::from_str(&tags_text).unwrap_or_default(),
+        created_at: row.get(4)?,
+    })
+}
+
 /// Row mapper shared by save-readback and list. A partially-NULL selection
 /// (only reachable via direct SQL) reads back as no selection — the frontend
 /// always writes all four columns or none.
@@ -292,6 +374,14 @@ impl Storage {
         let db_path = dir.join("navicator.db");
         let conn = Connection::open(db_path)?;
         conn.execute_batch(SCHEMA_SQL)?;
+        // Migrations for databases created before this schema version. Only
+        // pre-existing stores (user_version > 0) need the ALTER: fresh stores
+        // already have every column from SCHEMA_SQL above.
+        let version =
+            conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+        if version > 0 && version < SCHEMA_VERSION {
+            conn.execute("ALTER TABLE history ADD COLUMN database TEXT", [])?;
+        }
         // Record the schema version (future migrations read this).
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self {
@@ -654,6 +744,163 @@ impl Storage {
     pub fn editor_tab_delete(&self, id: &str) -> Result<(), StorageError> {
         let conn = self.lock();
         conn.execute("DELETE FROM editor_tabs WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // -- Query history (M8 Stage A) -------------------------------------------
+
+    /// Record one executed statement; returns the stored row (id assigned).
+    pub fn history_add(&self, entry: &HistoryEntry) -> Result<HistoryRecord, StorageError> {
+        let conn = self.lock();
+        conn.execute(
+            r#"INSERT INTO history (connection_id, database, sql, started_at, duration_ms, row_count, status)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            params![
+                entry.connection_id,
+                entry.database,
+                entry.sql,
+                entry.started_at,
+                entry.duration_ms,
+                entry.row_count,
+                entry.status,
+            ],
+        )?;
+        Ok(HistoryRecord {
+            id: conn.last_insert_rowid(),
+            connection_id: entry.connection_id.clone(),
+            database: entry.database.clone(),
+            sql: entry.sql.clone(),
+            started_at: entry.started_at,
+            duration_ms: entry.duration_ms,
+            row_count: entry.row_count,
+            status: entry.status.clone(),
+        })
+    }
+
+    /// Newest-first history page. Blank `connection_id`/`search` are ignored;
+    /// `limit <= 0` defaults to 200 and is capped at 5000. The search text is
+    /// matched as a literal substring (LIKE wildcards inside it are escaped).
+    pub fn history_list(
+        &self,
+        connection_id: Option<&str>,
+        search: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<HistoryRecord>, StorageError> {
+        let limit = if limit <= 0 { 200 } else { limit.min(5_000) };
+        let conn_filter = connection_id.map(str::trim).filter(|s| !s.is_empty());
+        let search_term = search.map(str::trim).filter(|s| !s.is_empty()).map(|q| {
+            let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            format!("%{escaped}%")
+        });
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            r#"SELECT id, connection_id, database, sql, started_at, duration_ms, row_count, status
+               FROM history
+               WHERE (?1 IS NULL OR connection_id = ?1)
+                 AND (?2 IS NULL OR sql LIKE ?2 ESCAPE '\')
+               ORDER BY started_at DESC, id DESC
+               LIMIT ?3"#,
+        )?;
+        let rows = stmt.query_map(
+            params![conn_filter, search_term.as_deref(), limit],
+            map_history_row,
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Keep only the newest `keep` rows (oldest pruned first); returns the
+    /// number deleted. `keep <= 0` is treated as 1.
+    pub fn history_prune(&self, keep: i64) -> Result<u64, StorageError> {
+        let keep = keep.max(1);
+        let conn = self.lock();
+        let n = conn.execute(
+            r#"DELETE FROM history WHERE id NOT IN (
+                   SELECT id FROM history ORDER BY started_at DESC, id DESC LIMIT ?1
+               )"#,
+            params![keep],
+        )?;
+        Ok(n as u64)
+    }
+
+    /// Delete one history row; an unknown id is not an error.
+    pub fn history_delete(&self, id: i64) -> Result<(), StorageError> {
+        let conn = self.lock();
+        conn.execute("DELETE FROM history WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Clear all history, or only one connection's; returns rows deleted.
+    pub fn history_clear(&self, connection_id: Option<&str>) -> Result<u64, StorageError> {
+        let conn = self.lock();
+        let n = match connection_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(c) => conn.execute("DELETE FROM history WHERE connection_id = ?1", params![c])?,
+            None => conn.execute("DELETE FROM history", [])?,
+        };
+        Ok(n as u64)
+    }
+
+    // -- Snippets (M8 Stage A) --------------------------------------------------
+
+    /// Create-or-update a snippet. `id: None` generates a uuid v4; `Some(id)`
+    /// updates that row and keeps its `created_at`. An empty title is invalid.
+    pub fn snippet_save(&self, req: &SaveSnippetRequest) -> Result<Snippet, StorageError> {
+        let title = req.title.trim();
+        if title.is_empty() {
+            return Err(StorageError::Invalid(
+                "snippet title must not be empty".into(),
+            ));
+        }
+        let id = match &req.id {
+            Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
+        let tags: Vec<String> = req.tags.clone().unwrap_or_default();
+        let tags_json = serde_json::to_string(&tags)?;
+        let now = now_secs();
+        let conn = self.lock();
+        conn.execute(
+            r#"INSERT INTO snippets (id, title, sql, tags, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5)
+               ON CONFLICT(id) DO UPDATE SET
+                   title = excluded.title,
+                   sql   = excluded.sql,
+                   tags  = excluded.tags"#,
+            params![id, title, req.sql, tags_json, now],
+        )?;
+        Ok(Snippet {
+            id,
+            title: title.to_string(),
+            sql: req.sql.clone(),
+            tags,
+            created_at: now,
+        })
+    }
+
+    /// All snippets, newest first.
+    pub fn snippets_list(&self) -> Result<Vec<Snippet>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, sql, tags, created_at FROM snippets ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], map_snippet_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Idempotent: removing an unknown id is not an error.
+    pub fn snippet_delete(&self, id: &str) -> Result<(), StorageError> {
+        let conn = self.lock();
+        conn.execute(
+            "DELETE FROM snippets WHERE id = ?1",
+            params![id.trim()],
+        )?;
         Ok(())
     }
 
@@ -1380,5 +1627,198 @@ mod tests {
         assert_eq!(user.as_deref(), Some("sa"));
         assert_eq!(auth_mode, "sql");
         assert!(tls);
+    }
+
+    // -- M8: query history & snippets -----------------------------------------
+
+    fn hist_entry(conn: &str, sql: &str, at: i64) -> HistoryEntry {
+        HistoryEntry {
+            connection_id: conn.into(),
+            database: Some("TestDb".into()),
+            sql: sql.into(),
+            started_at: at,
+            duration_ms: 7,
+            row_count: 3,
+            status: "ok".into(),
+        }
+    }
+
+    #[test]
+    fn history_roundtrip_and_filters() {
+        let (storage, _dir) = store("history-roundtrip");
+        storage.history_add(&hist_entry("c1", "SELECT '100%' FROM t", 100)).expect("add");
+        storage.history_add(&hist_entry("c1", "SELECT '100x' FROM t", 200)).expect("add");
+        storage.history_add(&hist_entry("c2", "SELECT 'x_y' FROM t", 300)).expect("add");
+        storage.history_add(&hist_entry("c2", "SELECT 'xay' FROM t", 400)).expect("add");
+
+        // Newest first, all fields intact.
+        let all = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0].started_at, 400);
+        assert_eq!(all[3].started_at, 100);
+        assert_eq!(all[0].database.as_deref(), Some("TestDb"));
+        assert_eq!(all[0].duration_ms, 7);
+        assert_eq!(all[0].row_count, 3);
+        assert_eq!(all[0].status, "ok");
+        assert!(all.iter().all(|r| r.id > 0));
+
+        // Connection filter (blank = ignored).
+        let c1 = storage.history_list(Some("c1"), None, 0).expect("list c1");
+        assert_eq!(c1.len(), 2);
+        assert!(c1.iter().all(|r| r.connection_id == "c1"));
+        assert_eq!(storage.history_list(Some("  "), None, 0).expect("blank").len(), 4);
+
+        // Search is a literal substring: "%" and "_" in the term are escaped,
+        // never act as LIKE wildcards.
+        let pct = storage.history_list(None, Some("100%"), 0).expect("pct");
+        assert_eq!(pct.len(), 1);
+        assert_eq!(pct[0].sql, "SELECT '100%' FROM t");
+        let us = storage.history_list(None, Some("x_y"), 0).expect("underscore");
+        assert_eq!(us.len(), 1);
+        assert_eq!(us[0].sql, "SELECT 'x_y' FROM t");
+        assert_eq!(storage.history_list(None, Some("  "), 0).expect("blank search").len(), 4);
+
+        // Limit: explicit cap, defaults and negatives all behave.
+        assert_eq!(storage.history_list(None, None, 2).expect("limit").len(), 2);
+        assert_eq!(storage.history_list(None, None, 0).expect("default").len(), 4);
+        assert_eq!(storage.history_list(None, None, -5).expect("negative").len(), 4);
+    }
+
+    #[test]
+    fn history_prune_keeps_newest() {
+        let (storage, _dir) = store("history-prune");
+        for at in [1, 2, 3, 4, 5] {
+            storage.history_add(&hist_entry("c1", "SELECT 1", at)).expect("add");
+        }
+        assert_eq!(storage.history_prune(3).expect("prune"), 2);
+        let kept = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[0].started_at, 5, "newest kept");
+        assert_eq!(kept[2].started_at, 3);
+        // keep <= 0 is treated as 1.
+        assert_eq!(storage.history_prune(0).expect("prune0"), 2);
+        assert_eq!(storage.history_list(None, None, 0).expect("list").len(), 1);
+    }
+
+    #[test]
+    fn history_delete_and_clear() {
+        let (storage, _dir) = store("history-delete-clear");
+        let a = storage.history_add(&hist_entry("c1", "SELECT 1", 1)).expect("add");
+        storage.history_add(&hist_entry("c2", "SELECT 2", 2)).expect("add");
+
+        // Delete is idempotent (unknown id is not an error).
+        storage.history_delete(a.id).expect("delete");
+        storage.history_delete(999_999).expect("delete unknown");
+        let left = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(left.len(), 1);
+
+        // Clear per connection, then everything.
+        assert_eq!(storage.history_clear(Some("c2")).expect("clear c2"), 1);
+        assert_eq!(storage.history_list(None, None, 0).expect("list").len(), 0);
+        storage.history_add(&hist_entry("c1", "SELECT 1", 3)).expect("add");
+        assert_eq!(storage.history_clear(None).expect("clear all"), 1);
+        assert_eq!(storage.history_list(None, None, 0).expect("list").len(), 0);
+    }
+
+    #[test]
+    fn history_migration_from_v2_adds_database_column() {
+        let dir = TempDir::new("history-migration");
+        {
+            // Seed a v2-era database: history WITHOUT the database column,
+            // one existing row, user_version = 2.
+            let conn = Connection::open(dir.0.join("navicator.db")).expect("open raw");
+            conn.execute_batch(
+                "CREATE TABLE history (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    connection_id TEXT NOT NULL,
+                    sql           TEXT NOT NULL,
+                    started_at    INTEGER NOT NULL,
+                    duration_ms   INTEGER,
+                    row_count     INTEGER,
+                    status        TEXT
+                 );
+                 INSERT INTO history (connection_id, sql, started_at, duration_ms, row_count, status)
+                 VALUES ('c1', 'SELECT 1', 100, 5, 2, 'ok');
+                 PRAGMA user_version = 2;",
+            )
+            .expect("seed v2 db");
+        }
+        let storage = Storage::open(&dir.0).expect("open migrated");
+        let list = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(list.len(), 1, "existing row survives the migration");
+        assert_eq!(list[0].sql, "SELECT 1");
+        assert_eq!(list[0].database, None, "migrated rows have no database");
+        // New writes land in the migrated column.
+        storage.history_add(&hist_entry("c1", "SELECT 2", 200)).expect("add");
+        assert_eq!(
+            storage.history_list(None, None, 0).expect("list")[0]
+                .database
+                .as_deref(),
+            Some("TestDb")
+        );
+        let version: i64 = storage
+            .lock()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("pragma");
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn snippet_roundtrip_and_validation() {
+        let (storage, _dir) = store("snippets");
+
+        // Create: id generated, title trimmed, tags round-trip.
+        let created = storage
+            .snippet_save(&SaveSnippetRequest {
+                id: None,
+                title: "  Top tables  ".into(),
+                sql: "SELECT TOP 100 * FROM sys.tables".into(),
+                tags: Some(vec!["schema".into(), "sys".into()]),
+            })
+            .expect("create");
+        assert!(!created.id.is_empty());
+        assert_eq!(created.title, "Top tables");
+        assert_eq!(created.tags, vec!["schema", "sys"]);
+
+        // Update with the same id keeps created_at and replaces the content.
+        let updated = storage
+            .snippet_save(&SaveSnippetRequest {
+                id: Some(created.id.clone()),
+                title: "Renamed".into(),
+                sql: "SELECT 1".into(),
+                tags: None,
+            })
+            .expect("update");
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.created_at, created.created_at);
+        assert_eq!(updated.title, "Renamed");
+        assert!(updated.tags.is_empty(), "absent tags reset to empty");
+
+        // A whitespace-only id creates a NEW row, never collides.
+        storage
+            .snippet_save(&SaveSnippetRequest {
+                id: Some("   ".into()),
+                title: "Blank id".into(),
+                sql: "SELECT 2".into(),
+                tags: None,
+            })
+            .expect("blank-id create");
+        assert_eq!(storage.snippets_list().expect("list").len(), 2);
+
+        // Empty title is rejected.
+        assert!(matches!(
+            storage.snippet_save(&SaveSnippetRequest {
+                id: None,
+                title: "   ".into(),
+                sql: "SELECT 3".into(),
+                tags: None,
+            }),
+            Err(StorageError::Invalid(_))
+        ));
+
+        // Delete is idempotent.
+        storage.snippet_delete(&created.id).expect("delete");
+        storage.snippet_delete("nope").expect("delete unknown");
+        assert_eq!(storage.snippets_list().expect("list").len(), 1);
     }
 }

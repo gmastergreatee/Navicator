@@ -18,9 +18,11 @@ use crate::editor::{
     RunOutcome, RunProgress, RunRegistry, chunk_rows, decode_input, eta_ms, field_to_value,
     preview, run_script, write_csv,
 };
+use crate::editor::runner::BatchStatus;
 use crate::storage::{
-    ConnectionSummary, EditorTab, SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest,
-    SettingEntry, Storage, StorageError, UiMode,
+    ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
+    SaveEditorTabRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry, Snippet, Storage,
+    StorageError, UiMode,
 };
 
 fn err(e: StorageError) -> String {
@@ -324,9 +326,60 @@ pub async fn editor_run(
         query_timeout_secs: timeout,
         on_progress: &on_progress,
     };
-    run_script(&*session, &ctx, &sql)
+    let outcome = run_script(&*session, &ctx, &sql)
         .await
-        .map_err(crate::editor::err)
+        .map_err(crate::editor::err)?;
+    record_history(&storage, &connection_id, database.as_deref(), &outcome);
+    Ok(outcome)
+}
+
+/// Record one editor run's batches into query history (M8 Stage A). Best
+/// effort: a history failure never breaks the run. Honors `history.enabled`
+/// (default on; `false` records nothing) and prunes to `history.cap`
+/// (default 500, minimum 1) after recording.
+fn record_history(
+    storage: &Storage,
+    connection_id: &str,
+    database: Option<&str>,
+    outcome: &RunOutcome,
+) {
+    let enabled = storage
+        .setting_get("history.enabled")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_bool())
+        != Some(false);
+    if !enabled {
+        return;
+    }
+    let cap = storage
+        .setting_get("history.cap")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_i64())
+        .unwrap_or(500)
+        .max(1);
+    let started_at = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs() as i64;
+    for batch in &outcome.outcomes {
+        if batch.sql.trim().is_empty() {
+            continue;
+        }
+        let status = match batch.status {
+            BatchStatus::Ok => "ok",
+            BatchStatus::Error => "error",
+            BatchStatus::Cancelled => "cancelled",
+        };
+        let _ = storage.history_add(&HistoryEntry {
+            connection_id: connection_id.to_string(),
+            database: database.map(str::to_string),
+            sql: batch.sql.clone(),
+            started_at,
+            duration_ms: batch.duration_ms as i64,
+            row_count: batch.row_count as i64,
+            status: status.to_string(),
+        });
+    }
+    let _ = storage.history_prune(cap);
 }
 
 /// Signal one in-flight run to cancel. Unknown or already-finished ids are an
@@ -884,4 +937,152 @@ pub fn editor_tab_save(
 #[tauri::command]
 pub fn editor_tab_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
     storage.editor_tab_delete(&id).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// Query history & snippets (M8 Stage A)
+// ---------------------------------------------------------------------------
+
+/// Newest-first history page; blank connection/search filters are ignored,
+/// `limit` defaults to 200 and is capped at 5000.
+#[tauri::command]
+pub fn history_list(
+    storage: State<'_, Storage>,
+    connection_id: Option<String>,
+    search: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<HistoryRecord>, String> {
+    storage
+        .history_list(
+            connection_id.as_deref(),
+            search.as_deref(),
+            limit.unwrap_or(0),
+        )
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn history_delete(storage: State<'_, Storage>, id: i64) -> Result<(), String> {
+    storage.history_delete(id).map_err(err)
+}
+
+#[tauri::command]
+pub fn history_clear(
+    storage: State<'_, Storage>,
+    connection_id: Option<String>,
+) -> Result<u64, String> {
+    storage.history_clear(connection_id.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub fn snippets_list(storage: State<'_, Storage>) -> Result<Vec<Snippet>, String> {
+    storage.snippets_list().map_err(err)
+}
+
+#[tauri::command]
+pub fn snippet_save(
+    storage: State<'_, Storage>,
+    request: SaveSnippetRequest,
+) -> Result<Snippet, String> {
+    storage.snippet_save(&request).map_err(err)
+}
+
+#[tauri::command]
+pub fn snippet_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
+    storage.snippet_delete(&id).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::runner::BatchOutcome;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static COUNTER: AtomicU32 = AtomicU32::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("navicator-cmd-{tag}-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn outcome(batches: Vec<(&str, BatchStatus)>) -> RunOutcome {
+        RunOutcome {
+            outcomes: batches
+                .into_iter()
+                .enumerate()
+                .map(|(index, (sql, status))| BatchOutcome {
+                    index,
+                    sql: sql.into(),
+                    status,
+                    error: None,
+                    duration_ms: 5,
+                    row_count: 2,
+                    result_ids: Vec::new(),
+                    message: None,
+                })
+                .collect(),
+            connection_discarded: false,
+        }
+    }
+
+    #[test]
+    fn record_history_stores_every_batch_with_status() {
+        let dir = TempDir::new("record-history");
+        let storage = Storage::open(&dir.0).expect("open");
+        record_history(
+            &storage,
+            "c1",
+            Some("TestDb"),
+            &outcome(vec![
+                ("SELECT 1", BatchStatus::Ok),
+                ("SELECT 2", BatchStatus::Error),
+                ("   ", BatchStatus::Ok), // blank batch is skipped
+            ]),
+        );
+        let list = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(list.len(), 2, "blank batch not recorded");
+        assert_eq!(list[0].status, "error", "newest first");
+        assert_eq!(list[1].status, "ok");
+        assert_eq!(list[0].connection_id, "c1");
+        assert_eq!(list[0].database.as_deref(), Some("TestDb"));
+        assert_eq!(list[0].duration_ms, 5);
+        assert_eq!(list[0].row_count, 2);
+    }
+
+    #[test]
+    fn record_history_honors_enabled_and_cap() {
+        let dir = TempDir::new("record-history-settings");
+        let storage = Storage::open(&dir.0).expect("open");
+
+        // Explicit off records nothing.
+        storage.setting_set("history.enabled", &json!(false)).expect("set");
+        record_history(&storage, "c1", None, &outcome(vec![("SELECT 1", BatchStatus::Ok)]));
+        assert!(storage.history_list(None, None, 0).expect("list").is_empty());
+
+        // Explicit on records again.
+        storage.setting_set("history.enabled", &json!(true)).expect("set");
+        record_history(&storage, "c1", None, &outcome(vec![("SELECT 1", BatchStatus::Ok)]));
+        assert_eq!(storage.history_list(None, None, 0).expect("list").len(), 1);
+
+        // Cap prunes to the newest entry (two runs, cap 1).
+        storage.setting_set("history.cap", &json!(1)).expect("set cap");
+        record_history(&storage, "c1", None, &outcome(vec![("SELECT 2", BatchStatus::Ok)]));
+        let list = storage.history_list(None, None, 0).expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].sql, "SELECT 2");
+    }
 }
