@@ -1,7 +1,19 @@
 # M8 — History, snippets & query log
 
-**Status:** ⬜ planned · **Depends on:** M1 (storage), M3 (execution hook),
-M4 (grid save hooks) · **Blocks:** —
+**Status:** 🟨 in progress — Stage A ✅ (`50fd23d`) · Stage B ✅ (`0debf4b`) ·
+Stage C (query log) pending · **Depends on:** M1 (storage), M3 (execution
+hook), M4 (grid save hooks) · **Blocks:** —
+
+**Stage A:** schema v3 (history + snippets tables), `editor_run` recording
+hook with cap/prune, six backend commands, live env tests.
+**Stage B:** History panel (search-on-Enter, connection filter, re-run → new
+tab, copy, delete, two-step clear, privacy hint), snippets library (CRUD,
+insert-at-cursor, JSON import/export via backend path commands), settings
+toggles (history off / cap 1..5000, mirrored to flat backend keys), View menu
++ command palette entries, `ensurePanel` dock op. 269 Rust + 1091 frontend
+tests, clippy + tsc clean.
+**Stage C (next):** in-memory query-log ring buffer with categorized entries
+and size-capped result snapshots; collapsible panel UI.
 
 ## Goal
 
