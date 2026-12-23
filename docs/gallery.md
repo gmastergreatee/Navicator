@@ -143,3 +143,32 @@ quote character, NULL representation and header rows all configurable), then
 map columns with name-based auto-mapping and a live type-guess per column,
 then run. The run imports in parameterized batches inside a transaction
 envelope with live progress and cancel.
+
+## History, snippets & query log (M8)
+
+<img src="screenshots/query-history.png" alt="Query History panel" width="720">
+
+**Query History** — View → Query History opens the persistent history panel:
+every editor run is recorded with timing and status (errors in red), searched
+on Enter, filtered by connection, and re-run into a new tab with one click;
+copy, per-row delete and a two-step Clear all keep it tidy.
+
+<img src="screenshots/snippets.png" alt="Snippets library" width="720">
+
+**Snippets library** — View → Snippets opens a personal snippet library:
+save title + SQL + tags, insert any snippet at the editor caret, and move a
+whole library between machines with JSON import/export.
+
+<img src="screenshots/query-log.png" alt="Query Log panel with entries" width="720">
+
+**Query Log** — View → Query Log opens the in-memory log of every statement
+Navicator sends: editor runs (with timing and row counts), grid open/save,
+and internal catalog/DDL operations as labeled descriptors. Failed statements
+stay red with the server error inline; category and connection filters plus
+search-on-Enter narrow a busy session down.
+
+<img src="screenshots/query-log-snapshot.png" alt="Query Log snapshot expanded" width="720">
+
+**Captured results** — each editor entry carries a size-capped snapshot of
+its first result set (first 10 rows / 64 KB); the disclosure above expands it
+inline so a past query can be inspected without re-running it.
