@@ -50,7 +50,8 @@ it only after enough users have run the signed binary.
 
 ## Release checklist (signing part)
 
-- [ ] `TAURI_SIGNING_PRIVATE_KEY` + password secrets set in GitHub.
-- [ ] `npx tauri signer generate` done once; private key backed up.
-- [ ] Tag pushed → release workflow green → `latest.json` present on the tag.
+- [x] `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets set in GitHub (via REST API, verified on the secrets list endpoint).
+- [x] `npx tauri signer generate` done once; key file exists at repo root (gitignored) — keep a backup copy somewhere safe.
+- [x] Tag `v1.0.0` pushed → release workflow re-run (the first run fired before the secrets existed, which makes the bundler fail with `Missing comment in secret key` because the secret env var arrives empty).
+- [x] Release workflow green; `latest.json` + signed artifacts present on the tag release (13 assets incl. signed Windows/Linux bundles, portable zip, SHA256SUMS).
 - [ ] Install v1.0.0, then publish v1.0.1 and verify the in-app update flow.
