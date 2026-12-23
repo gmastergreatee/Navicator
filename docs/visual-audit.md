@@ -97,5 +97,5 @@ verification pass via CDP before the batch is pushed.
 - [x] I-4 Palette: recent commands section; fuzzy-match highlighting
 - [x] I-5 Connection manager: per-engine field presets + "test on save"
 - [x] I-6 Status bar: click-to-copy connection string; run summary tooltip
-- [ ] I-7 ER diagram: fit-to-view button; edge highlighting on card hover
+- [x] I-7 ER diagram: fit-to-view button; edge highlighting on card hover
 - [ ] I-8 Settings: live theme preview on card hover before applying

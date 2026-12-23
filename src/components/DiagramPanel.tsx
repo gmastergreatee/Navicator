@@ -141,6 +141,16 @@ export function highlightEndpoints(edges: Edge[], highlighted: ReadonlySet<strin
   return out;
 }
 
+/** I-7: ids of the edges touching one table card — the card-hover highlight
+ *  surface. Pure so tests can assert it without jsdom edge rendering. */
+export function touchingEdges(edges: Edge[], nodeId: string): Set<string> {
+  const out = new Set<string>();
+  for (const e of edges) {
+    if (e.source === nodeId || e.target === nodeId) out.add(e.id);
+  }
+  return out;
+}
+
 /** React Flow data payload of a table card node. */
 export interface TableCardData extends Record<string, unknown> {
   table: api.DiagramTable;
@@ -282,6 +292,11 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   const [hops, setHops] = useState(1);
   // Stage D task 4: clicked edges highlight their endpoint tables.
   const [hlEdges, setHlEdges] = useState<ReadonlySet<string>>(new Set());
+  // I-7: hovering a card accent-highlights the edges touching it.
+  const [hoverNodeId, setHoverNodeId] = useState<string | null>(null);
+  // I-7: the Fit button bumps this; it joins the AutoFit token to force a
+  // re-fit without touching the id-list keying (drags/search never re-fit).
+  const [fitNonce, setFitNonce] = useState(0);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -382,6 +397,7 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
   useEffect(() => {
     if (graph === null) return;
     setHlEdges(new Set());
+    setHoverNodeId(null);
     applyGraph(focus === null ? graph : focusSubgraph(graph, focus.id, focus.hops));
   }, [graph, focus, applyGraph]);
 
@@ -401,14 +417,20 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
     });
   }, [nodes, query, edges, hlEdges]);
 
+  // I-7: card hover highlights the edges touching that card.
+  const hoverEdgeIds = useMemo(
+    () => (hoverNodeId === null ? new Set<string>() : touchingEdges(edges, hoverNodeId)),
+    [edges, hoverNodeId],
+  );
+
   const displayEdges = useMemo(
     () =>
       edges.map((e) =>
-        hlEdges.has(e.id)
+        hlEdges.has(e.id) || hoverEdgeIds.has(e.id)
           ? { ...e, style: { stroke: "var(--nv-accent)", strokeWidth: 2.5 } }
           : e,
       ),
-    [edges, hlEdges],
+    [edges, hlEdges, hoverEdgeIds],
   );
 
   const counts = useMemo(
@@ -512,6 +534,15 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         >
           <Icon name="refresh" />
         </button>
+        <button
+          type="button"
+          className="nv-icon-btn"
+          title={t.diagram.fitView}
+          aria-label={t.diagram.fitView}
+          onClick={() => setFitNonce((n) => n + 1)}
+        >
+          <Icon name="fit" />
+        </button>
         {counts !== null && !loading && error === null && (
           <span className="nv-muted nv-diagram-counts">{counts}</span>
         )}
@@ -555,6 +586,8 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
               return next;
             });
           }}
+          onNodeMouseEnter={(_event, node) => setHoverNodeId(node.id)}
+          onNodeMouseLeave={() => setHoverNodeId(null)}
           nodeTypes={nodeTypes}
           fitView
           /* 188-table schemas lay out thousands of px wide; the default
@@ -565,7 +598,9 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         >
           <Background />
           <Controls />
-          <AutoFit token={displayNodes.map((n) => n.id).join("|")} />
+          <AutoFit
+            token={`${displayNodes.map((n) => n.id).join("|")}#${fitNonce}`}
+          />
         </ReactFlow>
         {!loading && error === null && graph !== null && graph.tables.length === 0 && (
           <div className="nv-dock-hint nv-diagram-empty">{t.diagram.empty}</div>

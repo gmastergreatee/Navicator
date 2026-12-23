@@ -31,6 +31,7 @@ import DiagramPanel, {
   highlightEndpoints,
   matchesQuery,
   tableNodeId,
+  touchingEdges,
 } from "./DiagramPanel";
 import type { DiagramEdge, DiagramGraph, DiagramTable } from "../api";
 import { en as t } from "../i18n/en";
@@ -234,6 +235,17 @@ describe("highlightEndpoints (Stage D edge highlight)", () => {
     );
     expect(highlightEndpoints(edges, new Set())).toEqual(new Set());
     expect(highlightEndpoints(edges, new Set(["missing"]))).toEqual(new Set());
+  });
+});
+
+describe("touchingEdges (I-7 card-hover highlight)", () => {
+  it("returns the edge ids touching the given card", () => {
+    const { edges } = buildFlow(fixture());
+    expect([...touchingEdges(edges, "dbo.orders")]).toEqual(["dbo.FK_orders_customers"]);
+    // Undirected: the target side touches it too.
+    expect([...touchingEdges(edges, "dbo.customers")]).toEqual(["dbo.FK_orders_customers"]);
+    expect(touchingEdges(edges, "dbo.gone").size).toBe(0);
+    expect(touchingEdges([], "dbo.orders").size).toBe(0);
   });
 });
 
@@ -482,5 +494,53 @@ describe("DiagramPanel", () => {
     // Default minZoom 0.5 clamps the fit of a 188-table layout to a corner.
     const last = flowProps[flowProps.length - 1];
     expect(last?.minZoom).toBeLessThanOrEqual(0.1);
+  });
+
+  it("the Fit button re-fits the view on demand (I-7)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    await waitFor(() => expect(fitView).toHaveBeenCalled());
+    const calls = fitView.mock.calls.length;
+    fireEvent.click(screen.getByLabelText(t.diagram.fitView));
+    expect(fitView.mock.calls.length).toBe(calls + 1);
+  });
+
+  it("hovering a card accent-highlights its FK edges and clears on leave (I-7)", async () => {
+    const g = fixture();
+    g.tables.push(ghostTable());
+    diagramGraph.mockResolvedValue(g);
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    const edgeStroke = (id: string): unknown => {
+      const last = flowProps[flowProps.length - 1];
+      const edge = (last?.edges as Array<Record<string, unknown>>)?.find(
+        (e) => e.id === id,
+      );
+      return (edge?.style as Record<string, unknown> | undefined)?.stroke;
+    };
+    const last = flowProps[flowProps.length - 1];
+    const enter = last?.onNodeMouseEnter as
+      | ((ev: MouseEvent, node: { id: string }) => void)
+      | undefined;
+    const leave = last?.onNodeMouseLeave as
+      | ((ev: MouseEvent, node: { id: string }) => void)
+      | undefined;
+    expect(enter).toBeTypeOf("function");
+    expect(leave).toBeTypeOf("function");
+    // A card with no edges highlights nothing.
+    enter?.(new MouseEvent("mouseenter"), { id: "dbo.ghost" });
+    await waitFor(() =>
+      expect(edgeStroke("dbo.FK_orders_customers")).toBeUndefined(),
+    );
+    // Hovering orders accent-highlights its FK edge.
+    enter?.(new MouseEvent("mouseenter"), { id: "dbo.orders" });
+    await waitFor(() =>
+      expect(edgeStroke("dbo.FK_orders_customers")).toContain("--nv-accent"),
+    );
+    // Leaving the card clears the highlight again.
+    leave?.(new MouseEvent("mouseleave"), { id: "dbo.orders" });
+    await waitFor(() =>
+      expect(edgeStroke("dbo.FK_orders_customers")).toBeUndefined(),
+    );
   });
 });

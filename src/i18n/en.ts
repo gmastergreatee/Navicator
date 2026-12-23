@@ -227,6 +227,7 @@ export const en = {
     database: "Database",
     refresh: "Refresh diagram",
     resetLayout: "Reset layout",
+    fitView: "Fit to view",
     search: "Search tables or columns",
     focusOn: "Focus on this table",
     focusLabel: "Focus:",

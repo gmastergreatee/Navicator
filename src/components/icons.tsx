@@ -32,6 +32,8 @@ export type IconName =
   | "square"
   | "restore"
   | "split"
+  // I-7: ER diagram fit-to-view gesture
+  | "fit"
   // M2: schema browser kinds + tree/node actions
   | "table"
   | "view"
@@ -166,6 +168,15 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect width="8" height="14" x="8" y="8" rx="2" />
       <path d="M16 12V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8c0 1.1.9 2 2 2h4" />
+    </>
+  ),
+  // I-7: fit-to-view gesture (corner brackets)
+  fit: (
+    <>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+      <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
     </>
   ),
   // M5 Stage E: split-into-mirror gesture
