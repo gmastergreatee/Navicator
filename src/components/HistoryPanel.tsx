@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+/**
+ * Query History panel (M8 Stage B).
+ *
+ * Lists recent runs from the local SQLite history, newest first. Pure
+ * presentation over `api.historyList` — the backend owns filtering, LIKE
+ * escaping and the row cap; this component re-queries when a search term is
+ * submitted (Enter) or the connection filter changes, and renders what comes
+ * back. Typing alone does not hit SQLite.
+ *
+ * Per-row actions:
+ * - re-run → a NEW unsaved editor tab on that record's connection with the
+ *   SQL loaded (workspace.newTab + setText); the user presses Run themselves.
+ * - copy → SQL to the clipboard (same helper as the tree's copy actions).
+ * - delete → removes the row; list stays consistent without a refetch.
+ * - clear all → two-step inline confirm (no browser dialog inside Tauri).
+ *
+ * Privacy: when `history.enabled` is off nothing new is recorded, so the
+ * panel says so above the (stale) list instead of pretending it is live.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { en as t } from "../i18n/en";
+import { historyClear, historyDelete, historyList } from "../api";
+import type { HistoryRecord } from "../api";
+import { copyText } from "../util/clipboard";
+import { newTab, setText } from "../editor/workspace";
+import { useApp } from "../state/store";
+
+function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+export default function HistoryPanel() {
+  const state = useApp();
+  const historyEnabled = state.settings.historyEnabled;
+  const [rows, setRows] = useState<HistoryRecord[]>([]);
+  const [search, setSearch] = useState("");
+  const [connectionId, setConnectionId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  // Re-query token: bump only when the user submits a search (Enter) or
+  // changes the connection filter — typing never hits SQLite per keystroke.
+  const [queryTick, setQueryTick] = useState(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await historyList({
+        connectionId: connectionId.trim() || null,
+        search: search.trim() || null,
+        limit: 500,
+      });
+      if (mounted.current) {
+        setRows(list);
+        setError(null);
+      }
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionId, search]);
+
+  useEffect(() => {
+    void refresh();
+  }, [queryTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onDelete = useCallback(async (id: number) => {
+    try {
+      await historyDelete(id);
+      setRows((r) => r.filter((row) => row.id !== id));
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    }
+  }, []);
+
+  const onClearAll = useCallback(async () => {
+    try {
+      await historyClear(null);
+      setRows([]);
+      setConfirmClear(false);
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    }
+  }, []);
+
+  /** Load the recorded SQL into a fresh editor tab on its connection. */
+  const onRerun = useCallback((rec: HistoryRecord) => {
+    const tab = newTab(rec.connection_id);
+    setText(tab.id, rec.sql);
+  }, []);
+
+  return (
+    <div className="nv-history">
+      <div className="nv-history-toolbar">
+        <input
+          type="search"
+          aria-label={t.history.search}
+          placeholder={t.history.search}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setQueryTick((n) => n + 1);
+          }}
+        />
+        <select
+          aria-label={t.history.title}
+          value={connectionId}
+          onChange={(e) => {
+            setConnectionId(e.target.value);
+            setQueryTick((n) => n + 1);
+          }}
+        >
+          <option value="">{t.history.allConnections}</option>
+          {state.connections.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {confirmClear ? (
+          <span className="nv-history-confirm">
+            <button type="button" className="nv-btn danger sm" onClick={() => void onClearAll()}>
+              {t.history.clearConfirm}
+            </button>
+            <button type="button" className="nv-btn sm" onClick={() => setConfirmClear(false)}>
+              {t.history.keep}
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="nv-btn sm" onClick={() => setConfirmClear(true)}>
+            {t.history.clearAll}
+          </button>
+        )}
+      </div>
+      {!historyEnabled && <p className="nv-hint nv-history-privacy">{t.history.privacyOff}</p>}
+      {error !== null && <p className="nv-form-error">{error}</p>}
+      <ul className="nv-history-list">
+        {rows.map((r) => (
+          <li key={r.id} className={`nv-history-row nv-history-${r.status}`}>
+            <div className="nv-history-main" title={r.sql}>
+              <span className="nv-history-sql">{r.sql}</span>
+              <span className="nv-history-meta">
+                {r.database ?? ""} · {fmtDuration(r.duration_ms)} · {r.row_count} rows · {r.status}
+              </span>
+            </div>
+            <div className="nv-history-actions">
+              <button
+                type="button"
+                className="nv-icon-btn"
+                title={t.history.rerun}
+                aria-label={t.history.rerun}
+                onClick={() => onRerun(r)}
+              >
+                ⟳
+              </button>
+              <button
+                type="button"
+                className="nv-icon-btn"
+                title={t.history.copy}
+                aria-label={t.history.copy}
+                onClick={() => void copyText(r.sql)}
+              >
+                ⧉
+              </button>
+              <button
+                type="button"
+                className="nv-icon-btn"
+                title={t.history.delete}
+                aria-label={t.history.delete}
+                onClick={() => void onDelete(r.id)}
+              >
+                ✕
+              </button>
+            </div>
+          </li>
+        ))}
+        {rows.length === 0 && <li className="nv-muted nv-history-empty">{t.history.empty}</li>}
+      </ul>
+    </div>
+  );
+}

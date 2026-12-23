@@ -83,6 +83,9 @@ export interface MenuActions {
   saveArrangement: () => void;
   // M7 Stage D — open the CSV import wizard (connection-gated by buildMenu).
   importCsv: () => void;
+  // M8 Stage B — bring the opt-in history/snippets panels on-screen.
+  openHistory: () => void;
+  openSnippets: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -187,6 +190,11 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           enabled: gridAvailable,
           run: actions.gridFilter,
         },
+        { id: "view.sep4", role: "separator" },
+        // M8 Stage B: opt-in panels — always enabled (they work with or
+        // without a selected connection).
+        { id: "view.history", label: t.menu.queryHistory, run: actions.openHistory },
+        { id: "view.snippets", label: t.menu.snippets, run: actions.openSnippets },
       ],
     },
     {

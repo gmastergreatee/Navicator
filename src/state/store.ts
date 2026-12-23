@@ -806,6 +806,31 @@ export async function setShowSystemObjects(show: boolean): Promise<void> {
   await persistSettings({ ...s.settings, showSystemObjects: show });
 }
 
+/** M8: persist the history privacy toggle. Mirrored into the flat
+ *  `history.enabled` key the backend's recorder reads (Stage A policy). */
+export async function setHistoryEnabled(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, historyEnabled: enabled });
+  try {
+    await api.settingsSet("history.enabled", enabled);
+  } catch {
+    // Local state already updated; best-effort mirror.
+  }
+}
+
+/** M8: persist the history keep-count. Mirrored into the flat `history.cap`
+ *  key the backend prunes to (Stage A policy). */
+export async function setHistoryCap(cap: number): Promise<void> {
+  const clamped = Math.min(5000, Math.max(1, Math.round(cap)));
+  const s = store.getState();
+  await persistSettings({ ...s.settings, historyCap: clamped });
+  try {
+    await api.settingsSet("history.cap", clamped);
+  } catch {
+    // Local state already updated; best-effort mirror.
+  }
+}
+
 /** Toggle identity-cell editing for one table (M4 Stage D). Keyed by node id;
  *  `false` removes the entry so absent means "read-only" (the default). */
 export async function setGridIdentityEditing(nodeId: string, allow: boolean): Promise<void> {

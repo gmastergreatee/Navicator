@@ -35,6 +35,8 @@ import {
   saveActiveTab,
   toggleCommentActive,
 } from "../editor/actions";
+import { dockActivate, dockEnsure } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 
 interface PaletteItem {
   key: string;
@@ -83,6 +85,26 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         label: t.palette.openSettings,
         icon: "settings",
         run: () => openSettings(),
+      },
+      {
+        key: "cmd-history",
+        section: "commands",
+        label: t.palette.queryHistory,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.history, "history", "Query History");
+          dockActivate(PANEL_ID.history);
+        },
+      },
+      {
+        key: "cmd-snippets",
+        section: "commands",
+        label: t.palette.snippets,
+        icon: "code",
+        run: () => {
+          dockEnsure(PANEL_ID.snippets, "snippets", "Snippets");
+          dockActivate(PANEL_ID.snippets);
+        },
       },
     );
 

@@ -86,6 +86,8 @@ pub fn run() {
             commands::snippets_list,
             commands::snippet_save,
             commands::snippet_delete,
+            commands::snippets_export,
+            commands::snippets_import,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

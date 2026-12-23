@@ -60,6 +60,8 @@ import {
   selectNode,
   selectSidebarCollapsed,
   setGridIdentityEditing,
+  setHistoryCap,
+  setHistoryEnabled,
   setMode,
   setMotion,
   setShowSystemObjects,
@@ -1444,6 +1446,65 @@ describe("M2 setShowSystemObjects", () => {
       parent: "",
       includeSystem: false,
     });
+  });
+});
+
+describe("M8 history privacy settings", () => {
+  beforeEach(resetStore);
+
+  it("setHistoryEnabled persists the UI setting and mirrors the flat backend key", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setHistoryEnabled(false);
+
+    expect(store.getState().settings.historyEnabled).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({ historyEnabled: false }),
+    });
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "history.enabled",
+      value: false,
+    });
+  });
+
+  it("a failing mirror does not lose the local setting", async () => {
+    invokeMock.mockImplementation(async (_cmd: string, args?: { key?: string }) => {
+      if (args?.key === "history.enabled") throw new Error("mirror boom");
+      return undefined;
+    });
+
+    await setHistoryEnabled(true);
+
+    expect(store.getState().settings.historyEnabled).toBe(true);
+  });
+
+  it("setHistoryCap clamps to 1..5000, rounds, and mirrors the flat key", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setHistoryCap(99999);
+    expect(store.getState().settings.historyCap).toBe(5000);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "history.cap",
+      value: 5000,
+    });
+
+    await setHistoryCap(0);
+    expect(store.getState().settings.historyCap).toBe(1);
+
+    await setHistoryCap(250.6);
+    expect(store.getState().settings.historyCap).toBe(251);
+  });
+
+  it("a failing cap mirror does not lose the local setting", async () => {
+    invokeMock.mockImplementation(async (_cmd: string, args?: { key?: string }) => {
+      if (args?.key === "history.cap") throw new Error("mirror boom");
+      return undefined;
+    });
+
+    await setHistoryCap(120);
+
+    expect(store.getState().settings.historyCap).toBe(120);
   });
 });
 

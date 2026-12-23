@@ -51,6 +51,8 @@ import Tree from "./Tree";
 import EditorWorkspace from "../editor/EditorWorkspace";
 import NodeDetail from "./NodeDetail";
 import DiagramPanel from "./DiagramPanel";
+import HistoryPanel from "./HistoryPanel";
+import SnippetsPanel from "./SnippetsPanel";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
@@ -199,6 +201,11 @@ export default function AppShell() {
         ) : (
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );
+      case "history":
+        // M8 Stage B: opt-in panel (dockEnsure) — works with no connection.
+        return <HistoryPanel />;
+      case "snippets":
+        return <SnippetsPanel />;
       default:
         return <div className="nv-dock-hint">{t.dock.empty}</div>;
     }

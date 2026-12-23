@@ -1,0 +1,264 @@
+// @vitest-environment jsdom
+/**
+ * Query History panel contract (src/components/HistoryPanel.tsx):
+ *
+ * - Mount fetches `history_list` (limit 500, blank filters ignored) and
+ *   renders rows: SQL, database · duration · row count · status.
+ * - Typing in the search box does NOT hit SQLite; Enter re-queries with the
+ *   trimmed term; changing the connection filter re-queries immediately.
+ * - Re-run creates a NEW editor tab on the record's connection with the SQL.
+ * - Copy hands the SQL to the clipboard helper.
+ * - Delete removes the row locally after `history_delete`.
+ * - Clear-all is a two-step inline confirm; confirming calls `history_clear`
+ *   (null scope) and empties the list; canceling does nothing.
+ * - Privacy: `historyEnabled: false` shows the "recording is off" hint.
+ * - A failing query surfaces the error text.
+ *
+ * The Tauri command layer and clipboard are mocked.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import HistoryPanel from "./HistoryPanel";
+import { store, type AppState } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
+import { copyText } from "../util/clipboard";
+import { en as t } from "../i18n/en";
+import type { ConnectionSummary, HistoryRecord } from "../api";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("../util/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+vi.mock("../theme/engine", () => ({
+  DEFAULT_FONTS: { ui: "system-ui", editor: "monospace", editorSize: 13, lineHeight: 1.5 },
+  applyTokens: vi.fn(),
+  applyDensity: vi.fn(),
+  applyFonts: vi.fn(),
+  applyMotion: vi.fn(),
+  systemPrefersDark: () => true,
+  watchSystemDark: () => () => undefined,
+  currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
+}));
+
+const copyTextMock = vi.mocked(copyText);
+
+function resetStore(patch: Partial<AppState> = {}): void {
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue([]);
+  copyTextMock.mockClear();
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: null,
+    paletteOpen: false,
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+    ...patch,
+  });
+}
+
+function makeConnection(id: string, name: string): ConnectionSummary {
+  return {
+    id,
+    name,
+    engine: "mssql",
+    host: "localhost",
+    port: null,
+    database: null,
+    user: null,
+    auth_mode: "windows",
+    tls: true,
+    color: null,
+    note: null,
+    has_password: false,
+    created_at: 0,
+    updated_at: 0,
+    config: {
+      engine: "mssql",
+      version: 1,
+      host: "localhost",
+      port: null,
+      instance: null,
+      database: null,
+      auth: { mode: "windows" },
+      tls: { encrypt: true, trust_cert: true, ca_file: null },
+      transport: { kind: "tcp" },
+      query_timeout_secs: null,
+      application_name: "Navicator",
+    },
+  };
+}
+
+function makeRecord(id: number, overrides: Partial<HistoryRecord> = {}): HistoryRecord {
+  return {
+    id,
+    connection_id: "c1",
+    database: "TestDb",
+    sql: `SELECT ${id}`,
+    started_at: 1_700_000_000 + id,
+    duration_ms: 42,
+    row_count: 7,
+    status: "ok",
+    ...overrides,
+  };
+}
+
+/** The `history_list` invoke calls: [connectionId, search, limit] triples. */
+function listCalls(): unknown[][] {
+  return invokeMock.mock.calls
+    .filter((c) => c[0] === "history_list")
+    .map((c) => [c[1].connectionId, c[1].search, c[1].limit]);
+}
+
+beforeEach(() => {
+  resetStore();
+  resetWorkspace();
+});
+
+afterEach(cleanup);
+
+describe("HistoryPanel", () => {
+  it("fetches on mount and renders rows with metadata", async () => {
+    invokeMock.mockImplementation(async (_cmd: string, args?: { cmd?: string }) => {
+      void args;
+      return [makeRecord(1), makeRecord(2, { status: "error", duration_ms: 1500 })];
+    });
+
+    render(<HistoryPanel />);
+
+    expect(listCalls()).toEqual([[null, null, 500]]);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+    expect(screen.getByText("SELECT 2")).toBeTruthy();
+    // 42 ms stays as-is; 1500 ms formats to seconds.
+    expect(screen.getByText(/42 ms/)).toBeTruthy();
+    expect(screen.getByText(/1\.5 s/)).toBeTruthy();
+  });
+
+  it("empty history shows the empty hint", async () => {
+    invokeMock.mockResolvedValue([]);
+    render(<HistoryPanel />);
+    expect(await screen.findByText(t.history.empty)).toBeTruthy();
+  });
+
+  it("search re-queries only on Enter, with the trimmed term", async () => {
+    invokeMock.mockResolvedValue([]);
+    render(<HistoryPanel />);
+    await screen.findByText(t.history.empty);
+    expect(listCalls()).toHaveLength(1);
+
+    const box = screen.getByPlaceholderText(t.history.search);
+    fireEvent.change(box, { target: { value: "  fee  " } });
+    expect(listCalls()).toHaveLength(1); // typing alone does not query
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    expect(listCalls()[1]).toEqual([null, "fee", 500]);
+  });
+
+  it("the connection filter re-queries immediately and lists connections", async () => {
+    resetStore({ connections: [makeConnection("c1", "Local"), makeConnection("c2", "Prod")] });
+    invokeMock.mockResolvedValue([]);
+    render(<HistoryPanel />);
+    await screen.findByText(t.history.empty);
+
+    fireEvent.change(screen.getByLabelText(t.history.title), {
+      target: { value: "c2" },
+    });
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    expect(listCalls()[1][0]).toBe("c2");
+    expect(screen.getByText("Prod")).toBeTruthy();
+  });
+
+  it("re-run opens a new editor tab on the record's connection with the SQL", async () => {
+    invokeMock.mockResolvedValue([makeRecord(9, { sql: "UPDATE FeeInvoice SET x = 1" })]);
+    render(<HistoryPanel />);
+    const rerun = await screen.findByLabelText(t.history.rerun);
+
+    fireEvent.click(rerun);
+
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0].connectionId).toBe("c1");
+    expect(isGridTab(tabs[0])).toBe(false);
+    if (!isGridTab(tabs[0])) expect(tabs[0].sqlText).toBe("UPDATE FeeInvoice SET x = 1");
+  });
+
+  it("copy hands the SQL to the clipboard helper", async () => {
+    invokeMock.mockResolvedValue([makeRecord(3, { sql: "COPY ME" })]);
+    render(<HistoryPanel />);
+    fireEvent.click(await screen.findByLabelText(t.history.copy));
+    expect(copyTextMock).toHaveBeenCalledWith("COPY ME");
+  });
+
+  it("delete removes the row after history_delete", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1), makeRecord(2)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]);
+
+    await waitFor(() => expect(screen.queryByText("SELECT 1")).toBeNull());
+    expect(screen.getByText("SELECT 2")).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledWith("history_delete", { id: 1 });
+  });
+
+  it("clear-all is two-step: confirm wipes, cancel does nothing", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    // First click only arms the confirm.
+    fireEvent.click(screen.getByText(t.history.clearAll));
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "history_clear")).toHaveLength(0);
+
+    // Cancel hides the confirm without querying.
+    fireEvent.click(screen.getByText(t.history.keep));
+    expect(screen.getByText(t.history.clearAll)).toBeTruthy();
+
+    // Arm again and confirm.
+    fireEvent.click(screen.getByText(t.history.clearAll));
+    fireEvent.click(screen.getByText(t.history.clearConfirm));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("history_clear", { connectionId: null }),
+    );
+    expect(await screen.findByText(t.history.empty)).toBeTruthy();
+  });
+
+  it("shows the privacy hint when recording is disabled", async () => {
+    resetStore({
+      settings: { ...structuredClone(DEFAULT_SETTINGS), historyEnabled: false },
+    });
+    invokeMock.mockResolvedValue([]);
+    render(<HistoryPanel />);
+    expect(await screen.findByText(t.history.privacyOff)).toBeTruthy();
+  });
+
+  it("surfaces a failing query", async () => {
+    invokeMock.mockRejectedValue(new Error("db exploded"));
+    render(<HistoryPanel />);
+    expect(await screen.findByText("db exploded")).toBeTruthy();
+  });
+});

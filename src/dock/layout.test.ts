@@ -9,6 +9,7 @@ import {
   BASE_PANEL_TYPES,
   DockError,
   MIN_SPLIT,
+  PANEL_ID,
   type DockLayout,
   activate,
   closePanel,
@@ -19,6 +20,7 @@ import {
   dockFloating,
   dropOn,
   emptyLayout,
+  ensurePanel,
   findNodeById,
   floatPanel,
   isBasePanelType,
@@ -68,13 +70,16 @@ describe("defaultLayout", () => {
       expectValid(layout);
       expect(Object.keys(layout.panels)).toHaveLength(mode === "advanced" ? 4 : 3);
       // M6 Stage B: the diagram panel joins BASE_PANEL_TYPES but NOT the
-      // built-in arrangements — it is retyped in place on demand.
+      // built-in arrangements — it is retyped in place on demand. M8 Stage B:
+      // history/snippets are opt-in via ensurePanel — same, not in defaults.
       const expectedPresent: Record<string, boolean> = {
         connections: true,
         tree: true,
         queryEditor: true,
         inspector: mode === "advanced",
         diagram: false,
+        history: false,
+        snippets: false,
       };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);
@@ -386,6 +391,77 @@ describe("type helpers", () => {
   it("isBasePanelType matches the base list", () => {
     expect(isBasePanelType("connections")).toBe(true);
     expect(isBasePanelType("Connections, Query Editor")).toBe(false);
+  });
+});
+
+describe("ensurePanel (M8 Stage B opt-in panels)", () => {
+  it("tabs the panel into the editor group and makes it active", () => {
+    const layout = normalLayout();
+    const next = ensurePanel(layout, "main:history", "history", "Query History");
+    expectValid(next);
+    expect(next.panels["main:history"]).toEqual({
+      id: "main:history",
+      type: "history",
+      title: "Query History",
+    });
+    const groups = collectGroups(next.root);
+    const g = groups.find((x) => x.panels.includes("main:history"));
+    expect(g).toBeDefined();
+    expect(g!.panels).toContain("main:queryEditor");
+  });
+
+  it("activates the new panel in its group", () => {
+    const layout = normalLayout();
+    const next = ensurePanel(layout, PANEL_ID.snippets, "snippets", "Snippets");
+    const walk = (node: DockLayout["root"]): void => {
+      if (!node || node.kind !== "group") {
+        if (node && node.kind === "split") node.children.forEach(walk);
+        return;
+      }
+      if (node.panels.includes("main:snippets")) expect(node.active).toBe("main:snippets");
+    };
+    walk(next.root);
+  });
+
+  it("is idempotent — a second call returns the very same layout", () => {
+    const layout = normalLayout();
+    const once = ensurePanel(layout, "main:history", "history", "Query History");
+    const twice = ensurePanel(once, "main:history", "history", "Query History");
+    expect(twice).toBe(once);
+  });
+
+  it("leaves a floating panel floating (still idempotent)", () => {
+    const layout = floatPanel(normalLayout(), PANEL_ID.tree);
+    const next = ensurePanel(layout, PANEL_ID.tree, "tree", "Schema Tree");
+    expect(next).toBe(layout);
+    expect(next.floating).toContain(PANEL_ID.tree);
+  });
+
+  it("falls back to the tree group when the editor anchor is closed", () => {
+    const layout = closePanel(normalLayout(), PANEL_ID.queryEditor);
+    const next = ensurePanel(layout, "main:history", "history", "Query History");
+    expectValid(next);
+    const groups = collectGroups(next.root);
+    const g = groups.find((x) => x.panels.includes("main:history"));
+    expect(g).toBeDefined();
+    expect(g!.panels).toContain("main:tree");
+  });
+
+  it("splits beside the root when no anchor group exists at all", () => {
+    // Float everything: no docked group remains as an anchor.
+    let layout = normalLayout();
+    for (const id of Object.keys(layout.panels)) layout = floatPanel(layout, id);
+    const next = ensurePanel(layout, "main:snippets", "snippets", "Snippets");
+    expectValid(next);
+    expect(next.panels["main:snippets"]).toBeTruthy();
+    expect(next.floating).not.toContain("main:snippets");
+  });
+
+  it("becomes the root group of an empty layout", () => {
+    const next = ensurePanel(emptyLayout(), "main:history", "history", "Query History");
+    expectValid(next);
+    expect(next.root!.kind).toBe("group");
+    expect(next.floating).toEqual([]);
   });
 });
 

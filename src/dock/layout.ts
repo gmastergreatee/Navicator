@@ -81,13 +81,17 @@ export interface DockLayout {
 export class DockError extends Error {}
 
 /** Base window types (docs/roadmap/m5-panel-docking.md task 3). Query log
- *  registers in M8; results panels register when they become windows. */
+ *  registers in M8; results panels register when they become windows.
+ *  `history`/`snippets` are M8 Stage B opt-in panels: they are NOT in
+ *  defaultLayout — they appear via `ensurePanel` (menu / palette command). */
 export const BASE_PANEL_TYPES = [
   "connections",
   "tree",
   "queryEditor",
   "inspector",
   "diagram",
+  "history",
+  "snippets",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -129,6 +133,8 @@ export const PANEL_ID = {
   queryEditor: "main:queryEditor",
   inspector: "main:inspector",
   diagram: "main:diagram",
+  history: "main:history",
+  snippets: "main:snippets",
 } as const;
 
 /**
@@ -585,6 +591,43 @@ export function retypePanel(
   };
 }
 
+/** Opt-in panel insertion (M8 Stage B): register `panelId` and tab it into
+ *  the group holding `anchorId` (default: the query editor), making it the
+ *  active tab. Idempotent — if the panel is already docked or floating the
+ *  layout comes back unchanged. When no anchor group exists (custom layout
+ *  with the editor closed, or an empty layout) the panel splits in beside
+ *  the root instead, so this never throws for a well-formed layout. */
+export function ensurePanel(
+  layout: DockLayout,
+  panelId: string,
+  type: string,
+  title: string,
+  anchorId: string = PANEL_ID.queryEditor,
+): DockLayout {
+  if (findGroup(layout, panelId) !== null || layout.floating.includes(panelId)) return layout;
+  const panels = { ...layout.panels, [panelId]: { id: panelId, type, title } };
+
+  const anchor = findGroup(layout, anchorId) ?? findGroup(layout, PANEL_ID.tree);
+  if (anchor) {
+    return {
+      root: replaceNode(layout.root, anchor.id, {
+        ...anchor,
+        panels: [...anchor.panels, panelId],
+        active: panelId,
+      }),
+      floating: layout.floating,
+      panels,
+    };
+  }
+  // No anchor group: split beside whatever exists (or become the root).
+  if (!layout.root) return { root: group(`g:${panelId}`, [panelId]), floating: layout.floating, panels };
+  return {
+    root: enforceMin(split(`s:root:${panelId}`, "h", [layout.root, group(`g:${panelId}`, [panelId])])),
+    floating: layout.floating,
+    panels,
+  };
+}
+
 /** Display name for a window type (base types map to their human labels;
  *  composite names map per part). Used for titles AND dropdown labels. */
 export function typeTitle(type: string): string {
@@ -594,6 +637,8 @@ export function typeTitle(type: string): string {
     queryEditor: "Query Editor",
     inspector: "Node Inspector",
     diagram: "ER Diagram",
+    history: "Query History",
+    snippets: "Snippets",
   };
   return type
     .split(",")

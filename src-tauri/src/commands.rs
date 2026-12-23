@@ -992,6 +992,41 @@ pub fn snippet_delete(storage: State<'_, Storage>, id: String) -> Result<(), Str
     storage.snippet_delete(&id).map_err(err)
 }
 
+/// M8 Stage B: write every snippet as a pretty-printed JSON array to `path`
+/// (export = full snapshot, readable by hand and by `snippets_import`).
+/// Returns the number of snippets exported.
+fn export_snippets_to(storage: &Storage, path: &str) -> Result<u64, String> {
+    let snippets = storage.snippets_list().map_err(err)?;
+    let json = serde_json::to_string_pretty(&snippets).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(snippets.len() as u64)
+}
+
+/// M8 Stage B: read a JSON array of snippets from `path` and create them as
+/// NEW rows (imported ids are dropped, so importing never overwrites local
+/// snippets). Returns the number of snippets imported.
+fn import_snippets_from(storage: &Storage, path: &str) -> Result<u64, String> {
+    let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let parsed: Vec<SaveSnippetRequest> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let mut count = 0u64;
+    for mut request in parsed {
+        request.id = None; // always create fresh rows on import
+        storage.snippet_save(&request).map_err(err)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn snippets_export(storage: State<'_, Storage>, path: String) -> Result<u64, String> {
+    export_snippets_to(&storage, &path)
+}
+
+#[tauri::command]
+pub fn snippets_import(storage: State<'_, Storage>, path: String) -> Result<u64, String> {
+    import_snippets_from(&storage, &path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1084,5 +1119,111 @@ mod tests {
         let list = storage.history_list(None, None, 0).expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].sql, "SELECT 2");
+    }
+
+    fn save_snippet(storage: &Storage, title: &str, sql: &str, tags: Vec<String>) -> Snippet {
+        storage
+            .snippet_save(&SaveSnippetRequest {
+                id: None,
+                title: title.into(),
+                sql: sql.into(),
+                tags: Some(tags),
+            })
+            .expect("save snippet")
+    }
+
+    #[test]
+    fn snippets_export_import_round_trip_creates_fresh_rows() {
+        let dir = TempDir::new("snippets-roundtrip");
+        let source = Storage::open(&dir.0).expect("open source");
+        let a = save_snippet(&source, "Alpha", "SELECT 1", vec!["x".into()]);
+        let b = save_snippet(&source, "Beta", "SELECT 2", Vec::new());
+
+        let file = dir.0.join("snippets.json");
+        let path = file.to_str().expect("utf-8 path");
+        assert_eq!(export_snippets_to(&source, path).expect("export"), 2);
+
+        // The file is a hand-readable JSON array of the stored snippets.
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
+        assert_eq!(on_disk.as_array().expect("array").len(), 2);
+
+        // Import into a FRESH database: ids are dropped, rows are new.
+        let target = Storage::open(&dir.0.join("target")).expect("open target");
+        assert_eq!(import_snippets_from(&target, path).expect("import"), 2);
+        let imported = target.snippets_list().expect("list");
+        assert_eq!(imported.len(), 2);
+        assert!(imported.iter().all(|s| s.id != a.id && s.id != b.id));
+        assert_eq!(imported.iter().filter(|s| s.title == "Alpha").count(), 1);
+        assert_eq!(imported.iter().find(|s| s.title == "Alpha").expect("alpha").tags, vec!["x"]);
+        assert!(imported.iter().find(|s| s.title == "Beta").expect("beta").tags.is_empty());
+    }
+
+    #[test]
+    fn snippets_import_into_the_same_database_duplicates_not_overwrites() {
+        let dir = TempDir::new("snippets-duplicate");
+        let storage = Storage::open(&dir.0).expect("open");
+        let original = save_snippet(&storage, "Same", "SELECT 9", Vec::new());
+
+        let file = dir.0.join("out.json");
+        let path = file.to_str().expect("utf-8 path");
+        export_snippets_to(&storage, path).expect("export");
+        assert_eq!(import_snippets_from(&storage, path).expect("import"), 1);
+
+        let list = storage.snippets_list().expect("list");
+        assert_eq!(list.len(), 2, "import must create a second row");
+        assert!(list.iter().all(|s| s.title == "Same"));
+        assert!(list.iter().any(|s| s.id == original.id), "original untouched");
+    }
+
+    #[test]
+    fn snippets_export_of_an_empty_library_is_an_empty_array() {
+        let dir = TempDir::new("snippets-empty");
+        let storage = Storage::open(&dir.0).expect("open");
+        let file = dir.0.join("empty.json");
+        let path = file.to_str().expect("utf-8 path");
+        assert_eq!(export_snippets_to(&storage, path).expect("export"), 0);
+        assert_eq!(
+            std::fs::read_to_string(path).expect("read").trim(),
+            "[]",
+            "empty library exports as []"
+        );
+        assert_eq!(import_snippets_from(&storage, path).expect("import"), 0);
+    }
+
+    #[test]
+    fn snippets_import_is_non_atomic_and_pins_the_partial_behavior() {
+        let dir = TempDir::new("snippets-partial");
+        let storage = Storage::open(&dir.0).expect("open");
+        // First entry is valid, second has an empty title (backend-invalid).
+        let file = dir.0.join("partial.json");
+        std::fs::write(
+            &file,
+            r#"[{"id":"ignored","title":"Good","sql":"SELECT 1","tags":null},{"id":null,"title":"  ","sql":"x","tags":null}]"#,
+        )
+        .expect("write");
+        let path = file.to_str().expect("utf-8 path");
+        assert!(import_snippets_from(&storage, path).is_err());
+        let list = storage.snippets_list().expect("list");
+        assert_eq!(list.len(), 1, "entries before the failure stay committed");
+        assert_eq!(list[0].title, "Good");
+    }
+
+    #[test]
+    fn snippets_import_errors_on_missing_file_and_bad_json() {
+        let dir = TempDir::new("snippets-bad");
+        let storage = Storage::open(&dir.0).expect("open");
+
+        let missing = dir.0.join("nope.json");
+        assert!(import_snippets_from(&storage, missing.to_str().expect("path")).is_err());
+
+        let bad = dir.0.join("bad.json");
+        std::fs::write(&bad, "not json").expect("write");
+        assert!(import_snippets_from(&storage, bad.to_str().expect("path")).is_err());
+
+        // Wrong shape (object instead of array) is also rejected.
+        let obj = dir.0.join("obj.json");
+        std::fs::write(&obj, r#"{"title":"x"}"#).expect("write");
+        assert!(import_snippets_from(&storage, obj.to_str().expect("path")).is_err());
     }
 }

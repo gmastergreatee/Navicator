@@ -42,6 +42,11 @@ export interface UiSettings {
    * `information_schema`, `is_ms_shipped`). Default off — matches the
    * backend `BrowseOptions` default. */
   showSystemObjects: boolean;
+  /** M8: record every editor run in the local history (backend honors the
+   * same `history.enabled` key when pruning/recording). Default on. */
+  historyEnabled: boolean;
+  /** M8: history keep-count the backend prunes to (default 500, 1..5000). */
+  historyCap: number;
   /** Per-table opt-in for editing identity columns (M4 Stage D), keyed by
    * node id (`table:<db>:<schema>:<name>`). Absent key = identity cells are
    * read-only (the Navicat-style default with a silent no-op on edit
@@ -75,6 +80,8 @@ export const DEFAULT_SETTINGS: UiSettings = {
   motion: "normal",
   sidebarCollapsed: {},
   showSystemObjects: false,
+  historyEnabled: true,
+  historyCap: 500,
   gridIdentityEditing: {},
   dockSession: null,
   modeArrangements: {},
@@ -205,6 +212,15 @@ export function mergeSettings(stored: unknown): UiSettings {
     // (off), so a corrupt stored value degrades safely.
     showSystemObjects:
       typeof raw.showSystemObjects === "boolean" ? raw.showSystemObjects : d.showSystemObjects,
+    // Same defensive merge for the M8 privacy toggle (default ON — recording
+    // only stops when the user explicitly turns it off).
+    historyEnabled:
+      typeof raw.historyEnabled === "boolean" ? raw.historyEnabled : d.historyEnabled,
+    // Keep-count: finite integers only, clamped to the backend's 1..5000.
+    historyCap:
+      typeof raw.historyCap === "number" && Number.isFinite(raw.historyCap)
+        ? Math.min(5000, Math.max(1, Math.round(raw.historyCap)))
+        : d.historyCap,
     gridIdentityEditing,
   };
 }

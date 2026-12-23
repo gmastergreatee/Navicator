@@ -36,7 +36,8 @@ import {
   toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
-import { saveArrangementToMode } from "../dock/dockStore";
+import { dockActivate, dockEnsure, saveArrangementToMode } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
 import {
   copyActive,
@@ -150,6 +151,15 @@ export default function MenuBar() {
       saveArrangement: () => void saveArrangementToMode(selectActiveMode(store.getState()).id),
       // M7 Stage D — CSV import wizard (Tools menu; connection-gated).
       importCsv: () => openImport(),
+      // M8 Stage B — opt-in dock panels (View menu + palette).
+      openHistory: () => {
+        dockEnsure(PANEL_ID.history, "history", "Query History");
+        dockActivate(PANEL_ID.history);
+      },
+      openSnippets: () => {
+        dockEnsure(PANEL_ID.snippets, "snippets", "Snippets");
+        dockActivate(PANEL_ID.snippets);
+      },
     }),
     [selectedId],
   );

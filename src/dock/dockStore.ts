@@ -23,6 +23,7 @@ import {
   deserializeLayout,
   dockFloating,
   dropOn,
+  ensurePanel,
   findNodeById,
   findPanelSlot,
   floatPanel,
@@ -176,6 +177,12 @@ export function dockBack(panelId: string): void {
 
 export function dockRetype(panelId: string, type: string, title?: string): void {
   dockStore.setLayout(retypePanel(dockStore.getState().layout, panelId, type, title));
+}
+
+/** M8 Stage B: bring an opt-in panel (history/snippets) on-screen. Idempotent
+ *  — if it is already docked or floating, only activates it. */
+export function dockEnsure(panelId: string, type: string, title: string): void {
+  dockStore.setLayout(ensurePanel(dockStore.getState().layout, panelId, type, title));
 }
 
 export function dockResize(splitId: string, index: number, size: number): void {

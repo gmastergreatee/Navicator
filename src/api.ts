@@ -675,6 +675,90 @@ export async function editorTabDelete(id: string): Promise<void> {
   await invoke<void>("editor_tab_delete", { id });
 }
 
+// --- M8 Stage B: history & snippets -------------------------------------------
+
+/** One recorded statement execution (mirrors storage/db.rs HistoryRecord).
+ *  `started_at` is unix seconds; `status` is "ok" | "error" | "cancelled". */
+export interface HistoryRecord {
+  id: number;
+  connection_id: string;
+  database: string | null;
+  sql: string;
+  started_at: number;
+  duration_ms: number;
+  row_count: number;
+  status: string;
+}
+
+/** A saved SQL snippet; `tags` round-trip as a JSON array string in SQLite. */
+export interface Snippet {
+  id: string;
+  title: string;
+  sql: string;
+  tags: string[];
+  created_at: number;
+}
+
+/** Create-or-update request. `id: null` = create (backend assigns a uuid);
+ *  `tags: null` resets to empty on update. */
+export interface SaveSnippetRequest {
+  id: string | null;
+  title: string;
+  sql: string;
+  tags: string[] | null;
+}
+
+/** Newest-first history page. Blank connection/search filters are ignored;
+ *  `limit` defaults to 200 server-side and is capped at 5000. */
+export async function historyList(opts: {
+  connectionId?: string | null;
+  search?: string | null;
+  limit?: number;
+}): Promise<HistoryRecord[]> {
+  return invoke<HistoryRecord[]>("history_list", {
+    connectionId: opts.connectionId ?? null,
+    search: opts.search ?? null,
+    limit: opts.limit ?? null,
+  });
+}
+
+/** Delete one history row. Idempotent — unknown ids are a no-op. */
+export async function historyDelete(id: number): Promise<void> {
+  await invoke<void>("history_delete", { id });
+}
+
+/** Delete history; `connectionId` scopes the wipe, null = everything.
+ *  Returns the number of deleted rows. */
+export async function historyClear(connectionId?: string | null): Promise<number> {
+  return invoke<number>("history_clear", { connectionId: connectionId ?? null });
+}
+
+/** All snippets, oldest first. */
+export async function snippetsList(): Promise<Snippet[]> {
+  return invoke<Snippet[]>("snippets_list");
+}
+
+/** Create-or-update one snippet; returns the stored row (authoritative id
+ *  and created_at). Empty titles are rejected by the backend. */
+export async function snippetSave(request: SaveSnippetRequest): Promise<Snippet> {
+  return invoke<Snippet>("snippet_save", { request });
+}
+
+/** Delete one snippet. Idempotent — unknown ids are a no-op. */
+export async function snippetDelete(id: string): Promise<void> {
+  await invoke<void>("snippet_delete", { id });
+}
+
+/** M8 Stage B: write all snippets as JSON to `path`; returns the count. */
+export async function snippetsExport(path: string): Promise<number> {
+  return invoke<number>("snippets_export", { path });
+}
+
+/** M8 Stage B: create snippets from a JSON file at `path`; returns the count. */
+export async function snippetsImport(path: string): Promise<number> {
+  return invoke<number>("snippets_import", { path });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

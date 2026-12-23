@@ -21,6 +21,8 @@ import {
   setThemeVariant,
   setWindowOverride,
   setShowSystemObjects,
+  setHistoryEnabled,
+  setHistoryCap,
   useApp,
   requestCloseSettings,
   WINDOW_SCOPE,
@@ -182,6 +184,32 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               {t.settings.showSystemObjects}
             </label>
             <p className="nv-hint">{t.settings.showSystemObjectsHint}</p>
+          </section>
+
+          {/* M8 Stage B: query-history privacy + keep count. Both mirror into
+              the flat backend keys the recorder/pruner read. */}
+          <section>
+            <h3>{t.settings.history}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.historyEnabled}
+                onChange={(e) => void setHistoryEnabled(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.historyEnabled}
+            </label>
+            <p className="nv-hint">{t.settings.historyEnabledHint}</p>
+            <label className="nv-field">
+              <span>{t.settings.historyCap}</span>
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                disabled={!s.historyEnabled}
+                value={s.historyCap}
+                onChange={(e) => void setHistoryCap(Number(e.currentTarget.value))}
+              />
+            </label>
           </section>
 
           <section>

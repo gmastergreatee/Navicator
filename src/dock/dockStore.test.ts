@@ -20,6 +20,7 @@ import {
   dockClose,
   dockDock,
   dockDrop,
+  dockEnsure,
   dockFloat,
   dockMirror,
   dockResize,
@@ -172,6 +173,30 @@ describe("dock actions", () => {
     expect(currentLayout().floating).toContain(PANEL_ID.tree);
     dockBack(PANEL_ID.tree);
     expect(currentLayout().floating).not.toContain(PANEL_ID.tree);
+  });
+
+  it("M8: dockEnsure registers an opt-in panel and activates it", () => {
+    dockEnsure("main:history", "history", "Query History");
+    expect(dockStore.getState().dirty).toBe(true);
+    expect(currentLayout().panels["main:history"]).toEqual({
+      id: "main:history",
+      type: "history",
+      title: "Query History",
+    });
+    // The new panel is the active tab of the group it joined.
+    const walk = (node: DockLayout["root"]): void => {
+      if (!node) return;
+      if (node.kind === "split") return node.children.forEach(walk);
+      if (node.panels.includes("main:history")) expect(node.active).toBe("main:history");
+    };
+    walk(currentLayout().root);
+  });
+
+  it("M8: dockEnsure is idempotent — the layout reference stays unchanged", () => {
+    dockEnsure("main:snippets", "snippets", "Snippets");
+    const before = currentLayout();
+    dockEnsure("main:snippets", "snippets", "Snippets");
+    expect(currentLayout()).toBe(before); // engine no-op, same reference
   });
 });
 

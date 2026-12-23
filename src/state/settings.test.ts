@@ -316,3 +316,35 @@ describe("mergeSettings — diagram positions (M6 Stage C)", () => {
     }
   });
 });
+
+describe("mergeSettings — history privacy (M8)", () => {
+  it("defaults: recording on, cap 500", () => {
+    expect(DEFAULT_SETTINGS.historyEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.historyCap).toBe(500);
+    expect(mergeSettings(null).historyEnabled).toBe(true);
+    expect(mergeSettings({}).historyCap).toBe(500);
+  });
+
+  it("historyEnabled keeps real booleans only", () => {
+    expect(mergeSettings({ historyEnabled: false }).historyEnabled).toBe(false);
+    expect(mergeSettings({ historyEnabled: true }).historyEnabled).toBe(true);
+    for (const bad of ["yes", 1, 0, null, [], {}]) {
+      expect(mergeSettings({ historyEnabled: bad }).historyEnabled).toBe(true);
+    }
+  });
+
+  it("historyCap clamps to 1..5000 and rounds", () => {
+    expect(mergeSettings({ historyCap: 100 }).historyCap).toBe(100);
+    expect(mergeSettings({ historyCap: 0 }).historyCap).toBe(1);
+    expect(mergeSettings({ historyCap: -5 }).historyCap).toBe(1);
+    expect(mergeSettings({ historyCap: 1e9 }).historyCap).toBe(5000);
+    expect(mergeSettings({ historyCap: 250.6 }).historyCap).toBe(251);
+    expect(mergeSettings({ historyCap: 250.4 }).historyCap).toBe(250);
+  });
+
+  it("historyCap degrades on NaN/Infinity/non-numbers", () => {
+    for (const bad of [NaN, Infinity, -Infinity, "300", null, [], {}]) {
+      expect(mergeSettings({ historyCap: bad }).historyCap).toBe(500);
+    }
+  });
+});
