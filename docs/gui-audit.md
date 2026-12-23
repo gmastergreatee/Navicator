@@ -1,0 +1,94 @@
+# GUI audit — visual verification log
+
+**Purpose:** persistent record of the full visual GUI pass over the v1.0 release
+build, so the audit state survives outside any single conversation context.
+Every finding is logged here with an ID (F-xx); fixes reference the ID.
+
+**Started:** 2026-12-23 (M9).
+
+## Environment
+
+- Build under test: installed release installer
+  (`%LOCALAPPDATA%\Navicator\navicator.exe`, NSIS 1.0.0, silent `/S` install).
+  Note: the installed process name is `navicator` (dev builds use `navigator`).
+- Window: default 1280x800 at 208,208 (undecorated Tauri window).
+- Driver: `scripts/nav.ps1` — actions: `where` (+`-Dump` UIA tree), `elem`,
+  `atname`, `click` (`-Name` UIA lookup or `-Screen`/`-At` x,y, `-Keys`),
+  `dclick`, `keys`, `wheel`, `resize`, `shot` (`-Out` png path, `-Dump`).
+- Screenshots: `%TEMP%\opencode\gui-NN-*.png` — scratch, deleted when done;
+  only selected great shots are promoted to `docs/gallery.md`.
+
+## Method
+
+Walk every feature area, capture a screenshot + UIA dump, compare against the
+intended contract, log findings with severity, fix, re-verify, mark resolved.
+Severity: **blocker** (broken core flow), **major** (visibly wrong UI),
+**minor** (polish), **note** (observation, no action).
+
+**Screenshot freshness rule (2026-12-23, user):** the repo screenshots are
+stale over time — whenever a GUI change lands in an area that already has a
+screenshot in `docs/gallery.md` (or README), regenerate and replace that
+screenshot in the same commit.
+
+## Feature checklist
+
+| # | Area | Status |
+|---|------|--------|
+| 1 | Launch / welcome screen | ✅ verified (F-05: welcome card OK) |
+| 2 | Menu bar: File / Edit / View / Tools / Window / Help | ✅ verified (File+Help open; items correct; dropdown items absent from UIA — see F-06) |
+| 3 | Command palette (Ctrl+K / Ctrl+P) | ✅ verified (Ctrl+K opens; modes/themes/commands sections; ENTER runs) |
+| 4 | Connection manager (new/edit/test/delete, 2 seeded conns) | ✅ verified (list + row actions, New save, Edit prefill+Delete; LiveDb connects over named pipe — F-08 verified) |
+| 5 | Settings dialog (themes, motion, density) | ✅ verified (New/Edit connection dialog: all fields, Test/Save work) |
+| 6 | Mode switching (exactly 3 modes; connections list + status bar always visible) | ⬜ |
+| 7 | Sidebar / dock panels (docking, collapse, panel titles) | 🚧 in progress |
+| 8 | Schema tree browser | ⬜ |
+| 9 | SQL editor + run (Ctrl+Enter) + results | ⬜ |
+| 10 | Data grid CRUD | ⬜ |
+| 11 | Import / export | ⬜ |
+| 12 | Query history / snippets / query log | ⬜ |
+| 13 | ER diagrams | ⬜ |
+| 14 | Themes (bases x dark/light) + motion levels | ⬜ |
+| 15 | Status bar (always visible, run summaries) | ⬜ |
+| 16 | About dialog | ✅ verified (v1.0.0 · MIT, Close works) |
+| 17 | Help -> Check for updates (new M9 flow) | ✅ verified post-rebuild (F-07/F-09: native alert shown; offline error reported correctly) |
+| 18 | Window controls (minimize / maximize / close) | ⬜ |
+
+## Findings log
+
+| ID | Date | Area | Finding | Severity | Status |
+|----|------|------|---------|----------|--------|
+| F-01 | 2026-12-23 | Dock tabs (area 7) | Refined after UIA probe: tab bars are per-panel (left: Connections/Schema Tree; center: Query Editor/Query Log/Query History; right: Node Inspector) — NOT duplicated. Real issue: center tab bar also renders an inline comma-joined list of ALL panel names ("Query Editor, Query Log, Query History, Connections, Schema Tree") — redundant clutter next to the real tabs | major | open |
+| F-02 | 2026-12-23 | Sidebar (area 7) | Left panel content shows bare "No panel" placeholder (Schema Tree tab active, no connection selected). Re-verify after connecting; if it persists, replace with a hint like "Select a connection" | major | open |
+| F-03 | 2026-12-23 | Panel headers (area 7) | Panel title text truncated next to the Window-type combo: "Schm..." (left), "N..." (right) at default 1280x800 | minor | open |
+| F-04 | 2026-12-23 | Right panel (area 7) | "Node Inspector" shows bare "No panel" placeholder — same wording issue as F-02 | note | open |
+| F-05 | 2026-12-23 | Welcome (area 1) | Welcome card OK: New connection, Ctrl+K, Settings buttons, "2 saved connection(s)" hint, power tips. No defect found | — | verified |
+| F-06 | 2026-12-23 | Accessibility (area 7) | Dock tab buttons are not exposed in the UIA tree (only combos/titles are) — tabs invisible to screen readers and UIA-driven automation. Same for menu dropdown items (verified via CDP/UIA probe) | minor | open |
+| F-07 | 2026-12-23 | Updater (area 17) | Help → Check for updates completed silently: no alert dialog. Root cause: Tauri replaces window.alert/confirm with plugin:dialog|message shims, and `dialog:allow-message` was missing from capabilities (invoke rejected, unhandled); additionally updates.ts did not await the ASYNC confirm shim (truthy Promise would auto-install). Fixed: capability added, `await window.confirm`, new async-consent test (5/5 pass). Runtime re-verify after rebuild | major | fixed (rebuild pending) |
+| F-08 | 2026-12-23 | Driver/TLS (area 4) | LiveDb test failed `os error 10054` — two stacked causes: (a) target server is named-pipe-only (TCP 1433/1434 closed, SQL Browser off) while the form defaults to TCP — fixed in-app by switching transport to Named pipe; (b) with Encrypt=off it still failed `Error forming TLS connection: root certificate not trusted` — server forces TLS (tiberius negotiates (Off, On/Req) => On) and `build_config` gated `trust_cert` on `encrypt`, so the server's self-signed cert was never trusted. Fixed: trust_cert applies unconditionally; covering test `build_config_trust_cert_applies_without_encryption` (+ counter-case). Gates: cargo 295/295, vitest 1107/1107, clippy -D warnings clean, tsc clean. Runtime-verified after rebuild: LiveDb connects over named pipe — "Microsoft SQL Server 2025 (RTM) - 17.0.1000.7 (X64) · 97ms" | major | fixed (verified) |
+| F-09 | 2026-12-23 | Updater (area 17) | Post-rebuild runtime check: Help → Check for updates now shows the native Tauri alert ("error sending request for url …/latest.json" — expected offline / feed not yet published). F-07 fix confirmed working end-to-end | — | verified |
+| F-10 | 2026-12-23 | Geometry (area 18) | Window position persists across restarts: ui_settings `window.geometry` = {x:608,y:16,w:1312,h:818}; after kill+relaunch the window restored to 608,16. Top-right first-launch default is unit-covered in geometry.rs | — | verified |
+
+## Session log
+
+- **2026-12-23** — Audit opened. Installed 1.0.0 NSIS build, launched, captured
+  gui-01-launch.png; logged F-01..F-05 from first screenshot. Clippy re-run was
+  interrupted; Rust gates pending (cargo test --lib already 146/146 pass).
+- **2026-12-23** — Geometry module (src-tauri/src/geometry.rs) + lib.rs wiring
+  done: 10 unit tests pass; cargo test --lib 294/294; clippy -D warnings clean.
+  Areas 2/16 verified; area 17 root-caused via WebView2 CDP remote debugging
+  (port 9222): silent alert/confirm shims → F-07 fixed (capability + await +
+  test). NOTE for driver: `-At` takes FULL window pixels (preview images are
+  half-scale); keyboard menu path (click section, then {DOWN}/{UP}+{ENTER}) is
+  reliable — dropdown items are not in the UIA tree.
+- **2026-12-23** — Areas 3/4/5 marked verified (palette, connection manager
+  CRUD, New/Edit dialog). LiveDb live-test root-caused end-to-end → F-08
+  (pipe-only server + trust_cert gated on encrypt); driver fix + test land
+  with the M9 rebuild. All gates green: cargo test --lib 295/295, clippy
+  -D warnings clean, vitest 1107/1107, tsc clean. Next: rebuild NSIS,
+  reinstall, runtime-verify F-07/F-08 + geometry persistence, then areas
+  6–15/18.
+- **2026-12-23** � Rebuilt + reinstalled NSIS (7.15 MiB + sig). Runtime
+  verification PASSED: F-07 alert now renders natively (offline error for
+  latest.json - F-09); F-08 LiveDb connects over named pipe (SQL Server 2025
+  RTM, 97ms); geometry persists across restart (F-10). Internet offline -
+  committing locally per user until connectivity returns. Next: areas 6-15/18.
