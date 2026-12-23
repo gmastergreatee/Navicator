@@ -2547,6 +2547,58 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 
 /* --- M2: schema tree ------------------------------------------------------ */
 
+/* I-2: sticky breadcrumb of the selected node's expanded path. Sticks to the
+   top of the nearest scroll container (sidebar list / docked tree panel). */
+.nv-tree-crumb {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 3px 8px;
+  background: var(--nv-bg-raised);
+  border-bottom: 1px solid var(--nv-border);
+  font-size: 11px;
+}
+
+.nv-crumb-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.nv-crumb-seg {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 1px 3px;
+  font: inherit;
+  color: var(--nv-text-muted);
+  cursor: pointer;
+  border-radius: var(--nv-radius);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-crumb-seg:hover {
+  background: var(--nv-accent-soft);
+  color: var(--nv-text);
+}
+
+.nv-crumb-seg.current {
+  color: var(--nv-text);
+  font-weight: 600;
+}
+
+.nv-crumb-sep {
+  color: var(--nv-text-faint);
+  padding: 0 1px;
+}
+
 .nv-tree {
   list-style: none;
   margin: 2px 0 6px;

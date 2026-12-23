@@ -248,6 +248,8 @@ export const en = {
     copySelectTop: "Copy SELECT TOP 100",
     expand: "Expand",
     collapse: "Collapse",
+    // I-2: accessible label for the selected node's path breadcrumb.
+    path: "Selected path",
   },
   node: {
     ddl: "DDL",

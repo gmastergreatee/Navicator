@@ -43,10 +43,36 @@ type Item =
   | { kind: "row"; row: FlatRow }
   | { kind: "note"; note: "loading" | "error"; parentId: string; level: number };
 
+/** Type-ahead buffer window: keystrokes slower than this start a new buffer. */
+const TYPE_AHEAD_MS = 600;
+
+/**
+ * I-2 keyboard type-ahead: find the next visible row (from `index`, wrapping)
+ * whose label starts with `buf`, case-insensitively; when no row matches the
+ * full buffer, fall back to its first character. Pure; exported for tests.
+ */
+export function findTypeAhead(rows: FlatRow[], index: number, buf: string): FlatRow | null {
+  const n = rows.length;
+  if (n === 0 || buf === "") return null;
+  const needle = buf.toLowerCase();
+  for (let step = 1; step <= n; step += 1) {
+    const row = rows[(index + step) % n];
+    if (row.node.label.toLowerCase().startsWith(needle)) return row;
+  }
+  const first = needle.charAt(0);
+  for (let step = 1; step <= n; step += 1) {
+    const row = rows[(index + step) % n];
+    if (row.node.label.toLowerCase().startsWith(first)) return row;
+  }
+  return null;
+}
+
 export default function Tree({ connId }: { connId: string }) {
   const state = useApp();
   const tree = state.trees[connId];
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  // I-2 type-ahead buffer (accumulated printable keystrokes + last-key time).
+  const typeAhead = useRef<{ buf: string; at: number }>({ buf: "", at: 0 });
 
   if (!tree) return null;
 
@@ -86,6 +112,7 @@ export default function Tree({ connId }: { connId: string }) {
   }
 
   const focusRow = (id: string): void => {
+    typeAhead.current = { buf: "", at: 0 }; // focus moved: next typing starts fresh
     rowRefs.current.get(id)?.focus();
   };
 
@@ -145,8 +172,24 @@ export default function Tree({ connId }: { connId: string }) {
         else selectNode(node);
         break;
       }
-      default:
+      default: {
+        // I-2 type-ahead: a printable character jumps focus to the next
+        // visible row whose label starts with the typed prefix (case-
+        // insensitive, wrapping); repeated presses cycle candidates.
+        if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) break;
+        e.preventDefault();
+        const now = Date.now();
+        const prevBuf = typeAhead.current;
+        const buf = now - prevBuf.at < TYPE_AHEAD_MS ? prevBuf.buf + e.key : e.key;
+        const target = findTypeAhead(rows, index, buf);
+        if (target !== null) {
+          focusRow(target.node.id); // clears the buffer (focus moved)…
+          typeAhead.current = { buf, at: now }; // …then re-arm it for the next keystroke
+        } else {
+          typeAhead.current = { buf: "", at: 0 }; // no match: start over next key
+        }
         break;
+      }
     }
   };
 
@@ -155,8 +198,52 @@ export default function Tree({ connId }: { connId: string }) {
     else void refreshNode(connId, parentId);
   };
 
+  // I-2: breadcrumb of the selected node's expanded path — built from the
+  // visible rows only (a hidden selection yields no crumbs).
+  const selectedPath: FlatRow[] = [];
+  {
+    let cur = selectedId !== null ? rows.find((r) => r.node.id === selectedId) : undefined;
+    while (cur !== undefined) {
+      selectedPath.unshift(cur);
+      const pid: string = cur.parentId;
+      cur = pid === "" ? undefined : rows.find((r) => r.node.id === pid);
+    }
+  }
+
+  /** Breadcrumb click: select the ancestor and focus/scroll its tree row. */
+  const jumpTo = (row: FlatRow): void => {
+    selectNode(row.node);
+    focusRow(row.node.id);
+    const el = rowRefs.current.get(row.node.id);
+    if (el !== undefined && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  };
+
   return (
-    <ul
+    <>
+      {selectedPath.length > 1 && (
+        <div className="nv-tree-crumb" aria-label={t.tree.path}>
+          {selectedPath.map((r, i) => (
+            <span key={r.node.id} className="nv-crumb-item">
+              {i > 0 && (
+                <span className="nv-crumb-sep" aria-hidden="true">
+                  ›
+                </span>
+              )}
+              <button
+                type="button"
+                className={i === selectedPath.length - 1 ? "nv-crumb-seg current" : "nv-crumb-seg"}
+                title={r.node.label}
+                onClick={() => jumpTo(r)}
+              >
+                {r.node.label}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <ul
       className="nv-tree"
       role="tree"
       aria-label={`${t.tree.title}: ${
@@ -289,6 +376,7 @@ export default function Tree({ connId }: { connId: string }) {
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </>
   );
 }

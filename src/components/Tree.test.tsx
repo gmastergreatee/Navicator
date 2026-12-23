@@ -21,7 +21,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import Tree from "./Tree";
+import Tree, { findTypeAhead } from "./Tree";
 import { store, type AppState } from "../state/store";
 import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
 import { DEFAULT_SETTINGS } from "../state/settings";
@@ -813,5 +813,128 @@ describe("Tree — loading and error pseudo-rows", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].textContent).toContain(t.tree.loading);
     expect(treeitems(view.container)).toHaveLength(0);
+  });
+});
+
+// --- I-2: keyboard type-ahead + path breadcrumb ---------------------------------
+
+const ALPHA = node("table:d:dbo:Alpha", "table", "Alpha", false);
+const BETA = node("table:d:dbo:Beta", "table", "Beta", false);
+const GAMMA = node("table:d:dbo:Gamma", "table", "Gamma", false);
+
+describe("findTypeAhead (I-2)", () => {
+  const rows = [ALPHA, BETA, GAMMA].map((n) => ({ node: n, level: 1, parentId: "" }));
+
+  it("finds the next match, wrapping past the end", () => {
+    expect(findTypeAhead(rows, 2, "b")?.node.label).toBe("Beta");
+    expect(findTypeAhead(rows, 0, "g")?.node.label).toBe("Gamma");
+    expect(findTypeAhead(rows, 1, "b")?.node.label).toBe("Beta"); // wraps to itself
+  });
+
+  it("is case-insensitive", () => {
+    expect(findTypeAhead(rows, 0, "B")?.node.label).toBe("Beta");
+  });
+
+  it("falls back to the first character when the full prefix has no match", () => {
+    expect(findTypeAhead(rows, 0, "bz")?.node.label).toBe("Beta");
+  });
+
+  it("returns null for empty buffers, empty rows and no-match prefixes", () => {
+    expect(findTypeAhead(rows, 0, "")).toBeNull();
+    expect(findTypeAhead([], 0, "a")).toBeNull();
+    expect(findTypeAhead(rows, 0, "zz")).toBeNull();
+  });
+});
+
+describe("keyboard type-ahead (I-2)", () => {
+  it("a printable key jumps focus to the next row starting with it", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[0].focus();
+    fireEvent.keyDown(items[0], { key: "b" });
+    expect(document.activeElement).toBe(rowByLabel(view.container, "Beta"));
+  });
+
+  it("wraps past the last row and ignores case", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[2].focus(); // Gamma
+    fireEvent.keyDown(items[2], { key: "B" });
+    expect(document.activeElement).toBe(rowByLabel(view.container, "Beta"));
+  });
+
+  it("a no-match prefix leaves focus alone; the next key starts fresh", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[0].focus();
+    fireEvent.keyDown(items[0], { key: "z" }); // no match → buffer resets
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: "g" }); // fresh buffer → Gamma
+    expect(document.activeElement).toBe(rowByLabel(view.container, "Gamma"));
+  });
+
+  it("control-key combos and arrows do not trigger type-ahead", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[0].focus();
+    fireEvent.keyDown(items[0], { key: "a", ctrlKey: true });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+  });
+});
+
+describe("path breadcrumb (I-2)", () => {
+  /** Expand db → schema → table so the Users row is visible at depth 3. */
+  function seedDeep(): void {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA], "schema:db_test:dbo": [TABLE] },
+          expanded: { "db:db_test": true, "schema:db_test:dbo": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+  }
+
+  it("is hidden for a root-only selection", () => {
+    seedRoot();
+    const view = render(<Tree connId="c1" />);
+    fireEvent.click(rowByLabel(view.container, "db_test"));
+    expect(view.container.querySelector(".nv-tree-crumb")).toBeNull();
+  });
+
+  it("shows the ancestor path of a deep selection, last segment current", () => {
+    seedDeep();
+    const view = render(<Tree connId="c1" />);
+    fireEvent.click(rowByLabel(view.container, "Users"));
+    const crumb = view.container.querySelector(".nv-tree-crumb");
+    expect(crumb).not.toBeNull();
+    const segs = Array.from(crumb?.querySelectorAll(".nv-crumb-seg") ?? []);
+    expect(segs.map((b) => b.textContent)).toEqual(["db_test", "dbo", "Users"]);
+    expect(segs[2].className).toContain("current");
+    expect(segs[0].className).not.toContain("current");
+  });
+
+  it("clicking a segment selects and focuses that tree row", () => {
+    seedDeep();
+    const view = render(<Tree connId="c1" />);
+    fireEvent.click(rowByLabel(view.container, "Users"));
+    const crumb = view.container.querySelector(".nv-tree-crumb") as HTMLElement;
+    const segs = Array.from(crumb.querySelectorAll(".nv-crumb-seg"));
+    fireEvent.click(segs[1]); // "dbo"
+    expect(store.getState().selectedNode?.id).toBe("schema:db_test:dbo");
+    expect(document.activeElement).toBe(rowByLabel(view.container, "dbo"));
+    // The path shortened to the new selection.
+    const segs2 = Array.from(
+      (view.container.querySelector(".nv-tree-crumb") as HTMLElement).querySelectorAll(".nv-crumb-seg"),
+    );
+    expect(segs2.map((b) => b.textContent)).toEqual(["db_test", "dbo"]);
   });
 });

@@ -91,7 +91,7 @@ Tracked here; each issue gets its own commit once its gates pass
 verification pass via CDP before the batch is pushed.
 
 - [x] I-1 Grid: column resize handles + persisted widths; "add row" focus flow
-- [ ] I-2 Tree: keyboard type-ahead; sticky expanded-path breadcrumb
+- [x] I-2 Tree: keyboard type-ahead; sticky expanded-path breadcrumb
 - [ ] I-3 Query editor: results split drag handle; result row context menu
       (copy row as SQL/CSV)
 - [x] I-4 Palette: recent commands section; fuzzy-match highlighting
