@@ -33,6 +33,7 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     engines: [],
     customs: [],
     settings: structuredClone(DEFAULT_SETTINGS),
+    themePreview: null,
     prefersDark: true,
     managerOpen: false,
     editingId: null,

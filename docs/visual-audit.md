@@ -98,4 +98,4 @@ verification pass via CDP before the batch is pushed.
 - [x] I-5 Connection manager: per-engine field presets + "test on save"
 - [x] I-6 Status bar: click-to-copy connection string; run summary tooltip
 - [x] I-7 ER diagram: fit-to-view button; edge highlighting on card hover
-- [ ] I-8 Settings: live theme preview on card hover before applying
+- [x] I-8 Settings: live theme preview on card hover before applying

@@ -38,6 +38,9 @@ export interface AppState {
   /** Custom modes from the backend. */
   customs: api.UiMode[];
   settings: UiSettings;
+  /** I-8: hover-previewed base theme id (null = none). Previewed tokens are
+   *  applied to the DOM but never persisted; click commits via setThemeBase. */
+  themePreview: string | null;
   /** Last `system`-preference reading (updated by the OS watcher). */
   prefersDark: boolean;
   managerOpen: boolean;
@@ -100,6 +103,7 @@ const initialState: AppState = {
   engines: [],
   customs: [],
   settings: structuredClone(DEFAULT_SETTINGS),
+  themePreview: null,
   prefersDark: true,
   managerOpen: false,
   editingId: null,
@@ -159,9 +163,11 @@ export function selectActiveMode(state: AppState): UiModeDef {
   return findMode(selectModes(state), state.settings.mode || DEFAULT_MODE_ID);
 }
 
-/** Resolve + apply the active theme. Called on every settings/OS change. */
+/** Resolve + apply the active theme. Called on every settings/OS change.
+ *  I-8: a hovered theme preview (`themePreview`) overrides the committed
+ *  base without touching persisted settings. */
 export function applyTheme(state: AppState): void {
-  const base = getBuiltinTheme(state.settings.theme.base);
+  const base = getBuiltinTheme(state.themePreview ?? state.settings.theme.base);
   const variant = currentVariant(state.settings.theme.variant);
   const layers = {
     window: state.settings.theme.overrides[WINDOW_SCOPE],
@@ -346,7 +352,10 @@ export function requestCloseSettings(): void {
 }
 
 export function closeSettings(): void {
-  store.set({ settingsOpen: false, settingsClosing: false });
+  // I-8: a hover preview never cleared by mouseleave (e.g. Escape while
+  // hovering) must not leak past the dialog — restore the committed theme.
+  store.set({ settingsOpen: false, settingsClosing: false, themePreview: null });
+  applyTheme(store.getState());
 }
 
 export function openAbout(): void {
@@ -403,6 +412,13 @@ export async function setMode(id: string): Promise<void> {
 export async function setThemeBase(base: string): Promise<void> {
   const s = store.getState().settings;
   await persistSettings({ ...s, theme: { ...s.theme, base: base as UiSettings["theme"]["base"] } });
+}
+
+/** I-8: preview a base theme on hover/focus without persisting; null clears
+ *  the preview and restores the committed theme. */
+export function previewThemeBase(base: string | null): void {
+  store.set({ themePreview: base });
+  applyTheme(store.getState());
 }
 
 export async function setThemeVariant(variant: VariantPref): Promise<void> {

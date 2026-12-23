@@ -11,6 +11,7 @@ import {
   clearWindowOverrides,
   deleteCustomMode,
   deleteScheme,
+  previewThemeBase,
   saveCustomMode,
   saveScheme,
   selectActiveMode,
@@ -92,7 +93,17 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     className={
                       s.theme.base === theme.id ? "nv-theme-card selected" : "nv-theme-card"
                     }
-                    onClick={() => void setThemeBase(theme.id)}
+                    onClick={() => {
+                      // Commit clears the preview so the persisted theme wins.
+                      previewThemeBase(null);
+                      void setThemeBase(theme.id);
+                    }}
+                    // I-8: live preview — hover/focus show the theme on the
+                    // whole UI (tokens apply instantly); leave/blur restores.
+                    onMouseEnter={() => previewThemeBase(theme.id)}
+                    onMouseLeave={() => previewThemeBase(null)}
+                    onFocus={() => previewThemeBase(theme.id)}
+                    onBlur={() => previewThemeBase(null)}
                     title={theme.character}
                   >
                     <span className="nv-theme-swatch" style={{ background: preview.bg }}>

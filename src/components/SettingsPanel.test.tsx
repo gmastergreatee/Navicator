@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+/**
+ * Settings panel contract (src/components/SettingsPanel.tsx), issue I-8:
+ * hovering (or focusing) a base-theme card live-previews that theme across
+ * the whole UI — tokens apply to <html> immediately and nothing is persisted
+ * — while leaving/blurring restores the committed theme. Clicking commits
+ * the theme (persisted via settings_set) and clears any preview. The Tauri
+ * command layer is mocked; the store is real (reset per test like
+ * AppShell.test). Token comparisons go through resolveTheme so they hold
+ * regardless of resolve internals.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import SettingsPanel from "./SettingsPanel";
+import { applyTheme, closeSettings, previewThemeBase, store, type AppState } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { BUILTIN_THEMES, getBuiltinTheme } from "../theme/builtin";
+import { resolveTheme } from "../theme/resolve";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
+/** Baseline store: real settings with a deterministic dark variant. */
+function resetStore(patch: Partial<AppState> = {}): void {
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue(undefined);
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.theme.variant = "dark";
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [],
+    engines: [],
+    customs: [],
+    settings,
+    themePreview: null,
+    prefersDark: true,
+    managerOpen: false,
+    editingId: null,
+    selectedConnectionId: null,
+    paletteOpen: false,
+    settingsOpen: true,
+    aboutOpen: false,
+    importOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    importClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+    ...patch,
+  });
+  applyTheme(store.getState());
+}
+
+/** The committed bg token currently on <html>. */
+function bgVar(): string {
+  return document.documentElement.style.getPropertyValue("--nv-bg");
+}
+
+function resolvedBg(id: string): string {
+  return resolveTheme(getBuiltinTheme(id), "dark", {}).tokens.bg;
+}
+
+function themeCard(id: string): HTMLElement {
+  const theme = BUILTIN_THEMES.find((x) => x.id === id);
+  return screen.getByText(theme?.name ?? id).closest("button") as HTMLElement;
+}
+
+function settingsSetCalls(): unknown[][] {
+  return invokeMock.mock.calls.filter((c) => c[0] === "settings_set");
+}
+
+function mount() {
+  const onClose = vi.fn();
+  const view = render(<SettingsPanel onClose={onClose} />);
+  return { view, onClose };
+}
+
+beforeEach(() => {
+  resetStore();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("live theme preview on card hover (I-8)", () => {
+  it("hovering a card previews the theme without persisting", () => {
+    mount();
+    const committed = bgVar();
+    expect(committed).toBe(resolvedBg("slate"));
+    fireEvent.mouseEnter(themeCard("obsidian"));
+    expect(store.getState().themePreview).toBe("obsidian");
+    expect(bgVar()).toBe(resolvedBg("obsidian"));
+    // Nothing committed or persisted yet.
+    expect(store.getState().settings.theme.base).toBe("slate");
+    expect(settingsSetCalls()).toHaveLength(0);
+  });
+
+  it("leaving the card restores the committed theme", () => {
+    mount();
+    const committed = bgVar();
+    const card = themeCard("obsidian");
+    fireEvent.mouseEnter(card);
+    expect(bgVar()).toBe(resolvedBg("obsidian"));
+    fireEvent.mouseLeave(card);
+    expect(store.getState().themePreview).toBeNull();
+    expect(bgVar()).toBe(committed);
+    expect(settingsSetCalls()).toHaveLength(0);
+  });
+
+  it("clicking a card commits the theme and clears the preview", async () => {
+    mount();
+    const card = themeCard("obsidian");
+    fireEvent.mouseEnter(card);
+    fireEvent.click(card);
+    await waitFor(() => expect(store.getState().settings.theme.base).toBe("obsidian"));
+    expect(store.getState().themePreview).toBeNull();
+    expect(bgVar()).toBe(resolvedBg("obsidian"));
+    expect(settingsSetCalls()).toHaveLength(1);
+  });
+
+  it("focus and blur mirror the hover preview (keyboard parity)", () => {
+    mount();
+    const committed = bgVar();
+    const card = themeCard("harbor");
+    card.focus();
+    expect(store.getState().themePreview).toBe("harbor");
+    expect(bgVar()).toBe(resolvedBg("harbor"));
+    card.blur();
+    expect(store.getState().themePreview).toBeNull();
+    expect(bgVar()).toBe(committed);
+  });
+});
+
+describe("preview edge cases (I-8)", () => {
+  it("an unknown preview id falls back to the first builtin theme", () => {
+    mount();
+    previewThemeBase("nope");
+    expect(store.getState().themePreview).toBe("nope");
+    expect(bgVar()).toBe(resolvedBg(BUILTIN_THEMES[0]?.id ?? "slate"));
+  });
+
+  it("previewing the already-committed theme is a no-op visually", () => {
+    mount();
+    const committed = bgVar();
+    previewThemeBase("slate");
+    expect(bgVar()).toBe(committed);
+    previewThemeBase(null);
+    expect(store.getState().themePreview).toBeNull();
+  });
+
+  it("closing the settings panel clears a leaked hover preview", () => {
+    mount();
+    previewThemeBase("obsidian");
+    expect(store.getState().themePreview).toBe("obsidian");
+    closeSettings();
+    expect(store.getState().themePreview).toBeNull();
+    expect(bgVar()).toBe(resolvedBg("slate"));
+  });
+});
