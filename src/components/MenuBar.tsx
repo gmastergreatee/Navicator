@@ -38,6 +38,7 @@ import {
 } from "../state/store";
 import { dockActivate, dockEnsure, saveArrangementToMode } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
+import { checkForUpdates } from "../updates";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
 import {
   copyActive,
@@ -117,6 +118,7 @@ export default function MenuBar() {
       openSettings: () => openSettings(),
       openPalette: () => openPalette(),
       openAbout: () => openAbout(),
+      checkUpdates: () => void checkForUpdates(),
       toggleSidebar: () => void toggleSidebarCollapsed(),
       setMode: (id) => void setMode(id),
       deleteSelected: () => {

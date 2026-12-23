@@ -8,6 +8,7 @@
 pub mod commands;
 pub mod driver;
 pub mod editor;
+pub mod geometry;
 pub mod querylog;
 pub mod storage;
 
@@ -19,11 +20,47 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // M9: geometry-save throttle shared by the window event handler.
+    let last_geom_save = std::sync::Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         // M3 Stage D: native save dialog for CSV export (frontend picks the
         // path; the backend writer never touches UI).
         .plugin(tauri_plugin_dialog::init())
+        // M9: auto-update (latest.json feed) + relaunch after in-place install.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        // M9: window geometry persistence — save on move/resize (throttled
+        // to one write per 500 ms) and unconditionally on destroy. Restore
+        // happens in setup(); the math lives in src/geometry.rs.
+        .on_window_event({
+            let last = last_geom_save.clone();
+            move |window, event| {
+                use tauri::{Manager, WindowEvent};
+                let force = matches!(event, WindowEvent::Destroyed);
+                if !force {
+                    let mut guard = last.lock().unwrap();
+                    let now = std::time::Instant::now();
+                    if let Some(t) = *guard && now.duration_since(t).as_millis() < 500 {
+                        return;
+                    }
+                    *guard = Some(now);
+                }
+                let Ok(scale) = window.scale_factor() else { return };
+                let Ok(pos) = window.outer_position() else { return };
+                let Ok(size) = window.outer_size() else { return };
+                let geo = geometry::SavedGeometry {
+                    x: pos.x as f64 / scale,
+                    y: pos.y as f64 / scale,
+                    w: size.width as f64 / scale,
+                    h: size.height as f64 / scale,
+                };
+                if let Ok(v) = serde_json::to_value(geo) {
+                    let store = window.app_handle().state::<storage::Storage>();
+                    let _ = store.inner().setting_set("window.geometry", &v);
+                }
+            }
+        })
         .setup(|app| {
             use tauri::Manager;
             // App data dir: %APPDATA%/dev.navicator.app/ (Windows) or
@@ -37,6 +74,42 @@ pub fn run() {
             // M2: one pooled session per open connection, shared by every
             // browse/DDL command (driver/mod.rs SessionPool).
             app.manage(driver::SessionPool::new());
+            // M9: window geometry — restore the last position/size, else open
+            // at the top-right of the primary monitor's work area so other
+            // apps behind Navicator stay visible (user decision 2026-12-23).
+            if let Some(win) = app.get_webview_window("main") {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let cur = win.outer_position().ok();
+                // Monitor nearest the window's current position (fallback:
+                // first available) — its full rect stands in for the work
+                // area (Monitor::work_area is unstable in tauri 2.13).
+                let monitors = app.available_monitors().unwrap_or_default();
+                let mon = monitors
+                    .iter()
+                    .min_by_key(|m| match cur {
+                        Some(p) => (m.position().x - p.x).abs() as i64 + (m.position().y - p.y).abs() as i64,
+                        None => 0,
+                    })
+                    .map(|m| geometry::Rect {
+                        x: m.position().x as f64 / scale,
+                        y: m.position().y as f64 / scale,
+                        w: m.size().width as f64 / scale,
+                        h: m.size().height as f64 / scale,
+                    });
+                if let Some(mon) = mon {
+                    let saved: Option<geometry::SavedGeometry> = app
+                        .state::<storage::Storage>()
+                        .inner()
+                        .setting_get("window.geometry")
+                        .ok()
+                        .flatten()
+                        .and_then(|v| serde_json::from_value(v).ok());
+                    let cur_size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(1280, 800));
+                    let (x, y, w, h) = geometry::sanitize(saved, mon, cur_size.width as f64 / scale, cur_size.height as f64 / scale);
+                    let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                    let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+                }
+            }
             // M3: SQL editor core — a DEDICATED session pool (a cancel or
             // timeout discards the editor session without breaking browsing),
             // the in-memory result store, the cancel registry, and the

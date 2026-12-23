@@ -55,6 +55,7 @@ export interface MenuActions {
   openSettings: () => void;
   openPalette: () => void;
   openAbout: () => void;
+  checkUpdates: () => void;
   toggleSidebar: () => void;
   setMode: (id: string) => void;
   deleteSelected: () => void;
@@ -248,7 +249,11 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
     {
       id: "help",
       label: t.menu.help,
-      commands: [{ id: "help.about", label: t.menu.about, run: actions.openAbout }],
+      commands: [
+        { id: "help.about", label: t.menu.about, run: actions.openAbout },
+        // M9: updater check against the GitHub Releases latest.json feed.
+        { id: "help.updates", label: t.menu.checkUpdates, run: actions.checkUpdates },
+      ],
     },
   ];
 }

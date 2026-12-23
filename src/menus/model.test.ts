@@ -64,6 +64,7 @@ function spyActions(): MenuActions {
     openSettings: vi.fn(),
     openPalette: vi.fn(),
     openAbout: vi.fn(),
+    checkUpdates: vi.fn(),
     toggleSidebar: vi.fn(),
     setMode: vi.fn(),
     deleteSelected: vi.fn(),
@@ -571,14 +572,18 @@ describe("Window menu", () => {
 });
 
 describe("Help menu", () => {
-  it("single About item runs openAbout", () => {
+  it("About and Check for updates items run their actions (M9)", () => {
     const actions = spyActions();
     const sections = buildMenu(baseState(), actions, en);
     const help = sections.find((s) => s.id === "help")!;
-    expect(help.commands).toHaveLength(1);
+    expect(help.commands).toHaveLength(2);
     expect(help.commands[0].id).toBe("help.about");
     expect(help.commands[0].label).toBe(en.menu.about);
+    expect(help.commands[1].id).toBe("help.updates");
+    expect(help.commands[1].label).toBe(en.menu.checkUpdates);
     help.commands[0].run!();
+    help.commands[1].run!();
     expect(actions.openAbout).toHaveBeenCalledTimes(1);
+    expect(actions.checkUpdates).toHaveBeenCalledTimes(1);
   });
 });

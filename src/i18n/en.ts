@@ -456,6 +456,13 @@ export const en = {
     restore: "Restore",
     closeWindow: "Close window",
     about: "About Navicator",
+    checkUpdates: "Check for updates…",
+  },
+  updates: {
+    upToDate: "Navicator is up to date.",
+    confirm: "Navicator {version} is available. Install and restart now?",
+    installed: "Update installed — restarting.",
+    declined: "Update {version} available — install it later from the release page.",
   },
   about: {
     title: "About",
