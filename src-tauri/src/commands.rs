@@ -974,6 +974,30 @@ pub fn history_clear(
     storage.history_clear(connection_id.as_deref()).map_err(err)
 }
 
+// ---------------------------------------------------------------------------
+// Query log (M8 Stage C) — in-memory ring buffer, memory-only by design
+// ---------------------------------------------------------------------------
+
+/// Newest-first page of the in-memory query log. `category` filters by wire
+/// tag (`editor` / `grid` / `internal`; an UNKNOWN tag matches nothing),
+/// `search` is a case-insensitive substring over the statement text. `limit`
+/// defaults to 200; 0 means "everything held".
+#[tauri::command]
+pub fn query_log_list(
+    category: Option<String>,
+    search: Option<String>,
+    limit: Option<u64>,
+) -> Vec<crate::querylog::LogEntry> {
+    crate::querylog::list(category.as_deref(), search.as_deref(), limit.unwrap_or(200))
+}
+
+/// Drop every log entry; returns how many were removed. The log is memory-only:
+/// it starts empty on every app start and no storage table exists for it.
+#[tauri::command]
+pub fn query_log_clear() -> u64 {
+    crate::querylog::clear()
+}
+
 #[tauri::command]
 pub fn snippets_list(storage: State<'_, Storage>) -> Result<Vec<Snippet>, String> {
     storage.snippets_list().map_err(err)

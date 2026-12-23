@@ -53,6 +53,7 @@ import NodeDetail from "./NodeDetail";
 import DiagramPanel from "./DiagramPanel";
 import HistoryPanel from "./HistoryPanel";
 import SnippetsPanel from "./SnippetsPanel";
+import QueryLogPanel from "./QueryLogPanel";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
@@ -206,6 +207,9 @@ export default function AppShell() {
         return <HistoryPanel />;
       case "snippets":
         return <SnippetsPanel />;
+      case "queryLog":
+        // M8 Stage C: in-memory query log — works with no connection.
+        return <QueryLogPanel />;
       default:
         return <div className="nv-dock-hint">{t.dock.empty}</div>;
     }

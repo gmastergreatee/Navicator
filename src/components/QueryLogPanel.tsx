@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+/**
+ * Query Log panel (M8 Stage C).
+ *
+ * Lists the process-wide in-memory query log — EVERY statement this app sent
+ * this session (editor runs, grid open/save, and internal browse/DDL/completion
+ * traffic) — newest first, with size-capped result snapshots. The backend owns
+ * filtering (category, search) and the ring-buffer cap; this component
+ * re-queries when a search is submitted (Enter), a filter changes, or the
+ * user hits refresh. Typing alone does not hit the log.
+ *
+ * The log is memory-only: it starts empty on every app start and no table
+ * exists for it — the panel says so instead of implying persistence.
+ *
+ * Per-row actions:
+ * - re-run → a NEW unsaved editor tab on that entry's connection with the
+ *   statement loaded (same flow as the history panel's re-run);
+ * - copy → statement text to the clipboard;
+ * - clear all → two-step inline confirm (no browser dialog inside Tauri).
+ *
+ * The connection filter is client-side: the wire command filters category and
+ * search only, and the entry count is capped, so narrowing here never misses
+ * entries the server would have returned.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { en as t } from "../i18n/en";
+import { queryLogClear, queryLogList } from "../api";
+import type { QueryLogEntry } from "../api";
+import { copyText } from "../util/clipboard";
+import { newTab, setText } from "../editor/workspace";
+import { useApp } from "../state/store";
+
+function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** Cell value for display: null renders as SQL NULL. */
+function cellText(v: string | number | null): string {
+  return v === null ? "NULL" : String(v);
+}
+
+export default function QueryLogPanel() {
+  const state = useApp();
+  const [rows, setRows] = useState<QueryLogEntry[]>([]);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [connectionId, setConnectionId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  // Re-query token: bump only when the user submits a search (Enter), changes
+  // a filter, or asks for a refresh — typing never hits the log per keystroke.
+  const [queryTick, setQueryTick] = useState(0);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await queryLogList({
+        category: category.trim() || null,
+        search: search.trim() || null,
+        limit: 200,
+      });
+      if (mounted.current) {
+        setRows(list);
+        setError(null);
+      }
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category, search]);
+
+  useEffect(() => {
+    void refresh();
+  }, [queryTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Client-side connection narrowing (the wire command has no such filter).
+  const visible = connectionId ? rows.filter((r) => r.connection_id === connectionId) : rows;
+
+  const onClear = useCallback(async () => {
+    try {
+      await queryLogClear();
+      setRows([]);
+      setConfirmClear(false);
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    }
+  }, []);
+
+  /** Load the statement into a fresh editor tab on its connection. */
+  const onRerun = useCallback((entry: QueryLogEntry) => {
+    const tab = newTab(entry.connection_id);
+    setText(tab.id, entry.sql);
+  }, []);
+
+  return (
+    <div className="nv-querylog">
+      <div className="nv-querylog-toolbar">
+        <input
+          type="search"
+          aria-label={t.queryLog.search}
+          placeholder={t.queryLog.search}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setQueryTick((n) => n + 1);
+          }}
+        />
+        <select
+          aria-label={t.queryLog.allCategories}
+          value={category}
+          onChange={(e) => {
+            setCategory(e.target.value);
+            setQueryTick((n) => n + 1);
+          }}
+        >
+          <option value="">{t.queryLog.allCategories}</option>
+          <option value="editor">editor</option>
+          <option value="grid">grid</option>
+          <option value="internal">internal</option>
+        </select>
+        <select
+          aria-label={t.queryLog.allConnections}
+          value={connectionId}
+          onChange={(e) => setConnectionId(e.target.value)}
+        >
+          <option value="">{t.queryLog.allConnections}</option>
+          {state.connections.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="nv-btn sm" onClick={() => setQueryTick((n) => n + 1)}>
+          ⟳
+        </button>
+        {confirmClear ? (
+          <span className="nv-querylog-confirm">
+            <button type="button" className="nv-btn danger sm" onClick={() => void onClear()}>
+              {t.queryLog.clearConfirm}
+            </button>
+            <button type="button" className="nv-btn sm" onClick={() => setConfirmClear(false)}>
+              {t.queryLog.keep}
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="nv-btn sm" onClick={() => setConfirmClear(true)}>
+            {t.queryLog.clear}
+          </button>
+        )}
+      </div>
+      <p className="nv-hint nv-querylog-memory">{t.queryLog.memoryOnly}</p>
+      {error !== null && <p className="nv-form-error">{error}</p>}
+      <ul className="nv-querylog-list">
+        {visible.map((r) => (
+          <li key={r.seq} className={`nv-querylog-row nv-querylog-${r.status}`}>
+            <div className="nv-querylog-main">
+              <span className="nv-history-sql" title={r.sql}>
+                {r.sql}
+              </span>
+              <span className="nv-history-meta">
+                <span className={`nv-querylog-cat nv-querylog-cat-${r.category}`}>{r.category}</span>
+                {r.database ? ` ${r.database}` : ""} · {fmtDuration(r.duration_ms)} ·{" "}
+                {r.snapshot ? `${r.snapshot.total_rows} rows` : r.status}
+                {r.error ? ` · ${r.error}` : ""}
+              </span>
+            </div>
+            <div className="nv-querylog-actions">
+              <button
+                type="button"
+                className="nv-icon-btn"
+                title={t.history.rerun}
+                aria-label={t.history.rerun}
+                onClick={() => onRerun(r)}
+              >
+                ⟳
+              </button>
+              <button
+                type="button"
+                className="nv-icon-btn"
+                title={t.history.copy}
+                aria-label={t.history.copy}
+                onClick={() => void copyText(r.sql)}
+              >
+                ⧉
+              </button>
+            </div>
+            {r.snapshot !== null && (
+              <details className="nv-querylog-snapshot">
+                <summary>
+                  {t.queryLog.snapshot}
+                  {r.snapshot.truncated ? ` (${t.queryLog.truncated})` : ""}
+                </summary>
+                <table className="nv-querylog-table">
+                  <thead>
+                    <tr>
+                      {r.snapshot.columns.map((c) => (
+                        <th key={c.name}>{c.name}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.snapshot.rows.map((row, i) => (
+                      <tr key={i}>
+                        {row.map((v, j) => (
+                          <td key={j}>{cellText(v)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {r.snapshot.total_rows > r.snapshot.rows.length && (
+                  <p className="nv-muted">
+                    {r.snapshot.total_rows} total rows — first {r.snapshot.rows.length} shown.
+                  </p>
+                )}
+              </details>
+            )}
+          </li>
+        ))}
+        {visible.length === 0 && <li className="nv-muted nv-querylog-empty">{t.queryLog.empty}</li>}
+      </ul>
+    </div>
+  );
+}

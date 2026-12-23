@@ -3363,6 +3363,151 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   padding: 8px;
 }
 
+/* --- M8 Stage C: query log panel ------------------------------------------- */
+
+.nv-querylog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nv-querylog-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+}
+
+.nv-querylog-toolbar input[type="search"],
+.nv-querylog-toolbar select {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+}
+
+.nv-querylog-toolbar input[type="search"] {
+  flex: 1 1 auto;
+}
+
+.nv-querylog-confirm {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.nv-querylog-memory {
+  margin: 0;
+  flex: none;
+}
+
+.nv-querylog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nv-querylog-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border: 1px solid var(--nv-border);
+  border-radius: 6px;
+  background: var(--nv-bg-raised);
+}
+
+.nv-querylog-row.nv-querylog-error {
+  border-left: 3px solid var(--nv-danger);
+}
+
+.nv-querylog-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.nv-querylog-cat {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text-muted);
+  margin-right: 4px;
+}
+
+.nv-querylog-cat-editor {
+  color: var(--nv-accent);
+}
+
+.nv-querylog-cat-grid {
+  color: var(--nv-text);
+}
+
+.nv-querylog-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.nv-querylog-snapshot {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.nv-querylog-snapshot summary {
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--nv-text-muted);
+}
+
+.nv-querylog-table {
+  border-collapse: collapse;
+  font-family: var(--nv-font-editor);
+  font-size: 10.5px;
+  margin-top: 4px;
+  max-width: 100%;
+}
+
+.nv-querylog-table th,
+.nv-querylog-table td {
+  border: 1px solid var(--nv-border);
+  padding: 2px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-querylog-table th {
+  color: var(--nv-text-muted);
+  background: var(--nv-bg-sunken);
+}
+
+.nv-querylog-empty {
+  list-style: none;
+  padding: 8px;
+}
+
 .nv-snippets {
   display: flex;
   flex-direction: column;

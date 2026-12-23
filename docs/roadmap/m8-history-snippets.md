@@ -1,7 +1,7 @@
 # M8 — History, snippets & query log
 
-**Status:** 🟨 in progress — Stage A ✅ (`50fd23d`) · Stage B ✅ (`0debf4b`) ·
-Stage C (query log) pending · **Depends on:** M1 (storage), M3 (execution
+**Status:** ✅ done — Stage A ✅ (`50fd23d`) · Stage B ✅ (`0debf4b`) ·
+Stage C ✅ (query log) · **Depends on:** M1 (storage), M3 (execution
 hook), M4 (grid save hooks) · **Blocks:** —
 
 **Stage A:** schema v3 (history + snippets tables), `editor_run` recording
@@ -12,8 +12,17 @@ insert-at-cursor, JSON import/export via backend path commands), settings
 toggles (history off / cap 1..5000, mirrored to flat backend keys), View menu
 + command palette entries, `ensurePanel` dock op. 269 Rust + 1091 frontend
 tests, clippy + tsc clean.
-**Stage C (next):** in-memory query-log ring buffer with categorized entries
-and size-capped result snapshots; collapsible panel UI.
+**Stage C:** in-memory query-log ring buffer (`querylog.rs`, cap 500,
+memory-only, single-guard concurrency) fed by a `LoggingSession` decorator
+applied inside `SessionPool::open` — both pools log through one chokepoint.
+Categories per the roadmap: `Session::query` → `editor` (with first-result-set
+snapshot), grid open/save → `grid`, catalog/DDL/completion/diagram →
+`internal` (operation descriptors, not raw SQL). Snapshots are size-capped
+(first 10 rows / 64KB, whichever bites first; `total_rows` preserved). Backend
+commands `query_log_list`/`query_log_clear`; Query Log panel (opt-in
+`main:querylog`, category/search filters, client-side connection filter,
+snapshot disclosure, two-step clear) + View menu and palette entries.
+284 Rust + 1102 frontend tests, clippy + tsc clean.
 
 ## Goal
 

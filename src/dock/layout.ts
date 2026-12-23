@@ -82,7 +82,7 @@ export class DockError extends Error {}
 
 /** Base window types (docs/roadmap/m5-panel-docking.md task 3). Query log
  *  registers in M8; results panels register when they become windows.
- *  `history`/`snippets` are M8 Stage B opt-in panels: they are NOT in
+ *  `history`/`snippets`/`queryLog` are M8 opt-in panels: they are NOT in
  *  defaultLayout — they appear via `ensurePanel` (menu / palette command). */
 export const BASE_PANEL_TYPES = [
   "connections",
@@ -92,6 +92,7 @@ export const BASE_PANEL_TYPES = [
   "diagram",
   "history",
   "snippets",
+  "queryLog",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -135,6 +136,7 @@ export const PANEL_ID = {
   diagram: "main:diagram",
   history: "main:history",
   snippets: "main:snippets",
+  queryLog: "main:querylog",
 } as const;
 
 /**

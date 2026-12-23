@@ -92,9 +92,10 @@ function spyActions(): MenuActions {
     saveArrangement: vi.fn(),
     // M7 Stage D CSV import wizard.
     importCsv: vi.fn(),
-    // M8 Stage B opt-in panels.
+    // M8 Stage B/C opt-in panels.
     openHistory: vi.fn(),
     openSnippets: vi.fn(),
+    openQueryLog: vi.fn(),
   };
 }
 
@@ -291,18 +292,23 @@ describe("View menu", () => {
     expect(actions.gridFilter).toHaveBeenCalledTimes(1);
   });
 
-  it("M8: Query History / Snippets are always enabled (no selection or grid gate)", () => {
+  it("M8: Query History / Snippets / Query Log are always enabled (no selection or grid gate)", () => {
     const sections = buildMenu(baseState(), actions, en);
     const history = find(sections, "view.history");
     const snippets = find(sections, "view.snippets");
+    const queryLog = find(sections, "view.queryLog");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
+    expect(queryLog.label).toBe(en.menu.queryLog);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
+    expect(queryLog.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
+    queryLog.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
+    expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
   });
 
   it("Connection list checkbox mirrors the effective collapse state (inverted)", () => {

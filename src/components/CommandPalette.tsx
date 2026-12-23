@@ -106,6 +106,16 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.snippets);
         },
       },
+      {
+        key: "cmd-querylog",
+        section: "commands",
+        label: t.palette.queryLog,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.queryLog, "queryLog", "Query Log");
+          dockActivate(PANEL_ID.queryLog);
+        },
+      },
     );
 
     if (state.selectedConnectionId !== null) {

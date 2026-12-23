@@ -8,6 +8,7 @@
 pub mod commands;
 pub mod driver;
 pub mod editor;
+pub mod querylog;
 pub mod storage;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -83,6 +84,8 @@ pub fn run() {
             commands::history_list,
             commands::history_delete,
             commands::history_clear,
+            commands::query_log_list,
+            commands::query_log_clear,
             commands::snippets_list,
             commands::snippet_save,
             commands::snippet_delete,

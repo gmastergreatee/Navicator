@@ -759,6 +759,60 @@ export async function snippetsImport(path: string): Promise<number> {
   return invoke<number>("snippets_import", { path });
 }
 
+// --- M8 Stage C: in-memory query log ------------------------------------------
+
+/** Column metadata for a snapshot's first result set (mirrors ColumnMeta). */
+export interface LogColumn {
+  name: string;
+  type_tag: string;
+}
+
+/** Size-capped snapshot of the first result set of one logged statement.
+ *  `rows` is capped (first 10 rows / 64KB whichever bites first); `total_rows`
+ *  always preserves the full count. */
+export interface LogSnapshot {
+  columns: LogColumn[];
+  rows: (string | number | null)[][];
+  total_rows: number;
+  truncated: boolean;
+}
+
+/** One entry of the process-wide in-memory query log (memory-only: never
+ *  persisted, resets to empty on every app start). `status` is "ok" | "error";
+ *  `category` is "editor" | "grid" | "internal". */
+export interface QueryLogEntry {
+  seq: number;
+  at_ms: number;
+  connection_id: string;
+  database: string | null;
+  category: string;
+  sql: string;
+  duration_ms: number;
+  status: string;
+  error: string | null;
+  snapshot: LogSnapshot | null;
+}
+
+/** Newest-first page of the query log. `category` filters by wire tag;
+ *  `search` is a case-insensitive substring over statement text; `limit`
+ *  defaults to 200 server-side, 0 = everything held. */
+export async function queryLogList(opts: {
+  category?: string | null;
+  search?: string | null;
+  limit?: number;
+}): Promise<QueryLogEntry[]> {
+  return invoke<QueryLogEntry[]>("query_log_list", {
+    category: opts.category ?? null,
+    search: opts.search ?? null,
+    limit: opts.limit ?? null,
+  });
+}
+
+/** Drop every query-log entry; returns how many were removed. */
+export async function queryLogClear(): Promise<number> {
+  return invoke<number>("query_log_clear");
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

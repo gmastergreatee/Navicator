@@ -160,6 +160,10 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.snippets, "snippets", "Snippets");
         dockActivate(PANEL_ID.snippets);
       },
+      openQueryLog: () => {
+        dockEnsure(PANEL_ID.queryLog, "queryLog", "Query Log");
+        dockActivate(PANEL_ID.queryLog);
+      },
     }),
     [selectedId],
   );

@@ -31,6 +31,186 @@ use async_trait::async_trait;
 /// Result alias for everything crossing the driver boundary.
 pub type DriverResult<T> = Result<T, DriverError>;
 
+// ---------------------------------------------------------------------------
+// Query-log recording wrapper (M8 Stage C)
+// ---------------------------------------------------------------------------
+
+/// Decorates a pooled session and records EVERY statement it sends into the
+/// process-wide [`crate::querylog`] ring buffer. The wrapper is applied once,
+/// inside [`SessionPool::open`], so both the browse pool and the dedicated
+/// editor pool log through the same chokepoint — and the wrapper knows the
+/// connection id, which the engine sessions do not.
+///
+/// Categories follow the roadmap: `Session::query` is `editor` (both pools
+/// run user SQL through it), grid open/save is `grid`, and the catalog /
+/// DDL / completion / diagram calls are `internal` — those carry engine-
+/// internal SQL, so their log entry holds an operation descriptor instead of
+/// a raw statement.
+pub struct LoggingSession {
+    inner: std::sync::Arc<dyn Session>,
+    connection_id: String,
+    database: Option<String>,
+}
+
+impl LoggingSession {
+    pub fn new(
+        inner: std::sync::Arc<dyn Session>,
+        connection_id: String,
+        database: Option<String>,
+    ) -> Self {
+        Self {
+            inner,
+            connection_id,
+            database,
+        }
+    }
+}
+
+#[async_trait]
+impl Session for LoggingSession {
+    async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+        let start = std::time::Instant::now();
+        let out = self.inner.query(q).await;
+        match out {
+            Ok(sets) => {
+                crate::querylog::record_ok(
+                    crate::querylog::LogCategory::Editor,
+                    &self.connection_id,
+                    self.database.clone(),
+                    q.sql.clone(),
+                    start,
+                    crate::querylog::snapshot_rowsets(&sets),
+                );
+                Ok(sets)
+            }
+            Err(e) => {
+                crate::querylog::record_err(
+                    crate::querylog::LogCategory::Editor,
+                    &self.connection_id,
+                    self.database.clone(),
+                    q.sql.clone(),
+                    start,
+                    e.to_string(),
+                );
+                Err(e)
+            }
+        }
+    }
+
+    async fn browse(&self, parent: NodeId, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+        let target = if parent.is_root() {
+            "(root)".to_owned()
+        } else {
+            parent.as_str().to_owned()
+        };
+        self.log_internal("browse", &target, self.inner.browse(parent, opts))
+            .await
+    }
+
+    async fn ddl(&self, node: NodeId) -> DriverResult<String> {
+        let target = node.as_str().to_owned();
+        self.log_internal("ddl", &target, self.inner.ddl(node)).await
+    }
+
+    async fn completion_context(
+        &self,
+        database: Option<&str>,
+    ) -> DriverResult<Vec<CompletionItem>> {
+        let target = database.unwrap_or("(databases)").to_owned();
+        self.log_internal("completion", &target, self.inner.completion_context(database))
+            .await
+    }
+
+    async fn grid_open(
+        &self,
+        node: NodeId,
+        offset: i64,
+        limit: i64,
+        sort: Option<GridSort>,
+    ) -> DriverResult<GridOpen> {
+        let start = std::time::Instant::now();
+        let target = format!("{} offset={offset} limit={limit}", node.as_str());
+        let out = self.inner.grid_open(node, offset, limit, sort).await;
+        let snapshot = out
+            .as_ref()
+            .ok()
+            .map(|open| crate::querylog::snapshot_of(&open.page.columns, &open.page.rows));
+        self.record(crate::querylog::LogCategory::Grid, "grid open", &target, &out, start, snapshot);
+        out
+    }
+
+    async fn grid_save(
+        &self,
+        node: NodeId,
+        changes: Vec<GridChange>,
+        force: bool,
+    ) -> DriverResult<GridSaveResult> {
+        let start = std::time::Instant::now();
+        let target = format!("{} ({} changes, force={force})", node.as_str(), changes.len());
+        let out = self.inner.grid_save(node, changes, force).await;
+        self.record(crate::querylog::LogCategory::Grid, "grid save", &target, &out, start, None);
+        out
+    }
+
+    async fn diagram_graph(&self, database: &str) -> DriverResult<DiagramGraph> {
+        let target = database.to_owned();
+        self.log_internal("diagram", &target, self.inner.diagram_graph(database))
+            .await
+    }
+
+    async fn close(&self) -> DriverResult<()> {
+        self.inner.close().await
+    }
+}
+
+impl LoggingSession {
+    /// Shared shape: run an internal call through a closure and record it.
+    async fn log_internal<T>(
+        &self,
+        verb: &str,
+        target: &str,
+        f: impl std::future::Future<Output = DriverResult<T>>,
+    ) -> DriverResult<T> {
+        let start = std::time::Instant::now();
+        let out = f.await;
+        self.record(crate::querylog::LogCategory::Internal, verb, target, &out, start, None);
+        out
+    }
+
+    /// Record one already-completed call: `Ok` → `record_ok`, `Err` →
+    /// `record_err`. The caller picks the category — `internal` for the
+    /// catalog/DDL/completion/diagram paths, `grid` for grid open/save.
+    fn record<T>(
+        &self,
+        category: crate::querylog::LogCategory,
+        verb: &str,
+        target: &str,
+        out: &DriverResult<T>,
+        start: std::time::Instant,
+        snapshot: Option<crate::querylog::LogSnapshot>,
+    ) {
+        let sql = format!("{verb}: {target}");
+        match out {
+            Ok(_) => crate::querylog::record_ok(
+                category,
+                &self.connection_id,
+                self.database.clone(),
+                sql,
+                start,
+                snapshot,
+            ),
+            Err(e) => crate::querylog::record_err(
+                category,
+                &self.connection_id,
+                self.database.clone(),
+                sql,
+                start,
+                e.to_string(),
+            ),
+        }
+    }
+}
+
 /// All errors that can cross the driver boundary. Engine errors carry the
 /// engine tag so the UI can attribute them; `Config` means the caller passed
 /// something invalid (fixable by the user), `Timeout` means the operation
@@ -206,6 +386,14 @@ pub struct SessionPool {
     inner: Mutex<HashMap<String, Arc<dyn Session>>>,
 }
 
+/// The initial database named in a connection config, for query-log tagging.
+/// A config without one (server default database) answers `None`.
+fn config_database(cfg: &ConnectionConfig) -> Option<String> {
+    match cfg {
+        ConnectionConfig::Mssql { database, .. } => database.clone(),
+    }
+}
+
 impl SessionPool {
     pub fn new() -> Self {
         Self::default()
@@ -245,23 +433,31 @@ impl SessionPool {
         // Connect outside the lock (connect is slow; the lock must not be
         // held across an await).
         let fresh: Arc<dyn Session> = Arc::from(driver.connect(cfg).await?);
+        // M8 Stage C: every pooled session — browse AND editor, both pools
+        // open through this method — is wrapped in a LoggingSession so the
+        // process-wide query log sees every statement this connection sends.
+        let logged: Arc<dyn Session> = Arc::new(LoggingSession::new(
+            fresh.clone(),
+            id.to_owned(),
+            config_database(cfg),
+        ));
         // Phase 2: insert-if-absent under the lock.
         let raced: Option<Arc<dyn Session>> = {
             let mut map = self.lock();
             match map.get(id) {
                 Some(existing) => Some(existing.clone()),
                 None => {
-                    map.insert(id.to_owned(), fresh.clone());
+                    map.insert(id.to_owned(), logged.clone());
                     None
                 }
             }
         };
         if let Some(winner) = raced {
             // Race loser: keep the winner, close our duplicate best-effort.
-            let _ = fresh.close().await;
+            let _ = logged.close().await;
             return Ok(winner);
         }
-        Ok(fresh)
+        Ok(logged)
     }
 
     /// Remove and close the session for `id`. Idempotent: closing an
@@ -490,6 +686,194 @@ mod tests {
         pool.close("never-opened").await;
         pool.close("never-opened").await;
         assert!(!pool.contains("never-opened"));
+    }
+
+    #[tokio::test]
+    // The test lock is a std mutex held across awaits; safe here because the
+    // tokio test runtime is single-threaded and no locked resource is awaited.
+    #[allow(clippy::await_holding_lock)]
+    async fn logging_session_records_every_statement_with_categories() {
+        use crate::querylog::LogCategory;
+        let _guard = crate::querylog::test_lock();
+        crate::querylog::reset();
+        crate::querylog::set_cap(50);
+        let inner: Arc<dyn Session> = Arc::new(FakeSession {
+            closed: Arc::new(AtomicBool::new(false)),
+        });
+        let logged = LoggingSession::new(inner, "c-log".into(), Some("db".into()));
+        logged
+            .query(&QueryRequest::sql("SELECT 1"))
+            .await
+            .expect("query");
+        logged
+            .browse(NodeId::root(), &BrowseOptions::default())
+            .await
+            .expect("browse");
+        let all = crate::querylog::list(None, None, 0);
+        assert_eq!(all.len(), 2, "both statements recorded");
+        // Newest first: the browse (internal) entry is on top.
+        assert_eq!(all[0].category, LogCategory::Internal);
+        assert!(all[0].sql.starts_with("browse:"), "descriptor, not raw SQL");
+        assert_eq!(all[0].connection_id, "c-log");
+        assert_eq!(all[0].database.as_deref(), Some("db"));
+        assert_eq!(all[1].category, LogCategory::Editor);
+        assert_eq!(all[1].sql, "SELECT 1");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pool_open_wraps_sessions_so_statements_are_logged() {
+        let _guard = crate::querylog::test_lock();
+        crate::querylog::reset();
+        crate::querylog::set_cap(50);
+        struct WrapDriver;
+        #[async_trait]
+        impl Driver for WrapDriver {
+            fn id(&self) -> &'static str {
+                "wrap"
+            }
+            fn display_name(&self) -> &'static str {
+                "Wrap"
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities {
+                    sql_editor: true,
+                    catalog_browser: true,
+                    crud_grid: true,
+                    er_diagrams: true,
+                    transactions: true,
+                    bulk_import: true,
+                    batch_execution: true,
+                }
+            }
+            async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
+                Ok(Box::new(FakeSession {
+                    closed: Arc::new(AtomicBool::new(false)),
+                }))
+            }
+        }
+        let pool = SessionPool::new();
+        let s = pool
+            .open(&WrapDriver, "c-wrap", &dummy_cfg())
+            .await
+            .expect("open");
+        s.query(&QueryRequest::sql("SELECT 2")).await.expect("query");
+        let all = crate::querylog::list(None, None, 0);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].connection_id, "c-wrap");
+        assert_eq!(all[0].sql, "SELECT 2");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn grid_calls_record_as_grid_category_and_snapshot_the_page() {
+        use crate::querylog::LogCategory;
+        let _guard = crate::querylog::test_lock();
+        crate::querylog::reset();
+        crate::querylog::set_cap(50);
+        // A session with grid support: grid_open succeeds with one row; the
+        // trait-default grid_save is NOT overridden (Err — unsupported engine).
+        struct GridSession;
+        #[async_trait]
+        impl Session for GridSession {
+            async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+                Ok(Vec::new())
+            }
+            async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+                Ok(Vec::new())
+            }
+            async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
+                Ok(String::new())
+            }
+            async fn completion_context(&self, _db: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+                Ok(Vec::new())
+            }
+            async fn grid_open(
+                &self,
+                _node: NodeId,
+                _offset: i64,
+                _limit: i64,
+                _sort: Option<GridSort>,
+            ) -> DriverResult<GridOpen> {
+                Ok(GridOpen {
+                    meta: GridMeta {
+                        columns: Vec::new(),
+                        key_columns: Vec::new(),
+                        read_only_reason: None,
+                    },
+                    page: GridPage {
+                        columns: vec![ColumnMeta {
+                            name: "id".into(),
+                            type_tag: "int".into(),
+                        }],
+                        rows: vec![vec![serde_json::json!(7)]],
+                        total_rows: Some(1),
+                        warning: None,
+                    },
+                })
+            }
+            async fn close(&self) -> DriverResult<()> {
+                Ok(())
+            }
+        }
+        let logged = LoggingSession::new(Arc::new(GridSession), "c-grid".into(), None);
+        let node = NodeId::new("dbo.T");
+        logged.grid_open(node, 0, 10, None).await.expect("grid_open");
+        // Trait-default grid_save errors — that failure must log too.
+        let err = logged.grid_save(NodeId::new("dbo.T"), Vec::new(), false).await;
+        assert!(err.is_err(), "unsupported engine must surface the error");
+
+        let all = crate::querylog::list(None, None, 0);
+        assert_eq!(all.len(), 2, "both grid calls recorded");
+        assert_eq!(all[0].category, LogCategory::Grid, "grid_save (newest first)");
+        assert_eq!(all[0].status, "error");
+        assert!(all[0].sql.starts_with("grid save: dbo.T"), "descriptor: {}", all[0].sql);
+        assert_eq!(all[1].category, LogCategory::Grid, "grid_open");
+        assert_eq!(all[1].status, "ok");
+        let snap = all[1].snapshot.as_ref().expect("grid_open snapshot");
+        assert_eq!(snap.total_rows, 1);
+        assert_eq!(snap.rows, vec![vec![serde_json::json!(7)]]);
+        assert!(!snap.truncated);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn query_errors_record_with_editor_category_and_status_error() {
+        use crate::querylog::LogCategory;
+        let _guard = crate::querylog::test_lock();
+        crate::querylog::reset();
+        crate::querylog::set_cap(50);
+        struct FailSession;
+        #[async_trait]
+        impl Session for FailSession {
+            async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+                Err(DriverError::Engine {
+                    engine: "mssql",
+                    message: "bad grammar".into(),
+                })
+            }
+            async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+                Ok(Vec::new())
+            }
+            async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
+                Ok(String::new())
+            }
+            async fn completion_context(&self, _db: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+                Ok(Vec::new())
+            }
+            async fn close(&self) -> DriverResult<()> {
+                Ok(())
+            }
+        }
+        let logged = LoggingSession::new(Arc::new(FailSession), "c-fail".into(), None);
+        let out = logged.query(&QueryRequest::sql("SELECT (")).await;
+        assert!(out.is_err(), "the error must propagate unchanged");
+        let all = crate::querylog::list(None, None, 0);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].category, LogCategory::Editor);
+        assert_eq!(all[0].status, "error");
+        assert!(all[0].error.as_deref().unwrap().contains("bad grammar"));
+        assert!(all[0].snapshot.is_none(), "failed statements carry no snapshot");
     }
 
     #[tokio::test]
