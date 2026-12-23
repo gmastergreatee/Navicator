@@ -14,24 +14,34 @@ what each milestone adds.
 
 **Main window** — Advanced mode: the connection list lives in the sidebar,
 selecting a connection shows its details, and the status bar is always
-visible. Borderless titlebar with window controls.
+visible — the connection chip in the status bar copies its connection string
+on click. Borderless titlebar with window controls.
 
 <img src="screenshots/connection-manager.png" alt="Connection manager" width="720">
 
 **Connection manager** — one form for every connection setting: engine,
 host/instance/database, SQL or Windows authentication, encryption, transport
-(TCP / named pipe), query timeout and application name.
+(TCP / named pipe), query timeout and application name — plus a
+*Test before saving* checkbox that gates the save on a live connection test.
 
 <img src="screenshots/command-palette.png" alt="Command palette" width="720">
 
 **Command palette** (`Ctrl+K`) — connections, modes, themes and actions are
-all searchable from one place.
+all searchable from one place; recently used commands surface under *Recent*
+and typed queries highlight their fuzzy match.
 
 <img src="screenshots/settings.png" alt="Settings panel" width="720">
 
 **Settings** — base themes, dark/light/system variant, density, motion level
 (Off / Normal / Extra Cool / Party time), saved layouts and per-window color
 overrides.
+
+<img src="screenshots/theme-preview.png" alt="Theme hover preview" width="720">
+
+**Theme hover preview** — hovering a base-theme card live-applies that theme
+here the window behind the dialog switches to Obsidian's near-black background)
+without committing it; moving away restores the committed theme and clicking
+the card commits it.
 
 <img src="screenshots/light-theme.png" alt="Light theme variant" width="720">
 
@@ -121,10 +131,11 @@ as a custom session and are restored exactly on the next launch.
 
 **Live schema diagram** — the ER Diagram panel renders every table of the
 selected database as a card (PK/FK/NULL flags per column) with FK relations
-as labeled edges, auto-laid out by elkjs and re-fitted to the viewport.
-Switching the database picker re-queries `sys` catalog views and re-fits;
-dragged positions persist per connection+database and Reset layout restores
-the auto-layout.
+as labeled edges, auto-laid out by elkjs and re-fitted to the viewport; the
+Fit button re-fits on demand and hovering a table card accent-highlights its
+FK edges. Switching the database picker re-queries `sys` catalog views and
+re-fits; dragged positions persist per connection+database and Reset layout
+restores the auto-layout.
 
 <img src="screenshots/m6-diagram-to-grid.png" alt="Diagram card opens grid tab" width="720">
 
