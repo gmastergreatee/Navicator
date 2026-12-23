@@ -2,6 +2,7 @@
 name = "navicator"
 version = "1.0.0"
 description = "Navicator — free, open-source, customizable database administration tool (SQL Server first)"
+license = "MIT"
 authors = ["Navicator contributors"]
 edition = "2024"
 
