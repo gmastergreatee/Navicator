@@ -330,6 +330,10 @@ export const en = {
     noMessages: "No messages.",
     noRows: "No rows.",
     discarded: "Connection discarded — it reconnects on the next action.",
+    // I-3: results split handle + row context menu.
+    resizeResults: "Resize results area",
+    copyRowSql: "Copy row as SQL",
+    copyRowCsv: "Copy row as CSV",
   },
   import: {
     title: "Import CSV",

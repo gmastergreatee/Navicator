@@ -712,6 +712,69 @@ describe("run controls (M3 Stage D)", () => {
     expect(view.container.textContent).toContain("OK — 1 row(s), 30 ms");
   });
 
+  it("I-3: the split handle resizes, persists and resets the results pane", async () => {
+    localStorage.clear();
+    runResponse = {
+      outcomes: [
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+      ],
+      connection_discarded: false,
+    };
+    pageResponse = {
+      columns: [{ name: "x", type_tag: "Intn" }],
+      rows: [[7]],
+      offset: 0,
+      limit: 500,
+      total_rows: 1,
+    };
+    const view = await typedView("SELECT 1");
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() => expect(view.container.querySelector(".nv-results-pane")).not.toBeNull());
+    await flush();
+
+    const handle = view.container.querySelector(".nv-split-handle") as HTMLElement;
+    expect(handle).not.toBeNull();
+    const pane = view.container.querySelector(".nv-results-pane") as HTMLElement;
+    expect(pane.style.height).toBe(""); // natural sizing until first resize
+
+    // ArrowDown shrinks; jsdom measures the pane at 0, so the clamp floor
+    // (MIN_SPLIT_H = 120) anchors the first resize.
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(pane.style.height).toBe("120px");
+    expect(localStorage.getItem("nv.editor.resultsH")).toBe("120");
+
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(pane.style.height).toBe("128px");
+
+    // Reset returns to natural (flex) sizing and clears the persisted entry.
+    fireEvent.doubleClick(handle);
+    expect(pane.style.height).toBe("");
+    expect(localStorage.getItem("nv.editor.resultsH")).toBeNull();
+  });
+
+  it("I-3: a persisted split height is applied when results appear", async () => {
+    localStorage.setItem("nv.editor.resultsH", "300");
+    runResponse = {
+      outcomes: [
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+      ],
+      connection_discarded: false,
+    };
+    pageResponse = {
+      columns: [{ name: "x", type_tag: "Intn" }],
+      rows: [[7]],
+      offset: 0,
+      limit: 500,
+      total_rows: 1,
+    };
+    const view = await typedView("SELECT 1");
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() => expect(view.container.querySelector(".nv-results-pane")).not.toBeNull());
+    expect((view.container.querySelector(".nv-results-pane") as HTMLElement).style.height).toBe(
+      "300px",
+    );
+  });
+
   it("surfaces a run-level error in Messages", async () => {
     runError = new Error("use statement failed");
     const view = await typedView("USE missing\nGO\nSELECT 1");

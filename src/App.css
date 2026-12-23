@@ -1132,6 +1132,21 @@ html[data-motion="off"] *::after {
 
 /* Results pane: fixed-height strip under the editor (drag-resize is a later
     polish item; the split itself matches the Navicat reference layout). */
+/* I-3: horizontal split handle between the SQL editor and the results pane.
+   Drag (or arrow keys) resizes the pane; double-click resets to default. */
+.nv-split-handle {
+  flex: 0 0 auto;
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+}
+
+.nv-split-handle:hover,
+.nv-split-handle:focus-visible {
+  background: color-mix(in srgb, var(--nv-accent) 30%, transparent);
+  outline: none;
+}
+
 .nv-results-pane {
   flex: 0 0 auto;
   height: 220px;

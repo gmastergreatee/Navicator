@@ -37,7 +37,14 @@ export function hasRunContent(connectionId: string): boolean {
   return st.running || st.outcomes.length > 0 || st.error !== null;
 }
 
-export default function ResultsPane({ connection }: { connection: ConnectionSummary }) {
+export default function ResultsPane({
+  connection,
+  heightPx,
+}: {
+  connection: ConnectionSummary;
+  /** I-3: explicit pane height from the split handle; undefined = flex sizing. */
+  heightPx?: number | null;
+}) {
   useRuns(); // subscribe — re-render on every progress/outcome change
   const st = runStateFor(connection.id);
   const tabs = resultTabsFor(st.outcomes);
@@ -108,7 +115,10 @@ export default function ResultsPane({ connection }: { connection: ConnectionSumm
   const messages = buildMessages(st.outcomes);
 
   return (
-    <div className="nv-results-pane">
+    <div
+      className="nv-results-pane"
+      style={heightPx != null ? { height: heightPx, flex: "0 0 auto" } : undefined}
+    >
       <div className="nv-results-tabs" role="tablist" aria-label={t.editor.results}>
         <button
           type="button"

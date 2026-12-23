@@ -92,7 +92,7 @@ verification pass via CDP before the batch is pushed.
 
 - [x] I-1 Grid: column resize handles + persisted widths; "add row" focus flow
 - [x] I-2 Tree: keyboard type-ahead; sticky expanded-path breadcrumb
-- [ ] I-3 Query editor: results split drag handle; result row context menu
+- [x] I-3 Query editor: results split drag handle; result row context menu
       (copy row as SQL/CSV)
 - [x] I-4 Palette: recent commands section; fuzzy-match highlighting
 - [ ] I-5 Connection manager: per-engine field presets + "test on save"

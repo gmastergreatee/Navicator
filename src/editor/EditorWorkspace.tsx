@@ -14,7 +14,7 @@
  * lifecycle, and the persisted contract (text + view state) is what survives.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
 import type { ConnectionSummary } from "../api";
 import { en as t } from "../i18n/en";
@@ -44,6 +44,8 @@ import {
   type EditorTabState,
 } from "./workspace";
 import { Icon, kindIcon, type IconName } from "../components/icons";
+import SplitHandle from "../components/SplitHandle";
+import { clampSplitHeight, loadResultsH, saveResultsH } from "../util/split";
 
 /** Per-kind tab glyph: grid tabs carry the table/view icon of their node (the
  * first id segment is the literal kind); editor tabs get a code glyph. */
@@ -152,6 +154,23 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const canRun = active !== null && isEditorTab(active) && active.sqlText.trim().length > 0 && !rs.running;
   // Grid tabs own their pane entirely — the results pane belongs to editor runs.
   const gridActive = active !== null && isGridTab(active);
+
+  // I-3: results split — drag-resized pane height, persisted like grid column
+  // widths; null = natural flex sizing. Saved only after an actual change.
+  const resultsVisible = hasRunContent(connection.id) && !gridActive;
+  const [resultsH, setResultsH] = useState<number | null>(() => loadResultsH());
+  const resultsDirty = useRef(false);
+  useEffect(() => {
+    if (!resultsDirty.current) return;
+    saveResultsH(resultsH);
+  }, [resultsH]);
+
+  /** Split drag: anchor on the persisted height, else the pane's measured
+   *  height at pointer-down (SplitHandle reports it), then apply the delta. */
+  const onSplitResize = (deltaPx: number, startPx: number): void => {
+    setResultsH((prev) => clampSplitHeight((prev ?? startPx) + deltaPx));
+    resultsDirty.current = true;
+  };
 
   return (
     <div className="nv-editor-workspace">
@@ -281,7 +300,19 @@ export default function EditorWorkspace({ connection }: { connection: Connection
         </div>
       ) : null}
 
-      {hasRunContent(connection.id) && !gridActive && <ResultsPane connection={connection} />}
+      {resultsVisible && (
+        <>
+          <SplitHandle
+            label={t.editor.resizeResults}
+            onResize={onSplitResize}
+            onReset={() => {
+              setResultsH(null);
+              resultsDirty.current = true;
+            }}
+          />
+          <ResultsPane connection={connection} heightPx={resultsH} />
+        </>
+      )}
     </div>
   );
 }

@@ -13,6 +13,9 @@ import type { ColumnMeta } from "../api";
 import { queryPage } from "../api";
 import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
+import { Icon } from "../components/icons";
+import { copyText } from "../util/clipboard";
+import { rowToCsv, rowToSql } from "../util/rowCopy";
 import {
   MAX_COL_WIDTH,
   MIN_COL_WIDTH,
@@ -84,6 +87,8 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT);
+  // I-3 row context menu: viewport position + the row's values.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; row: unknown[] } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inflight = useRef<Set<number>>(new Set());
   const cacheRef = useRef<PageCache | null>(null);
@@ -95,6 +100,7 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     setCache(null);
     setLoadError(null);
     setScrollTop(0);
+    setCtxMenu(null);
     inflight.current = new Set();
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
     queryPage(resultId, 0, PAGE_SIZE)
@@ -247,7 +253,19 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
             const rowIndex = start + i;
             const row = currentRow(cache, rowIndex);
             return (
-              <div key={rowIndex} className="nv-grid-row" style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}>
+              <div
+                key={rowIndex}
+                className="nv-grid-row"
+                style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+                onContextMenu={
+                  row === null
+                    ? undefined
+                    : (e) => {
+                        e.preventDefault();
+                        setCtxMenu({ x: e.clientX, y: e.clientY, row });
+                      }
+                }
+              >
                 {columns.map((col, ci) => {
                   // Unfetched windows render empty cells — never fake NULLs.
                   if (row === null) return <div key={col.name} className="nv-grid-td" />;
@@ -262,6 +280,41 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
             );
           })}
         </div>
+      )}
+      {ctxMenu !== null && (
+        <>
+          <div className="nv-ctx-backdrop" onClick={() => setCtxMenu(null)} />
+          <div className="nv-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              className="nv-ctx-item"
+              onClick={() => {
+                void copyText(rowToSql(columns, ctxMenu.row));
+                setCtxMenu(null);
+              }}
+            >
+              <span className="nv-ctx-check">
+                <Icon name="code" size={12} />
+              </span>
+              {t.editor.copyRowSql}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="nv-ctx-item"
+              onClick={() => {
+                void copyText(rowToCsv(ctxMenu.row));
+                setCtxMenu(null);
+              }}
+            >
+              <span className="nv-ctx-check">
+                <Icon name="copy" size={12} />
+              </span>
+              {t.editor.copyRowCsv}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

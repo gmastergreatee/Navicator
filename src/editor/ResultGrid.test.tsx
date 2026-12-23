@@ -18,6 +18,12 @@ vi.mock("../api", () => ({
   queryPage: (...a: unknown[]) => queryPageMock(...a),
 }));
 
+const copyTextMock = vi.hoisted(() => vi.fn(async (_text: string) => true));
+vi.mock("../util/clipboard", () => ({
+  copyText: (text: string) => copyTextMock(text),
+  readText: async () => null,
+}));
+
 import ResultGrid, {
   cellDisplay,
   visibleRange,
@@ -41,6 +47,7 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   queryPageMock.mockReset();
+  copyTextMock.mockClear();
   localStorage.clear();
 });
 
@@ -310,5 +317,66 @@ describe("column resize handles (I-1)", () => {
     expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toBe(
       "minmax(120px, 1fr) minmax(120px, 1fr)",
     );
+  });
+});
+// --- I-3: row context menu (copy as SQL / CSV) ---------------------------------
+
+describe("row context menu (I-3)", () => {
+  async function loadedView(): Promise<ReturnType<typeof render>> {
+    queryPageMock.mockResolvedValue(page([[1, "O'Brien"], [2, "x,y"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+    return view;
+  }
+
+  it("right-click opens a menu with the two copy actions", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0], {
+      clientX: 30,
+      clientY: 40,
+    });
+    const menu = view.container.querySelector(".nv-ctx-menu");
+    expect(menu).not.toBeNull();
+    const labels = [...view.container.querySelectorAll(".nv-ctx-item")].map((b) => b.textContent);
+    expect(labels).toEqual([t.editor.copyRowSql, t.editor.copyRowCsv]);
+    expect((menu as HTMLElement).style.left).toBe("30px");
+  });
+
+  it("copy as SQL puts a literal SELECT of the row on the clipboard", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    expect(copyTextMock).toHaveBeenCalledWith(
+      "SELECT 1 AS [id], N'O''Brien' AS [name]",
+    );
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("copy as CSV puts an RFC4180 line of the row on the clipboard", async () => {
+    const view = await loadedView();
+    const rows = view.container.querySelectorAll(".nv-grid-row");
+    fireEvent.contextMenu(rows[1]); // second row: [2, "x,y"]
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[1]);
+    expect(copyTextMock).toHaveBeenCalledWith('2,"x,y"');
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("backdrop click dismisses without copying", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    expect(copyTextMock).not.toHaveBeenCalled();
+  });
+
+  it("the menu resets when the result id changes", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    queryPageMock.mockResolvedValue(page([[9, "b"]]));
+    view.rerender(<ResultGrid resultId="r2" />);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
   });
 });
