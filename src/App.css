@@ -43,6 +43,13 @@
   --nv-scrollbar-hover: #4a5464;
   --nv-focus-ring: #4f8cff;
 
+  /* Derived elevation + accent tints. color-mix resolves against the theme
+     tokens at use time, so every base theme inherits these automatically. */
+  --nv-shadow-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.25);
+  --nv-shadow-2: 0 6px 18px rgb(0 0 0 / 0.42);
+  --nv-accent-soft: color-mix(in srgb, var(--nv-accent) 15%, transparent);
+  --nv-accent-line: color-mix(in srgb, var(--nv-accent) 70%, transparent);
+
   --nv-font-ui: system-ui, "Segoe UI", Roboto, sans-serif;
   --nv-font-editor: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   --nv-editor-size: 13px;
@@ -140,12 +147,12 @@ input[type="color"] {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--nv-scrollbar);
-  border-radius: 5px;
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--nv-scrollbar-hover);
@@ -414,6 +421,11 @@ html[data-motion="off"] *::after {
   transform: scale(0.9);
 }
 
+.nv-icon-btn:focus-visible {
+  outline: 2px solid var(--nv-focus-ring);
+  outline-offset: 1px;
+}
+
 .nv-icon-btn:disabled {
   opacity: 0.5;
 }
@@ -464,6 +476,8 @@ html[data-motion="off"] *::after {
   align-items: center;
   height: 36px;
   background: var(--nv-bg-raised);
+  box-shadow: var(--nv-shadow-1);
+  z-index: 5;
   padding-left: 8px;
   flex: 0 0 auto;
   user-select: none;
@@ -567,7 +581,7 @@ html[data-motion="off"] *::after {
 .nv-menubar-item:hover,
 .nv-menubar-item[data-open],
 .nv-menubar-item:focus-visible {
-  background: var(--nv-bg-sunken);
+  background: var(--nv-accent-soft);
   color: var(--nv-text);
 }
 
@@ -660,6 +674,8 @@ html[data-motion="off"] *::after {
   flex: 0 0 auto;
   background: var(--nv-bg-raised);
   border-right: 1px solid var(--nv-border);
+  box-shadow: var(--nv-shadow-1);
+  z-index: 4;
   /* Clipping instead of scrolling: the collapse animates this width to 0
      while the fixed-width inner wrapper keeps its own layout (no reflow). */
   overflow: hidden;
@@ -737,7 +753,8 @@ html[data-motion="off"] *::after {
 .nv-panel-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--nv-text-muted);
+  letter-spacing: 0.02em;
+  color: var(--nv-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -834,6 +851,12 @@ html[data-motion="off"] *::after {
   color: var(--nv-text);
   background: var(--nv-bg-raised);
   border-color: var(--nv-border);
+  box-shadow: inset 0 -2px 0 var(--nv-accent-line);
+}
+
+.nv-tab:hover:not(.active) {
+  background: var(--nv-accent-soft);
+  color: var(--nv-text);
 }
 
 /* Floating panels overlay the docked area (Stage C makes them draggable). */
@@ -1403,6 +1426,10 @@ html[data-motion="off"] *::after {
   background: color-mix(in srgb, var(--nv-bg-sunken) 45%, transparent);
 }
 
+.nv-grid-row:hover {
+  background: var(--nv-accent-soft);
+}
+
 .nv-grid-td {
   display: flex;
   align-items: center;
@@ -1445,9 +1472,16 @@ html[data-motion="off"] *::after {
   padding: 0 10px;
   background: var(--nv-bg-raised);
   border-top: 1px solid var(--nv-border);
+  box-shadow: 0 -1px 3px rgb(0 0 0 / 0.3);
   font-size: 11px;
   color: var(--nv-text-muted);
   flex: 0 0 auto;
+  z-index: 5;
+}
+
+.nv-status-item + .nv-status-item {
+  border-left: 1px solid var(--nv-border);
+  padding-left: 16px;
 }
 
 .nv-status-spacer {
@@ -1660,6 +1694,11 @@ html[data-motion="off"] *::after {
   gap: 14px;
   text-align: center;
   padding: 24px;
+  background: radial-gradient(
+    640px 320px at 50% 18%,
+    color-mix(in srgb, var(--nv-accent) 9%, transparent),
+    transparent 70%
+  );
 }
 
 /* Staggered entrance: brand, then any status line, then actions. */
@@ -1681,8 +1720,9 @@ html[data-motion="off"] *::after {
 
 .nv-welcome-brand h1 {
   margin: 8px 0 0;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 .nv-welcome-brand p {
@@ -1694,6 +1734,11 @@ html[data-motion="off"] *::after {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+  padding: 10px;
+  border: 1px solid var(--nv-border);
+  border-radius: 10px;
+  background: var(--nv-bg-raised);
+  box-shadow: var(--nv-shadow-1);
 }
 
 /* Advanced-mode cheat sheet. Stays behind the actions in the entrance
@@ -1703,8 +1748,10 @@ html[data-motion="off"] *::after {
   max-width: 480px;
   padding: 12px 16px;
   border: 1px solid var(--nv-border);
+  border-left: 3px solid var(--nv-accent-line);
   border-radius: var(--nv-radius);
   background: var(--nv-bg-raised);
+  box-shadow: var(--nv-shadow-1);
   text-align: left;
   animation-delay: calc(var(--nv-motion-stagger) * 3);
 }
@@ -1901,11 +1948,15 @@ html[data-motion="off"] *::after {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--nv-border);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  z-index: 1;
 }
 
 .nv-slide-head h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .nv-slide-body {
@@ -2262,8 +2313,9 @@ html[data-motion="off"] *::after {
 }
 
 .nv-palette-item.active {
-  background: var(--nv-accent);
-  color: var(--nv-accent-text);
+  background: var(--nv-accent-soft);
+  color: var(--nv-text);
+  box-shadow: inset 0 0 0 1px var(--nv-accent-line);
 }
 
 .nv-palette-swatch {
