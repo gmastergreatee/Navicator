@@ -1484,6 +1484,28 @@ html[data-motion="off"] *::after {
   padding-left: 16px;
 }
 
+/* I-6: the connection entry is a copy button — hover/focus accent. The
+   separator rule above keeps its left border + padding (higher specificity). */
+.nv-status-conn {
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.nv-status-conn:hover {
+  color: var(--nv-text);
+  background: var(--nv-accent-soft);
+}
+
+.nv-status-conn:focus-visible {
+  outline: 1px solid var(--nv-accent-line);
+  outline-offset: 2px;
+}
+
 .nv-status-spacer {
   flex: 1 1 auto;
 }

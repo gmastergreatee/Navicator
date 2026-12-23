@@ -9,16 +9,20 @@
  * summary follows the selection: runs on other connections stay invisible.
  */
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatusBar from "./StatusBar";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { resetRuns, runs } from "../editor/runs";
 import { en as t } from "../i18n/en";
+import { copyText } from "../util/clipboard";
 import type { BatchOutcome, ConnectionSummary } from "../api";
+
+vi.mock("../util/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+const copyTextMock = vi.mocked(copyText);
 
 function connection(id: string, name: string): ConnectionSummary {
   return {
@@ -97,6 +101,7 @@ function resetStore(): void {
 }
 
 beforeEach(() => {
+  copyTextMock.mockClear();
   resetStore();
   resetRuns();
 });
@@ -194,5 +199,83 @@ describe("StatusBar run summary (M3 Stage F)", () => {
       store.set({ selectedConnectionId: "conn2" });
     });
     expect(summaryText(view)).toBe("1 batch(es) · 7 row(s) · 30 ms");
+  });
+});
+
+describe("StatusBar copy-to-clipboard + tooltip (I-6)", () => {
+  it("renders the selected connection as a copy button with a tooltip", () => {
+    const view = render(<StatusBar />);
+    const btn = view.container.querySelector<HTMLButtonElement>("button.nv-status-conn");
+    expect(btn).not.toBeNull();
+    expect(btn!.title).toBe(t.status.copyConnectionString);
+    expect(btn!.textContent).toBe("Local");
+  });
+
+  it("clicking copies the T-SQL-style connection string and flashes 'Copied'", async () => {
+    const view = render(<StatusBar />);
+    const btn = view.container.querySelector<HTMLButtonElement>("button.nv-status-conn")!;
+    await act(async () => {
+      fireEvent.click(btn);
+      await Promise.resolve(); // flush the mocked clipboard promise
+    });
+    expect(copyTextMock).toHaveBeenCalledTimes(1);
+    expect(copyTextMock.mock.calls[0][0]).toContain("Server=localhost;");
+    expect(view.container.textContent).toContain(t.status.copied);
+  });
+
+  it("copies the selected connection's own config when the selection changes", async () => {
+    act(() => {
+      store.set({
+        selectedConnectionId: "conn2",
+        connections: [
+          connection("conn1", "Local"),
+          { ...connection("conn2", "Remote"), config: { ...connection("conn2", "Remote").config, host: "remote.example" } },
+        ],
+      });
+    });
+    const view = render(<StatusBar />);
+    expect(view.container.textContent).toContain("Remote");
+    await act(async () => {
+      fireEvent.click(view.container.querySelector<HTMLButtonElement>("button.nv-status-conn")!);
+      await Promise.resolve();
+    });
+    expect(copyTextMock).toHaveBeenCalledTimes(1);
+    expect(copyTextMock.mock.calls[0][0]).toContain("Server=remote.example;");
+  });
+
+  it("does not flash 'Copied' when the clipboard write fails", async () => {
+    copyTextMock.mockResolvedValueOnce(false);
+    const view = render(<StatusBar />);
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>("button.nv-status-conn")!);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).not.toContain(t.status.copied);
+  });
+
+  it("shows no button when nothing is selected", () => {
+    act(() => {
+      store.set({ selectedConnectionId: null });
+    });
+    const view = render(<StatusBar />);
+    expect(view.container.querySelector("button.nv-status-conn")).toBeNull();
+  });
+
+  it("the run-summary tooltip carries the per-batch breakdown", () => {
+    act(() => {
+      runs.patch("conn1", {
+        running: false,
+        outcomes: [
+          outcome({ index: 0, duration_ms: 150, row_count: 3 }),
+          outcome({ index: 1, sql: "SELECT 2", status: "error", error: "boom", duration_ms: 20, row_count: 1 }),
+        ],
+      });
+    });
+    const view = render(<StatusBar />);
+    const el = view.container.querySelector('[data-testid="status-run-summary"]');
+    expect(el).not.toBeNull();
+    expect((el as HTMLElement).title).toBe(
+      "Batch 1: 3 row(s) in 150 ms\nBatch 2: 1 row(s) in 20 ms (error: boom)",
+    );
   });
 });

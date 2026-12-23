@@ -209,6 +209,19 @@ export function summarizeRun(rs: RunState): RunSummary | null {
   return { totalMs, rowCount, batches: rs.outcomes.length };
 }
 
+/**
+ * I-6: per-batch breakdown for the status bar's run-summary tooltip — one
+ * line per outcome ("Batch 1: 3 row(s) in 150 ms"), status noted for
+ * error/cancelled batches. Null-safe: empty when the run has no outcomes.
+ */
+export function batchDetailLines(rs: RunState): string[] {
+  return rs.outcomes.map((o) => {
+    const status =
+      o.status === "ok" ? "" : o.status === "error" ? ` (error: ${o.error ?? "?"})` : " (cancelled)";
+    return `Batch ${o.index + 1}: ${o.row_count} row(s) in ${formatDuration(o.duration_ms)}${status}`;
+  });
+}
+
 /** One results tab per result set, numbered across the whole run in batch
  *  order (Navicat: "Result 1", "Result 2", …). Error/cancelled batches carry
  *  no result ids and contribute nothing. */

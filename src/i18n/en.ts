@@ -206,6 +206,9 @@ export const en = {
     ready: "Ready",
     // Shown after a finished run (M3 Stage F); placeholders substituted in code.
     runSummary: "{batches} batch(es) · {rows} row(s) · {time}",
+    // I-6: click-to-copy of the connection string.
+    copyConnectionString: "Copy connection string",
+    copied: "Copied",
   },
   sidebar: {
     collapse: "Collapse connection list",

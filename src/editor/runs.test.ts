@@ -37,6 +37,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import type { BatchOutcome, RunOutcome } from "../api";
 import {
+  batchDetailLines,
   buildMessages,
   cancelRun,
   formatDuration,
@@ -398,5 +399,50 @@ describe("formatDuration", () => {
     expect(formatDuration(-1)).toBe("—");
     expect(formatDuration(Number.NaN)).toBe("—");
     expect(formatDuration(Number.POSITIVE_INFINITY)).toBe("—");
+  });
+});
+
+describe("batchDetailLines (I-6 status-bar tooltip)", () => {
+  it("is empty for a run with no outcomes", () => {
+    expect(batchDetailLines(runStateFor("never"))).toEqual([]);
+  });
+
+  it("renders one line per outcome in batch order", () => {
+    const st = runStateFor("c1");
+    expect(
+      batchDetailLines({
+        ...st,
+        outcomes: [
+          outcome({ index: 0, duration_ms: 150, row_count: 3 }),
+          outcome({ index: 1, sql: "SELECT 2", duration_ms: 2500, row_count: 2 }),
+        ],
+      }),
+    ).toEqual([
+      "Batch 1: 3 row(s) in 150 ms",
+      "Batch 2: 2 row(s) in 2.500s",
+    ]);
+  });
+
+  it("notes error messages and cancellation per batch", () => {
+    const st = runStateFor("c1");
+    expect(
+      batchDetailLines({
+        ...st,
+        outcomes: [
+          outcome({ index: 0, status: "error", error: "boom", duration_ms: 10, row_count: 1 }),
+          outcome({ index: 1, status: "cancelled", duration_ms: 20, row_count: 0 }),
+        ],
+      }),
+    ).toEqual([
+      "Batch 1: 1 row(s) in 10 ms (error: boom)",
+      "Batch 2: 0 row(s) in 20 ms (cancelled)",
+    ]);
+  });
+
+  it("degrades a missing error text to a question mark", () => {
+    const st = runStateFor("c1");
+    expect(
+      batchDetailLines({ ...st, outcomes: [outcome({ status: "error", error: null })] }),
+    ).toEqual(["Batch 1: 1 row(s) in 64 ms (error: ?)"]);
   });
 });
