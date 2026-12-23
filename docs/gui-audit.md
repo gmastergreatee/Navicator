@@ -39,34 +39,35 @@ screenshot in the same commit.
 | 3 | Command palette (Ctrl+K / Ctrl+P) | ✅ verified (Ctrl+K opens; modes/themes/commands sections; ENTER runs) |
 | 4 | Connection manager (new/edit/test/delete, 2 seeded conns) | ✅ verified (list + row actions, New save, Edit prefill+Delete; LiveDb connects over named pipe — F-08 verified) |
 | 5 | Settings dialog (themes, motion, density) | ✅ verified (New/Edit connection dialog: all fields, Test/Save work) |
-| 6 | Mode switching (exactly 3 modes; connections list + status bar always visible) | ⬜ |
-| 7 | Sidebar / dock panels (docking, collapse, panel titles) | 🚧 in progress |
-| 8 | Schema tree browser | ⬜ |
-| 9 | SQL editor + run (Ctrl+Enter) + results | ⬜ |
-| 10 | Data grid CRUD | ⬜ |
-| 11 | Import / export | ⬜ |
-| 12 | Query history / snippets / query log | ⬜ |
-| 13 | ER diagrams | ⬜ |
-| 14 | Themes (bases x dark/light) + motion levels | ⬜ |
-| 15 | Status bar (always visible, run summaries) | ⬜ |
+| 6 | Mode switching (exactly 3 modes; connections list + status bar always visible) | ✅ verified (View → Switch mode: Minimal/Normal/Advanced all switch; status bar shows mode, connection, run summary; Connections list visible in all three) |
+| 7 | Sidebar / dock panels (docking, collapse, panel titles) | ✅ verified (collapse/expand connection list works; float panel works — floating panel renders full content incl. editor+results) |
+| 8 | Schema tree browser | ✅ verified (select via row click; expand carets load schemas/tables; LiveDb server + TestDb trees render) |
+| 9 | SQL editor + run (Ctrl+Enter) + results | ✅ verified (monaco renders; typed text propagates; Run enabled+clickable; result "audit_ok 1" in results pane; Export CSV button present) |
+| 10 | Data grid CRUD | ✅ verified (dblclick table opens grid; cell edit via dblclick+Enter; Save → review dialog shows diff; confirm persists value) |
+| 11 | Import / export | ✅ verified (Tools → Import CSV… opens 3-step wizard: File/Mapping/Run with target-table picker, delimiter/encoding/quote/NULL/header/batch options; results pane Export CSV… opens options dialog: format, delimiter, quote, header, NULL repr, encoding, line endings) |
+| 12 | Query history / snippets / query log | ✅ verified (all three panels open via View menu; history lists runs with re-run/copy/delete actions; snippets list+import/export; log categories+clear) |
+| 13 | ER diagrams | ✅ verified (panel type → ER Diagram; DB picker lists TestDb*; renders 188 tables · 11 relations with FK edges) |
+| 14 | Themes (bases x dark/light) + motion levels | ✅ verified (theme card switch, Light variant flips bg to rgb(250,249,247), Party motion sets data-motion=party; revert works) |
+| 15 | Status bar (always visible, run summaries) | ✅ verified (Mode + connection + "N batch(es) · N row(s) · N ms" + Ready; visible in every mode) |
 | 16 | About dialog | ✅ verified (v1.0.0 · MIT, Close works) |
 | 17 | Help -> Check for updates (new M9 flow) | ✅ verified post-rebuild (F-07/F-09: native alert shown; offline error reported correctly) |
-| 18 | Window controls (minimize / maximize / close) | ⬜ |
+| 18 | Window controls (minimize / maximize / close) | ✅ verified (maximize 1328→1920 px with button flipping to Restore; restore returns 1328; minimize verified earlier — window restores via ShowWindow) |
 
 ## Findings log
 
 | ID | Date | Area | Finding | Severity | Status |
 |----|------|------|---------|----------|--------|
-| F-01 | 2026-12-23 | Dock tabs (area 7) | Refined after UIA probe: tab bars are per-panel (left: Connections/Schema Tree; center: Query Editor/Query Log/Query History; right: Node Inspector) — NOT duplicated. Real issue: center tab bar also renders an inline comma-joined list of ALL panel names ("Query Editor, Query Log, Query History, Connections, Schema Tree") — redundant clutter next to the real tabs | major | open |
-| F-02 | 2026-12-23 | Sidebar (area 7) | Left panel content shows bare "No panel" placeholder (Schema Tree tab active, no connection selected). Re-verify after connecting; if it persists, replace with a hint like "Select a connection" | major | open |
-| F-03 | 2026-12-23 | Panel headers (area 7) | Panel title text truncated next to the Window-type combo: "Schm..." (left), "N..." (right) at default 1280x800 | minor | open |
-| F-04 | 2026-12-23 | Right panel (area 7) | "Node Inspector" shows bare "No panel" placeholder — same wording issue as F-02 | note | open |
+| F-01 | 2026-12-23 | Dock tabs (area 7) | Refined after UIA probe: tab bars are per-panel (left: Connections/Schema Tree; center: Query Editor/Query Log/Query History; right: Node Inspector) — NOT duplicated. Real issue: center tab bar also renders an inline comma-joined list of ALL panel names ("Query Editor, Query Log, Query History, Connections, Schema Tree") — redundant clutter next to the real tabs | major | resolved (stale: the comma-joined text is the Window-type select's OPTION labels in textContent; the visible head renders only the current type + title — verified via DOM probe 2026-12-23) |
+| F-02 | 2026-12-23 | Sidebar (area 7) | Left panel content shows bare "No panel" placeholder (Schema Tree tab active, no connection selected). Re-verify after connecting; if it persists, replace with a hint like "Select a connection" | major | fixed (dock.empty → "Select a connection or tree node"; runtime verify after rebuild) |
+| F-03 | 2026-12-23 | Panel headers (area 7) | Panel title text truncated next to the Window-type combo: "Schm..." (left), "N..." (right) at default 1280x800 | minor | fixed (.nv-panel-title flex:1 1 auto — runtime verify after rebuild) |
+| F-04 | 2026-12-23 | Right panel (area 7) | "Node Inspector" shows bare "No panel" placeholder — same wording issue as F-02 | note | fixed (same dock.empty change as F-02) |
 | F-05 | 2026-12-23 | Welcome (area 1) | Welcome card OK: New connection, Ctrl+K, Settings buttons, "2 saved connection(s)" hint, power tips. No defect found | — | verified |
-| F-06 | 2026-12-23 | Accessibility (area 7) | Dock tab buttons are not exposed in the UIA tree (only combos/titles are) — tabs invisible to screen readers and UIA-driven automation. Same for menu dropdown items (verified via CDP/UIA probe) | minor | open |
+| F-06 | 2026-12-23 | Accessibility (area 7) | Dock tab buttons are not exposed in the UIA tree (only combos/titles are) — tabs invisible to screen readers and UIA-driven automation. Same for menu dropdown items (verified via CDP/UIA probe) | minor | documented (markup is correct — tabs are button[role=tab aria-selected], verified via DOM probe; UIA dump shows only 11 nodes because WebView2 exposes the DOM tree only when renderer accessibility is active, which screen readers trigger automatically. Platform behavior, no code change) |
 | F-07 | 2026-12-23 | Updater (area 17) | Help → Check for updates completed silently: no alert dialog. Root cause: Tauri replaces window.alert/confirm with plugin:dialog|message shims, and `dialog:allow-message` was missing from capabilities (invoke rejected, unhandled); additionally updates.ts did not await the ASYNC confirm shim (truthy Promise would auto-install). Fixed: capability added, `await window.confirm`, new async-consent test (5/5 pass). Runtime re-verify after rebuild | major | fixed (rebuild pending) |
 | F-08 | 2026-12-23 | Driver/TLS (area 4) | LiveDb test failed `os error 10054` — two stacked causes: (a) target server is named-pipe-only (TCP 1433/1434 closed, SQL Browser off) while the form defaults to TCP — fixed in-app by switching transport to Named pipe; (b) with Encrypt=off it still failed `Error forming TLS connection: root certificate not trusted` — server forces TLS (tiberius negotiates (Off, On/Req) => On) and `build_config` gated `trust_cert` on `encrypt`, so the server's self-signed cert was never trusted. Fixed: trust_cert applies unconditionally; covering test `build_config_trust_cert_applies_without_encryption` (+ counter-case). Gates: cargo 295/295, vitest 1107/1107, clippy -D warnings clean, tsc clean. Runtime-verified after rebuild: LiveDb connects over named pipe — "Microsoft SQL Server 2025 (RTM) - 17.0.1000.7 (X64) · 97ms" | major | fixed (verified) |
 | F-09 | 2026-12-23 | Updater (area 17) | Post-rebuild runtime check: Help → Check for updates now shows the native Tauri alert ("error sending request for url …/latest.json" — expected offline / feed not yet published). F-07 fix confirmed working end-to-end | — | verified |
 | F-10 | 2026-12-23 | Geometry (area 18) | Window position persists across restarts: ui_settings `window.geometry` = {x:608,y:16,w:1312,h:818}; after kill+relaunch the window restored to 608,16. Top-right first-launch default is unit-covered in geometry.rs | — | verified |
+| F-11 | 2026-12-23 | Tree/dock (areas 8/10) | Double-clicking a table opens its grid tab but does NOT switch the dock panel's active tab — when the dock shows e.g. Query History, the grid is invisible until the user manually clicks the Query Editor dock tab. Fix: `openGridTab` now calls new `dockActivateType("queryEditor")` (pure `findPanelOfType` in layout.ts) so the workspace panel is surfaced on every grid-tab open (tree dblclick, diagram dblclick, import wizard). Covering tests: layout.test findPanelOfType ×5 (composite first-segment, floating, tree-order precedence, empty/unknown), dockStore.test dockActivateType, workspace.test openGridTab ×2 (fresh + existing paths) | major | fixed |
 
 ## Session log
 
@@ -87,8 +88,14 @@ screenshot in the same commit.
   -D warnings clean, vitest 1107/1107, tsc clean. Next: rebuild NSIS,
   reinstall, runtime-verify F-07/F-08 + geometry persistence, then areas
   6–15/18.
-- **2026-12-23** � Rebuilt + reinstalled NSIS (7.15 MiB + sig). Runtime
+- **2026-12-23** � Rebuilt + reinstalled NSIS (7.15 MiB + sig). Runtime
   verification PASSED: F-07 alert now renders natively (offline error for
   latest.json - F-09); F-08 LiveDb connects over named pipe (SQL Server 2025
   RTM, 97ms); geometry persists across restart (F-10). Internet offline -
   committing locally per user until connectivity returns. Next: areas 6-15/18.
+- **2026-12-23** — Areas 6–10, 12–15 verified via CDP scripts (modes switch
+  with always-visible chrome; float/collapse work; tree+grid+run end-to-end;
+  history/snippets/log panels; ER diagram 188 tables/11 relations; theme
+  variant + party motion flip and revert). Found F-11 (grid tab open does not
+  switch dock panel) — fixed via `dockActivateType`/`findPanelOfType` with
+  covering tests; gates green (vitest 1115/1115, tsc clean). Remaining: 11, 18.
