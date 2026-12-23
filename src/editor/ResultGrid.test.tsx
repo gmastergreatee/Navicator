@@ -41,6 +41,7 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   queryPageMock.mockReset();
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -234,5 +235,80 @@ describe("ResultGrid paging", () => {
     await flush();
     expect(view.container.textContent).toContain("row600");
     expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
+  });
+});
+
+// --- I-1: column resize handles + persisted widths ------------------------------
+
+/** Width persistence scope for the (id, name) column layout fixture. */
+const WIDTH_KEY = "nv.grid.colWidths.res:id\u0001name";
+
+/** Drag a handle by `dx` px from an arbitrary anchor (jsdom measures 0). */
+function dragHandle(handle: HTMLElement, dx: number): void {
+  fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientX: 100 + dx, pointerId: 1 });
+  fireEvent.pointerUp(handle, { clientX: 100 + dx, pointerId: 1 });
+}
+
+describe("column resize handles (I-1)", () => {
+  it("renders one resize handle per header cell", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    expect(view.container.querySelectorAll(".nv-col-resizer")).toHaveLength(2);
+  });
+
+  it("dragging a handle fixes that column's width and persists it", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 60);
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("60px"));
+    expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 });
+  });
+
+  it("double-click resets the column to the fluid default", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    const handle = view.container.querySelectorAll(".nv-col-resizer")[1] as HTMLElement;
+    dragHandle(handle, 50);
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"));
+    fireEvent.doubleClick(handle);
+    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"));
+    expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({});
+  });
+
+  it("a rerun with the same columns inherits persisted widths", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const first = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(first.container.querySelector(".nv-grid-header")).not.toBeNull());
+    dragHandle(first.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 80);
+    await waitFor(() =>
+      expect((first.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+        "80px",
+      ),
+    );
+    cleanup();
+    const second = render(<ResultGrid resultId="r2" />);
+    await waitFor(() => expect(second.container.querySelector(".nv-grid-header")).not.toBeNull());
+    // Widths load from storage in an effect after first paint — poll for them.
+    await waitFor(() =>
+      expect((second.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+        "80px",
+      ),
+    );
+  });
+
+  it("corrupted persisted widths degrade to fluid defaults", async () => {
+    localStorage.setItem(WIDTH_KEY, "[not-an-object]");
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toBe(
+      "minmax(120px, 1fr) minmax(120px, 1fr)",
+    );
   });
 });

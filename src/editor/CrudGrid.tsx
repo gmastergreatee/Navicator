@@ -37,9 +37,18 @@ import {
 } from "react";
 import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
+import ColResizeHandle from "../components/ColResizeHandle";
 import { Icon } from "../components/icons";
 import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
+import {
+  MAX_COL_WIDTH,
+  MIN_COL_WIDTH,
+  gridTemplate,
+  loadColWidths,
+  saveColWidths,
+  type ColWidths,
+} from "../util/colWidths";
 import { HEADER_HEIGHT, ROW_HEIGHT, cellDisplay, visibleRange } from "./ResultGrid";
 import {
   addInsertRow,
@@ -310,6 +319,43 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     }
   }, [hasMeta]);
 
+  // --- I-1: per-table column widths (drag-resized, persisted per table) ----
+
+  const widthScope = `crud:${connectionId}:${nodeId}`;
+  const [colWidths, setColWidths] = useState<ColWidths>({});
+  const widthsDirty = useRef(false);
+  useEffect(() => {
+    setColWidths(loadColWidths(widthScope));
+    widthsDirty.current = false;
+  }, [widthScope]);
+  useEffect(() => {
+    if (!widthsDirty.current) return;
+    saveColWidths(widthScope, colWidths);
+  }, [colWidths, widthScope]);
+
+  /** Drag-resize one column: the FIRST delta of a drag anchors on the
+   *  column's current width (persisted, else the header's measured width),
+   *  then the cumulative delta moves absolutely — no state races. */
+  const resizeColumn = useCallback((ci: number, deltaPx: number, measuredPx: number): void => {
+    setColWidths((prev) => {
+      const base = prev[ci] ?? measuredPx;
+      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
+      return { ...prev, [ci]: w };
+    });
+    widthsDirty.current = true;
+  }, []);
+
+  /** Reset one column to the fluid default (double-click / Enter). */
+  const resetColumn = useCallback((ci: number): void => {
+    setColWidths((prev) => {
+      if (!(ci in prev)) return prev;
+      const next = { ...prev };
+      delete next[ci];
+      return next;
+    });
+    widthsDirty.current = true;
+  }, []);
+
   // --- edit lifecycle --------------------------------------------------------------
 
   const selectCell = useCallback(
@@ -480,6 +526,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     setDocUiState(connectionId, nodeId, {
       selectedCell: { rowToken: `${INSERT_TOKEN_PREFIX}${index}`, colIndex: col },
     });
+    // I-1 focus flow: hand keyboard focus to the grid container so typing
+    // immediately starts editing the new row's first editable cell
+    // (the Stage D3 type-to-edit model) — no second click needed.
+    scrollRef.current?.focus({ preventScroll: true });
     const el = scrollRef.current;
     if (el !== null) {
       // Scroll to the bottom so the new row is visible (the browser clamps).
@@ -773,7 +823,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     }
   }
   const { start, end } = visibleRange(scrollTop, viewportHeight, renderList.length);
-  const template = `repeat(${Math.max(1, meta.columns.length)}, minmax(120px, 1fr))`;
+  const template = gridTemplate(meta.columns.length, colWidths);
   const keySet = new Set(meta.key_columns);
   const editable = meta.read_only_reason === null;
   const pending = hasPendingChanges(doc);
@@ -1056,6 +1106,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                     {dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}
                   </span>
                 </button>
+                <ColResizeHandle
+                  colIndex={ci}
+                  label={`${t.grid.resizeColumn} — ${col.name}`}
+                  onResize={resizeColumn}
+                  onReset={resetColumn}
+                />
               </div>
             );
           })}

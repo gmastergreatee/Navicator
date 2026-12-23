@@ -12,6 +12,15 @@ import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
 import type { ColumnMeta } from "../api";
 import { queryPage } from "../api";
 import { en as t } from "../i18n/en";
+import ColResizeHandle from "../components/ColResizeHandle";
+import {
+  MAX_COL_WIDTH,
+  MIN_COL_WIDTH,
+  gridTemplate,
+  loadColWidths,
+  saveColWidths,
+  type ColWidths,
+} from "../util/colWidths";
 
 export const ROW_HEIGHT = 24;
 /** Sticky header height — subtracted before mapping scrollTop to rows. */
@@ -115,6 +124,44 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     }
   }, [cache]);
 
+  // --- I-1: column widths (drag-resized, persisted per column layout) -----
+  // Result grids have no stable id, so widths are scoped by the column-name
+  // layout: reruns that return the same columns inherit the sizing.
+  const columnScope =
+    cache === null ? "" : `res:${cache.columns.map((c) => c.name).join("\u0001")}`;
+  const [colWidths, setColWidths] = useState<ColWidths>({});
+  const widthsDirty = useRef(false);
+  useEffect(() => {
+    setColWidths(loadColWidths(columnScope));
+    widthsDirty.current = false;
+  }, [columnScope]);
+  useEffect(() => {
+    if (!widthsDirty.current || columnScope === "") return;
+    saveColWidths(columnScope, colWidths);
+  }, [colWidths, columnScope]);
+
+  /** Drag-resize one column (cumulative delta from pointer-down; the first
+   *  delta anchors on the persisted or measured current width). */
+  const resizeColumn = useCallback((ci: number, deltaPx: number, measuredPx: number): void => {
+    setColWidths((prev) => {
+      const base = prev[ci] ?? measuredPx;
+      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
+      return { ...prev, [ci]: w };
+    });
+    widthsDirty.current = true;
+  }, []);
+
+  /** Reset one column to the fluid default (double-click / Enter). */
+  const resetColumn = useCallback((ci: number): void => {
+    setColWidths((prev) => {
+      if (!(ci in prev)) return prev;
+      const next = { ...prev };
+      delete next[ci];
+      return next;
+    });
+    widthsDirty.current = true;
+  }, []);
+
   /** Fetch every missing PAGE_SIZE window covering [start, end). */
   const ensure = useCallback(
     async (id: string, start: number, end: number): Promise<void> => {
@@ -175,14 +222,20 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
 
   const { start, end } = visibleRange(scrollTop, viewportHeight, cache.totalRows);
   const columns = cache.columns;
-  const template = `repeat(${Math.max(1, columns.length)}, minmax(120px, 1fr))`;
+  const template = gridTemplate(columns.length, colWidths);
 
   return (
     <div className="nv-result-grid" ref={scrollRef} onScroll={onScroll}>
       <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
-        {columns.map((col) => (
+        {columns.map((col, ci) => (
           <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
             {col.name}
+            <ColResizeHandle
+              colIndex={ci}
+              label={`${t.grid.resizeColumn} — ${col.name}`}
+              onResize={resizeColumn}
+              onReset={resetColumn}
+            />
           </div>
         ))}
       </div>

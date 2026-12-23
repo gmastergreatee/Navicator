@@ -127,6 +127,7 @@ function buttonsByLabel(view: ReturnType<typeof render>, label: string): HTMLEle
 
 beforeEach(() => {
   resetGridStore();
+  localStorage.clear();
   mockOpen.mockReset();
   mockSave.mockReset();
 });
@@ -1617,5 +1618,87 @@ describe("grid focus model (M4 Stage F)", () => {
     expect(grid.tabIndex).toBe(0);
     fireEvent.click(cellAt(view, 0, 1));
     expect(view.container.contains(document.activeElement)).toBe(true);
+  });
+});
+
+// --- I-1: column resize handles + persisted widths ------------------------------
+
+/** Width persistence scope for the (c1, n1) fixture table. */
+const WIDTH_KEY = "nv.grid.colWidths.crud:c1:n1";
+
+/** Drag a handle by `dx` px from an arbitrary anchor (jsdom measures 0). */
+function dragHandle(handle: HTMLElement, dx: number): void {
+  fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientX: 100 + dx, pointerId: 1 });
+  fireEvent.pointerUp(handle, { clientX: 100 + dx, pointerId: 1 });
+}
+
+describe("column resize handles (I-1)", () => {
+  it("renders one resize handle per header cell", async () => {
+    const view = await renderLoaded();
+    expect(view.container.querySelectorAll(".nv-col-resizer")).toHaveLength(2);
+  });
+
+  it("dragging a handle fixes that column's width and persists it", async () => {
+    const view = await renderLoaded();
+    const handle = view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement;
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    dragHandle(handle, 60);
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("60px"));
+    expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 });
+  });
+
+  it("clamps tiny drags to the minimum width", async () => {
+    const view = await renderLoaded();
+    const handle = view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement;
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    dragHandle(handle, 5); // measured width is 0 in jsdom → 0 + 5 → min 40
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("40px"));
+  });
+
+  it("double-click resets the column to the fluid default", async () => {
+    const view = await renderLoaded();
+    const handle = view.container.querySelectorAll(".nv-col-resizer")[1] as HTMLElement;
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    dragHandle(handle, 50);
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"));
+    fireEvent.doubleClick(handle);
+    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"));
+    expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({});
+  });
+
+  it("arrow keys resize the focused handle (min width when unmeasured)", async () => {
+    const view = await renderLoaded();
+    const handle = view.container.querySelectorAll(".nv-col-resizer")[1] as HTMLElement;
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("40px"));
+  });
+
+  it("a remount of the same table inherits persisted widths", async () => {
+    const first = await renderLoaded();
+    dragHandle(first.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 80);
+    await waitFor(() =>
+      expect((first.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain("80px"),
+    );
+    cleanup();
+    const second = await renderLoaded();
+    expect((second.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+      "80px",
+    );
+  });
+
+  it("corrupted persisted widths degrade to fluid defaults", async () => {
+    localStorage.setItem(WIDTH_KEY, "{oops");
+    const view = await renderLoaded();
+    expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toBe(
+      "minmax(120px, 1fr) minmax(120px, 1fr)",
+    );
+  });
+
+  it("add row hands keyboard focus to the grid container", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
+    expect(document.activeElement).toBe(view.container.querySelector(".nv-result-grid"));
   });
 });

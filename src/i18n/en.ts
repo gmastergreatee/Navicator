@@ -386,6 +386,8 @@ export const en = {
     reloadTitle: "Discard edits and reload from the server",
     addRow: "Add row",
     addRowTitle: "Append a new row — untouched cells take their defaults",
+    // I-1: header resize handle (tooltip + accessible label).
+    resizeColumn: "Drag to resize · double-click to reset",
     readOnly: "Read-only — {reason}",
     conflicts: "{n} conflicting change(s) — nothing was saved",
     retryTitle: "Re-save the same changes",

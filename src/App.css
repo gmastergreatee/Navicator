@@ -1406,6 +1406,28 @@ html[data-motion="off"] *::after {
   text-overflow: ellipsis;
   white-space: nowrap;
   border-right: 1px solid var(--nv-border);
+  /* I-1: anchor for the absolutely-positioned column resize handle. */
+  position: relative;
+}
+
+/* I-1: column resize handle at the header cell's right edge. Drag to
+   resize, double-click (or Enter) to reset; keyboard arrows resize 8px. */
+.nv-col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.nv-col-resizer:hover,
+.nv-col-resizer:focus-visible {
+  background: var(--nv-accent-soft);
+  box-shadow: inset -1px 0 0 var(--nv-accent-line);
+  outline: none;
 }
 
 .nv-grid-canvas {
