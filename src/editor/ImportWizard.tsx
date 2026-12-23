@@ -62,6 +62,14 @@ function fill(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
 }
 
+/** Database segment of a catalog node id (`db:<name>`, `schema:<db>:<schema>`,
+ *  `table:<db>:<schema>:<name>`), or null for anything else. */
+function dbFromNodeId(id: string): string | null {
+  const parts = id.split(":");
+  if (parts[0] !== "db" && parts[0] !== "schema" && parts[0] !== "table") return null;
+  return parts[1] ?? null;
+}
+
 interface ImportWizardProps {
   connection: ConnectionSummary;
   onClose: () => void;
@@ -99,12 +107,20 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   const genRef = useRef(0);
 
   // Enumerate user tables: root -> database -> schema -> tables. The backend
-  // applies the system-object filter per schema, so one pass suffices.
+  // applies the system-object filter per schema, so one pass suffices. The
+  // database comes from the schema-tree selection when there is one (the
+  // user's current context), then the connection default, then the first
+  // database — a connection without a default used to fall straight to the
+  // first database (often master: zero user tables) and show an empty list.
   const loadTables = useCallback(async () => {
     setTablesError(null);
     try {
       const dbs = await browseCatalog(connection.id, "", false);
-      const dbNode = dbs.find((d) => d.label === connection.database) ?? dbs[0];
+      const selDb = state.selectedNode ? dbFromNodeId(state.selectedNode.id) : null;
+      const dbNode =
+        (selDb !== null ? dbs.find((d) => d.label === selDb) : undefined) ??
+        dbs.find((d) => d.label === connection.database) ??
+        dbs[0];
       if (!dbNode) {
         setTables([]);
         return;
@@ -119,7 +135,7 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
     } catch (e) {
       setTablesError(errText(e));
     }
-  }, [connection.id, connection.database]);
+  }, [connection.id, connection.database, state.selectedNode]);
 
   useEffect(() => {
     void loadTables();

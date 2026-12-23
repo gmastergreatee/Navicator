@@ -705,6 +705,7 @@ pub async fn completion_context(
 /// `sort` (M4 Stage F) is an optional `{column, direction}` ORDER BY override;
 /// `null` keeps the engine's default ordering.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn table_open(
     storage: State<'_, Storage>,
     registry: State<'_, DriverRegistry>,

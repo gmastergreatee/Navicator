@@ -132,3 +132,14 @@ the auto-layout.
 tab (M4); search dims non-matching tables, edge clicks highlight the two
 endpoint tables, and focus mode reduces a 188-table schema to a table's
 1/2/3-hop neighborhood.
+
+## CSV import (M7)
+
+<img src="screenshots/m7-import-wizard.png" alt="CSV import wizard mapping step" width="720">
+
+**Import wizard, mapping step** — Tools → Import CSV… (or the palette) opens
+a three-step wizard: pick the target table and file (delimiter, encoding,
+quote character, NULL representation and header rows all configurable), then
+map columns with name-based auto-mapping and a live type-guess per column,
+then run. The run imports in parameterized batches inside a transaction
+envelope with live progress and cancel.

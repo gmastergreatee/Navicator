@@ -701,10 +701,11 @@ impl Session for MssqlSession {
                 else {
                     continue;
                 };
-                if let Some(i) = positions.get(&(schema, table)) {
-                    if let Some(c) = tables[*i].columns.iter_mut().find(|c| c.name == col) {
-                        c.is_pk = true;
-                    }
+                if let Some(c) = positions
+                    .get(&(schema, table))
+                    .and_then(|i| tables[*i].columns.iter_mut().find(|c| c.name == col))
+                {
+                    c.is_pk = true;
                 }
             }
         }
@@ -1336,6 +1337,7 @@ impl MssqlSession {
     /// name onto that order so meta and page can never disagree positionally.
     /// A missing catalog match degrades to conservative defaults (nullable,
     /// not identity, not computed, no default) — honest over guessing.
+    #[allow(clippy::too_many_arguments)]
     async fn grid_open_for(
         &self,
         db: &str,
@@ -3183,6 +3185,7 @@ impl ToSql for BoundParam {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::Write as _;
     use tiberius::{Uuid, numeric::Numeric, xml::XmlData};
 
     // Test helper: positional construction of a full Mssql config. Eight
@@ -5401,6 +5404,273 @@ mod tests {
                 .expect("fixture cleanup");
         }
         session.close().await.expect("close");
+    }
+
+    /// M7 live check: the CSV export -> import round trip against a real
+    /// server. Exports a real table's rows through the same [`write_csv`] the
+    /// export dialog uses, then re-imports through the import engine's real
+    /// pipeline (decode -> sniff -> records_iter -> field_to_value ->
+    /// grid_save inserts). Cell-level equality, with the one documented
+    /// collapse: an exported empty string round trips as NULL (unquoted empty
+    /// field = NULL; quoted "" is the only way to carry an empty string).
+    /// Pins delimiter sniffing and the implicit-conversion insert path
+    /// (m7-import-export.md acceptance). Gated on `NAVIGATOR_LIVE_HOST`
+    /// like the other live tests; `NAVIGATOR_LIVE_DB` selects the database.
+    #[tokio::test]
+    async fn live_csv_export_import_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        // Pick a real source table (prefer the known big table for realistic
+        // values), and cap the export so the test stays quick.
+        let src: String = {
+            let sets = session
+                .query(&QueryRequest::sql(format!(
+                    "{} SELECT name FROM sys.objects WHERE type = 'U' AND is_ms_shipped = 0 \
+                     ORDER BY CASE WHEN name = 'FeeInvoice' THEN 0 ELSE 1 END, name",
+                    use_target(&db)
+                )))
+                .await
+                .expect("source table list");
+            let names: Vec<String> = sets
+                .first()
+                .map(|s| {
+                    s.rows
+                        .iter()
+                        .filter_map(|r| r.first().and_then(|v| v.as_str().map(str::to_owned)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.first().expect("no user tables in '{db}'").clone()
+        };
+        let quoted_src = format!("[{db}].[dbo].[{src}]");
+
+        // Export: the exact writer the results grid uses, RFC-4180 defaults.
+        let export = session
+            .query(&QueryRequest::sql(format!(
+                "{} SELECT TOP 500 * FROM {quoted_src}",
+                use_target(&db)
+            )))
+            .await
+            .expect("source export");
+        let export = export.first().expect("no result set");
+        assert!(!export.rows.is_empty(), "'{src}' exported zero rows");
+        let path = std::env::temp_dir().join("navicator-live-csv-roundtrip.csv");
+        {
+            let file = std::fs::File::create(&path).expect("create csv");
+            let mut w = std::io::BufWriter::new(file);
+            crate::editor::write_csv(&mut w, &export.columns, &export.rows, &Default::default())
+                .expect("write csv");
+            w.flush().expect("flush csv");
+        }
+
+        // Scratch table: same schema via SELECT INTO, minus computed columns
+        // (SELECT INTO copies them; they take no insert values).
+        let scratch = format!("[{db}].[dbo].[GLiveCsvRoundTrip]");
+        for sql in [
+            format!("IF OBJECT_ID('{db}.dbo.GLiveCsvRoundTrip') IS NOT NULL DROP TABLE dbo.GLiveCsvRoundTrip;"),
+            format!("SELECT TOP 0 * INTO dbo.GLiveCsvRoundTrip FROM {quoted_src};"),
+        ] {
+            session
+                .query(&QueryRequest::sql(sql))
+                .await
+                .expect("scratch setup");
+        }
+        // Which columns are computed? (catalog metadata, not the row values.)
+        let computed: Vec<String> = session
+            .browse(
+                NodeId::new(format!("table:{db}:dbo:GLiveCsvRoundTrip")),
+                &BrowseOptions::default(),
+            )
+            .await
+            .expect("scratch columns")
+            .iter()
+            .filter(|n| n.meta.get("computed").and_then(|v| v.as_bool()) == Some(true))
+            .map(|n| n.label.clone())
+            .collect();
+        let insert_cols: Vec<String> = export
+            .columns
+            .iter()
+            .map(|c| c.name.clone())
+            .filter(|name| !computed.contains(name))
+            .collect();
+        // CSV column index -> table column, skipping computed columns (which
+        // occupy CSV fields but take no insert values).
+        let mapped: Vec<Option<String>> = export
+            .columns
+            .iter()
+            .map(|c| {
+                if computed.contains(&c.name) {
+                    None
+                } else {
+                    Some(c.name.clone())
+                }
+            })
+            .collect();
+
+        // Import: the engine's real pipeline. All CSV columns map to the
+        // identically-named table columns (the wizard's auto-map outcome).
+        let opts = crate::editor::ImportOptions::default();
+        let bytes = std::fs::read(&path).expect("read csv");
+        let text = crate::editor::decode_input(&bytes, opts.encoding);
+        let quote = opts.quote.chars().next().unwrap_or('"');
+        let delim = match opts.delimiter.as_deref().and_then(|d| d.chars().next()) {
+            Some(d) => d,
+            None => crate::editor::importcsv::sniff_delimiter(&text, quote),
+        };
+        // Chunk exactly like the real executor: user batch size capped by the
+        // TDS 2100-parameter limit (this test hit Msg 8003 with a naive
+        // fixed batch — the engine's own chunk_rows is the proven answer).
+        let mapped_cols = mapped.iter().filter(|c| c.is_some()).count();
+        let batch_size = crate::editor::chunk_rows(opts.batch_size, mapped_cols);
+        let mut inserted = 0usize;
+        let mut chunk: Vec<GridChange> = Vec::new();
+        // Identity present? (SELECT INTO copies it; only then does the
+        // IDENTITY_INSERT window apply.)
+        let has_identity = session
+            .browse(
+                NodeId::new(format!("table:{db}:dbo:GLiveCsvRoundTrip")),
+                &BrowseOptions::default(),
+            )
+            .await
+            .expect("scratch columns")
+            .iter()
+            .any(|n| n.meta.get("identity").and_then(|v| v.as_bool()) == Some(true));
+        if has_identity {
+            session
+                .query(&QueryRequest::sql(
+                    "SET IDENTITY_INSERT dbo.GLiveCsvRoundTrip ON;",
+                ))
+                .await
+                .expect("identity insert on");
+        }
+        for record in crate::editor::importcsv::records_iter(&text, delim, quote).skip(1) {
+            if record.iter().all(Option::is_none) {
+                continue;
+            }
+            let cells: Vec<(String, serde_json::Value)> = record
+                .iter()
+                .enumerate()
+                .filter_map(|(i, field)| {
+                    mapped.get(i).and_then(|c| c.as_ref()).map(|column| {
+                        (column.clone(), crate::editor::field_to_value(field, &opts.null_repr))
+                    })
+                })
+                .collect();
+            chunk.push(GridChange::Insert { cells });
+            if chunk.len() >= batch_size {
+                let res = session
+                    .grid_save(
+                        NodeId::new(format!("table:{db}:dbo:GLiveCsvRoundTrip")),
+                        std::mem::take(&mut chunk),
+                        false,
+                    )
+                    .await
+                    .expect("import batch");
+                assert!(res.committed, "{res:?}");
+                inserted += batch_size;
+            }
+        }
+        if !chunk.is_empty() {
+            let n = chunk.len();
+            let res = session
+                .grid_save(
+                    NodeId::new(format!("table:{db}:dbo:GLiveCsvRoundTrip")),
+                    chunk,
+                    false,
+                )
+                .await
+                .expect("import tail batch");
+            assert!(res.committed, "{res:?}");
+            inserted += n;
+        }
+        if has_identity {
+            session
+                .query(&QueryRequest::sql(
+                    "SET IDENTITY_INSERT dbo.GLiveCsvRoundTrip OFF;",
+                ))
+                .await
+                .expect("identity insert off");
+        }
+        assert_eq!(inserted, export.rows.len(), "row count mismatch");
+
+        // Readback through the same query path: every cell must match.
+        let cols_sql = insert_cols
+            .iter()
+            .map(|c| format!("[{c}]"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let back = session
+            .query(&QueryRequest::sql(format!(
+                "{} SELECT {cols_sql} FROM {scratch}",
+                use_target(&db)
+            )))
+            .await
+            .expect("readback");
+        let back = back.first().expect("readback set");
+        assert_eq!(back.rows.len(), export.rows.len(), "readback row count");
+        // No ORDER BY guarantee (heap + TOP): sort both sides by their JSON
+        // rendering before comparing — the set of rows must be identical.
+        // Only the mapped (non-computed) CSV columns exist on both sides —
+        // sort keys and comparisons use exactly those.
+        let keep: Vec<usize> = export
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !computed.contains(&c.name))
+            .map(|(i, _)| i)
+            .collect();
+        let mut src_rows: Vec<Vec<serde_json::Value>> = export.rows.clone();
+        let mut back_rows: Vec<Vec<serde_json::Value>> = back.rows.clone();
+        src_rows.sort_by_key(|r| format!("{:?}", keep.iter().map(|&i| &r[i]).collect::<Vec<_>>()));
+        back_rows.sort_by_key(|r| format!("{r:?}"));
+        for (i, (a, b)) in src_rows.iter().zip(back_rows.iter()).enumerate() {
+            for (j, &col) in keep.iter().enumerate() {
+                let av = &a[col];
+                let bv = &b[j];
+                if av == bv {
+                    continue;
+                }
+                // Documented CSV semantics: an UNQUOTED empty field imports
+                // as NULL, so an exported empty string is indistinguishable
+                // from NULL on round trip (quoted "" is the only way to carry
+                // an empty string). Everything else must match exactly.
+                let empty_vs_null =
+                    (av.is_null() && bv.as_str() == Some(""))
+                        || (av.as_str() == Some("") && bv.is_null());
+                if !empty_vs_null {
+                    panic!(
+                        "row {i} column '{}' ({}) mismatch: export {av:?} vs import {bv:?}",
+                        export.columns[col].name, export.columns[col].type_tag
+                    );
+                }
+            }
+        }
+
+        // Cleanup.
+        session
+            .query(&QueryRequest::sql(
+                "DROP TABLE dbo.GLiveCsvRoundTrip;",
+            ))
+            .await
+            .expect("cleanup");
+        session.close().await.expect("close");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

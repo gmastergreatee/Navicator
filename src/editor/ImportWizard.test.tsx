@@ -190,6 +190,37 @@ describe("step 1: file", () => {
     });
   });
 
+  it("enumerates the tree selection's database, not the connection default", async () => {
+    // Selection lives in OtherDb while the connection defaults to TestDb: the
+    // user's current context wins (a default-less connection used to enumerate
+    // the first database instead).
+    const DB2 = { id: "database:OtherDb", kind: "database", label: "OtherDb", has_children: true, meta: {} };
+    const SCH2 = { id: "schema:OtherDb:dbo", kind: "schema", label: "dbo", has_children: true, meta: {} };
+    const TBL2 = { id: "table:OtherDb:dbo:Invoices", kind: "table", label: "Invoices", has_children: true, meta: {} };
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB, DB2];
+      if (parent === DB.id) return [SCH];
+      if (parent === DB2.id) return [SCH2];
+      if (parent === SCH.id) return [TBL];
+      if (parent === SCH2.id) return [TBL2];
+      if (parent === TBL.id) return COLS;
+      return [];
+    });
+    mocks.useApp.mockReturnValue({
+      importClosing: false,
+      selectedNode: { ...TBL2 },
+    });
+    const view = mount();
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel).not.toBeNull();
+      expect([...sel!.options].map((o) => o.value)).toContain(TBL2.id);
+      expect([...sel!.options].map((o) => o.value)).not.toContain(TBL.id);
+    });
+  });
+
   it("table enumeration error offers the Load tables retry", async () => {
     mocks.browseCatalog.mockRejectedValue(new Error("no session"));
     const view = mount();
