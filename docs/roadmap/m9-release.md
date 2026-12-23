@@ -1,6 +1,6 @@
 # M9 — Packaging & v1.0 release
 
-**Status:** ⬜ planned · **Depends on:** M1–M8 · **Blocks:** —
+**Status:** 🚧 in progress — bundling, CI/CD, updater & docs done; build verification pending · **Depends on:** M1–M8 · **Blocks:** —
 
 ## Goal
 
@@ -37,6 +37,10 @@ docs and screenshots.
 - All docs links resolve; screenshots current.
 
 ## Notes
+
+- **Naming decision (2026-12-23):** KEEP "Navicator" — distinct from Navicat,
+  communicates the influence, already branded (identifier `dev.navicator.app`,
+  start-menu folder, About dialog). No rename before launch.
 
 - macOS/Linux builds are cheap post-hoc (Tauri) — schedule as v1.1, not v1.0,
   to keep the release focused.

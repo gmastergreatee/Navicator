@@ -13,8 +13,8 @@ scope, implementation notes, and acceptance criteria.
 | M5 | [Panel docking & modular UI](roadmap/m5-panel-docking.md) | ✅ done | 2026-12-22 | by Dec 24, 2026 |
 | M6 | [ER diagrams](roadmap/m6-er-diagrams.md) | ✅ done | 2026-12-23 | by Dec 24, 2026 |
 | M7 | [Import & export](roadmap/m7-import-export.md) | ✅ done | 2026-12-23 | by Dec 27, 2026 |
-| M8 | [History, snippets & query log](roadmap/m8-history-snippets.md) | ⬜ planned | — | by Dec 29, 2026 |
-| M9 | [Packaging & v1.0 release](roadmap/m9-release.md) | ⬜ planned | — | by Jan 4, 2027 |
+| M8 | [History, snippets & query log](roadmap/m8-history-snippets.md) | ✅ done | 2026-12-23 | by Dec 29, 2026 |
+| M9 | [Packaging & v1.0 release](roadmap/m9-release.md) | 🚧 in progress | — | by Jan 4, 2027 |
 
 Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · ❌ not planned
 

@@ -29,3 +29,10 @@ Start here. Everything is split into small, focused files.
   security, extensibility
 - [UI design](ui-design.md) — design language, theming, customization,
   accessibility, and how it differentiates from Navicat
+
+## User docs & releases
+
+- [User guide](user-guide.md) — getting started, connections, editor, grid,
+  import/export, history/snippets/query log, shortcuts, troubleshooting
+- [Changelog](../CHANGELOG.md) — release history
+- [Release signing](release-signing.md) — updater keys & Authenticode process

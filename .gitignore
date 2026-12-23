@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# M9: updater private key (minisign) — never commit; docs/release-signing.md
+.navicator-updater.key
+.navicator-updater.key.pub
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

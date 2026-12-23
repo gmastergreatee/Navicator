@@ -1,6 +1,6 @@
 [package]
 name = "navicator"
-version = "0.1.0"
+version = "1.0.0"
 description = "Navicator — free, open-source, customizable database administration tool (SQL Server first)"
 authors = ["Navicator contributors"]
 edition = "2024"
@@ -55,6 +55,10 @@ tracing = "0.1"
 # (docs/internet-retry-log.md #5).
 keyring = { version = "3", optional = true }
 tauri-plugin-dialog = "2.9.0"
+# M9: auto-update from the GitHub Releases latest.json feed + relaunch after
+# install. Keys & process docs: docs/release-signing.md.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [features]
 # OS keyring backend for passwords (retry log #5). Default so normal builds

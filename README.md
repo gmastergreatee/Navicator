@@ -4,8 +4,8 @@ A free, open-source, customizable database administration tool — a Navicat
 alternative focused first on **Microsoft SQL Server**, with a modern,
 revamped UI you can theme and rearrange.
 
-> **Status:** early development. See the [roadmap](docs/roadmap.md) for what
-> exists and what is planned.
+> **Status:** v1.0 — first stable release. See the [changelog](CHANGELOG.md)
+> and the [roadmap](docs/roadmap.md).
 
 ## Screenshots
 
@@ -41,7 +41,7 @@ palette, settings, the light variant and Minimal mode — lives in the
 - **Privacy** — your connections, queries and history never leave your machine
   (no cloud account required).
 
-## Planned v1 features
+## v1 features
 
 | Area | v1 |
 |---|---|
@@ -70,6 +70,9 @@ See [docs/architecture.md](docs/architecture.md) and
 
 | Document | Contents |
 |---|---|
+| [docs/user-guide.md](docs/user-guide.md) | Getting started & feature walkthrough |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [docs/release-signing.md](docs/release-signing.md) | Signing & update keys |
 | [docs/roadmap.md](docs/roadmap.md) | Milestone roadmap |
 | [docs/features/navicat-feature-inventory.md](docs/features/navicat-feature-inventory.md) | Every known Navicat feature and our plan for it |
 | [docs/features/v1-scope.md](docs/features/v1-scope.md) | v1 scope with implementation approach per feature |
