@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import {
   dockActivate,
+  dockActivateType,
   dockBack,
   dockClose,
   dockDock,
@@ -154,6 +155,21 @@ describe("dock actions", () => {
   it("dockRetype updates the panel type and title", () => {
     dockRetype(PANEL_ID.queryEditor, "Query Log", "Query Log");
     expect(currentLayout().panels[PANEL_ID.queryEditor].type).toBe("Query Log");
+  });
+
+  it("dockActivateType activates the panel of the given type (F-11)", () => {
+    dockRetype(PANEL_ID.queryEditor, "queryLog", "Query Log"); // workspace hidden
+    expect(dockActivateType("queryEditor")).toBe(false); // nothing renders it
+    dockRetype(PANEL_ID.queryEditor, "queryEditor"); // restore
+    dockActivate(PANEL_ID.tree); // another panel active
+    expect(dockActivateType("queryEditor")).toBe(true);
+    // The group holding the workspace panel now shows it.
+    const walk = (node: DockLayout["root"]): void => {
+      if (!node) return;
+      if (node.kind === "split") return node.children.forEach(walk);
+      if (node.panels.includes(PANEL_ID.queryEditor)) expect(node.active).toBe(PANEL_ID.queryEditor);
+    };
+    walk(currentLayout().root);
   });
 
   it("dockResize resizes the split slot", () => {

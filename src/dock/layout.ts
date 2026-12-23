@@ -416,6 +416,28 @@ export function findPanelSlot(
   return walk(layout.root);
 }
 
+/** The id of the FIRST panel whose rendered type — the first segment of the
+ *  composite type string, exactly what the panel registry renders — equals
+ *  `type`. Docked panels are searched in tree order, then the floating list.
+ *  Returns null when no panel carries the type (F-11 helper). */
+export function findPanelOfType(layout: DockLayout, type: string): string | null {
+  const matches = (id: string): boolean =>
+    (layout.panels[id]?.type.split(",")[0].trim() ?? "") === type;
+  const walk = (node: DockNode | null): string | null => {
+    if (!node) return null;
+    if (node.kind === "group") {
+      for (const id of node.panels) if (matches(id)) return id;
+      return null;
+    }
+    for (const child of node.children) {
+      const hit = walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(layout.root) ?? layout.floating.find(matches) ?? null;
+}
+
 /** Drop a dragged panel onto a target panel:
  *  - `center` — merge into the target's tab group (a composite),
  *  - edges  — directional split beside the target's container,

@@ -21,6 +21,9 @@ vi.mock("../api", () => ({
   editorTabDelete: (...args: unknown[]) => mockDelete(...args),
 }));
 
+const { mockActivateType } = vi.hoisted(() => ({ mockActivateType: vi.fn(() => true) }));
+vi.mock("../dock/dockStore", () => ({ dockActivateType: mockActivateType }));
+
 import type { EditorTab } from "../api";
 import {
   AUTOSAVE_DEBOUNCE_MS,
@@ -28,6 +31,7 @@ import {
   flushAll,
   loadTabs,
   newTab,
+  openGridTab,
   renameTab,
   resetWorkspace,
   saveNow,
@@ -383,5 +387,23 @@ describe("selectTab", () => {
     expect(state().activeByConnection["conn-2"]).toBe(b.id);
     selectTab("nope");
     expect(state().activeByConnection["conn-2"]).toBe(b.id);
+  });
+});
+
+describe("openGridTab workspace surfacing (F-11)", () => {
+  it("activates the workspace panel for a fresh grid tab", () => {
+    mockActivateType.mockClear();
+    const tab = openGridTab("conn-1", "table:db:dbo:T", "T");
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
+    expect(mockActivateType).toHaveBeenCalledTimes(1);
+    expect(tab.kind).toBe("grid");
+  });
+
+  it("activates the workspace panel when re-opening an existing grid tab", () => {
+    mockActivateType.mockClear();
+    openGridTab("conn-1", "table:db:dbo:T", "T");
+    mockActivateType.mockClear();
+    openGridTab("conn-1", "table:db:dbo:T", "T"); // existing path
+    expect(mockActivateType).toHaveBeenCalledTimes(1);
   });
 });

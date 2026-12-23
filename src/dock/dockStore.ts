@@ -25,6 +25,7 @@ import {
   dropOn,
   ensurePanel,
   findNodeById,
+  findPanelOfType,
   findPanelSlot,
   floatPanel,
   retypePanel,
@@ -148,6 +149,17 @@ export function initDockLayout(modeId: string, flags: { sidebar: boolean; inspec
 
 export function dockActivate(panelId: string): void {
   dockStore.setLayout(activate(dockStore.getState().layout, panelId));
+}
+
+/** Activate the first panel whose rendered type (base type name, composite
+ *  type strings ignored past the first segment) equals `type`; returns false
+ *  when no panel carries it. Used when a grid tab opens so the workspace
+ *  panel is actually on screen even if another panel was active (F-11). */
+export function dockActivateType(type: string): boolean {
+  const panelId = findPanelOfType(dockStore.getState().layout, type);
+  if (panelId === null) return false;
+  dockActivate(panelId);
+  return true;
 }
 
 export function dockClose(panelId: string): void {

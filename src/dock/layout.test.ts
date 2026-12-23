@@ -22,6 +22,7 @@ import {
   emptyLayout,
   ensurePanel,
   findNodeById,
+  findPanelOfType,
   floatPanel,
   isBasePanelType,
   moveToGroup,
@@ -126,6 +127,42 @@ describe("activate", () => {
 
   it("throws on an unknown panel", () => {
     expect(() => activate(normalLayout(), "nope")).toThrow(DockError);
+  });
+});
+
+describe("findPanelOfType", () => {
+  it("finds the docked panel by base type", () => {
+    const layout = normalLayout();
+    expect(findPanelOfType(layout, "queryEditor")).toBe(PANEL_ID.queryEditor);
+    expect(findPanelOfType(layout, "connections")).toBe(PANEL_ID.connections);
+  });
+
+  it("matches only the FIRST segment of a composite type (what renders)", () => {
+    // Retype the workspace panel to the composite "history, queryEditor": it
+    // renders history, so it is NOT the queryEditor host.
+    let layout = normalLayout();
+    layout = retypePanel(layout, PANEL_ID.queryEditor, "history, queryEditor");
+    expect(findPanelOfType(layout, "queryEditor")).toBeNull();
+    expect(findPanelOfType(layout, "history")).toBe(PANEL_ID.queryEditor);
+  });
+
+  it("finds floating panels when none is docked", () => {
+    const layout = floatPanel(normalLayout(), PANEL_ID.queryEditor);
+    expectValid(layout);
+    expect(findPanelOfType(layout, "queryEditor")).toBe(PANEL_ID.queryEditor);
+  });
+
+  it("prefers tree order over the floating list", () => {
+    // main:queryEditor floats; the docked extra panel wins.
+    let layout = floatPanel(normalLayout(), PANEL_ID.queryEditor);
+    layout = ensurePanel(layout, "extra:qe", "queryEditor", "Query Editor 2");
+    expectValid(layout);
+    expect(findPanelOfType(layout, "queryEditor")).toBe("extra:qe");
+  });
+
+  it("returns null on empty layouts and unknown types", () => {
+    expect(findPanelOfType(emptyLayout(), "queryEditor")).toBeNull();
+    expect(findPanelOfType(normalLayout(), "nope")).toBeNull();
   });
 });
 

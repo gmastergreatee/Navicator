@@ -20,6 +20,7 @@
 import { useSyncExternalStore } from "react";
 import type { EditorCursor, EditorSelection } from "../api";
 import { editorTabDelete, editorTabSave, editorTabsList } from "../api";
+import { dockActivateType } from "../dock/dockStore";
 
 /** Fields shared by every tab kind. `id` is stable for the UI; `persistedId`
  *  tracks the backend row (null until the first successful autosave — and
@@ -328,6 +329,9 @@ export function openGridTab(connectionId: string, nodeId: string, name: string):
   );
   if (existing !== undefined && isGridTab(existing)) {
     selectTab(existing.id);
+    // F-11: the grid lives in the workspace panel — surface it even when the
+    // dock currently shows another panel type.
+    dockActivateType("queryEditor");
     return existing;
   }
   const id = `grid-${++gridCounter}`;
@@ -349,6 +353,8 @@ export function openGridTab(connectionId: string, nodeId: string, name: string):
       [connectionId]: id,
     },
   });
+  // F-11: same as above — a fresh grid tab must also surface the workspace.
+  dockActivateType("queryEditor");
   return tab;
 }
 
