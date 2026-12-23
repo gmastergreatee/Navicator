@@ -114,6 +114,7 @@ export const en = {
   palette: {
     placeholder: "Type a command or search…",
     hint: "↑↓ navigate · Enter run · Esc close",
+    recent: "Recent",
     connections: "Connections",
     modes: "Modes",
     themes: "Themes",

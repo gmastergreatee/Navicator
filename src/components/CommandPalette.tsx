@@ -21,7 +21,8 @@ import {
   requestClosePalette,
 } from "../state/store";
 import { BUILTIN_THEMES } from "../theme/builtin";
-import { fuzzyMatch } from "../util/fuzzy";
+import { fuzzyHighlight, fuzzyMatch } from "../util/fuzzy";
+import { loadRecents, pushRecent } from "../util/recents";
 import { Icon, type IconName } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 import { useActiveEditor } from "../editor/activeEditor";
@@ -40,7 +41,7 @@ import { PANEL_ID } from "../dock/layout";
 
 interface PaletteItem {
   key: string;
-  section: "connections" | "modes" | "themes" | "commands";
+  section: "recent" | "connections" | "modes" | "themes" | "commands";
   label: string;
   icon: IconName;
   /** Optional color dot rendered in place of the icon (theme rows). */
@@ -56,6 +57,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const gridActive = Object.keys(useGridStore().docs).length > 0;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // I-4: MRU command keys (loaded once; refreshed on every run). Keys that no
+  // longer resolve to an item (e.g. a command whose gate closed) are skipped.
+  const [recents, setRecents] = useState<string[]>(() => loadRecents());
   const inputRef = useRef<HTMLInputElement>(null);
   // Store-driven exit phase: scrim click / Escape call requestClosePalette,
   // which keeps the overlay mounted while its exit animation plays; onClose
@@ -213,14 +217,26 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, editorActive, gridActive]);
 
+  // I-4: recent items only when the search is empty; the main list then
+  // excludes them so no entry appears twice.
+  const recentItems = useMemo<PaletteItem[]>(() => {
+    if (query.trim() !== "") return [];
+    return recents
+      .map((key) => items.find((i) => i.key === key))
+      .filter((i): i is PaletteItem => i !== undefined)
+      .map((i) => ({ ...i, section: "recent" as const }));
+  }, [recents, items, query]);
+
   const filtered = useMemo(() => {
-    if (query.trim() === "") return items;
-    const scored = items
+    const recentKeys = new Set(recentItems.map((i) => i.key));
+    const base = items.filter((i) => !recentKeys.has(i.key));
+    if (query.trim() === "") return [...recentItems, ...base];
+    const scored = base
       .map((item) => ({ item, score: fuzzyMatch(query.trim(), item.label) }))
       .filter((x) => x.score !== null)
       .sort((a, b) => (b.score as number) - (a.score as number));
     return scored.map((x) => x.item);
-  }, [items, query]);
+  }, [items, query, recentItems]);
 
   useEffect(() => {
     setActive(0);
@@ -233,6 +249,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   }, [active, filtered]);
 
   function runItem(item: PaletteItem) {
+    setRecents(pushRecent(item.key));
     item.run();
     requestClose();
   }
@@ -251,7 +268,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const sections = ["connections", "modes", "themes", "commands"] as const;
+  const sections = ["recent", "connections", "modes", "themes", "commands"] as const;
 
   return (
     <div
@@ -305,7 +322,19 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
                       ) : (
                         <Icon name={item.icon} />
                       )}
-                      {item.label}
+                      {query.trim() === "" ? (
+                        item.label
+                      ) : (
+                        fuzzyHighlight(query.trim(), item.label).map((seg, si) =>
+                          seg.hit ? (
+                            <mark key={si} className="nv-palette-hit">
+                              {seg.text}
+                            </mark>
+                          ) : (
+                            seg.text
+                          ),
+                        )
+                      )}
                     </button>
                   );
                 })}

@@ -83,3 +83,19 @@ order:
 
 P1 implemented in the polish pass following this audit (see git history and
 regenerated `docs/gallery.md` screenshots).
+
+## Issue backlog (working list, solved one by one)
+
+Tracked here; each issue gets its own commit once its gates pass
+(tsc + vitest; + cargo test/clippy when Rust changes) and a visual
+verification pass via CDP before the batch is pushed.
+
+- [ ] I-1 Grid: column resize handles + persisted widths; "add row" focus flow
+- [ ] I-2 Tree: keyboard type-ahead; sticky expanded-path breadcrumb
+- [ ] I-3 Query editor: results split drag handle; result row context menu
+      (copy row as SQL/CSV)
+- [ ] I-4 Palette: recent commands section; fuzzy-match highlighting
+- [ ] I-5 Connection manager: per-engine field presets + "test on save"
+- [ ] I-6 Status bar: click-to-copy connection string; run summary tooltip
+- [ ] I-7 ER diagram: fit-to-view button; edge highlighting on card hover
+- [ ] I-8 Settings: live theme preview on card hover before applying

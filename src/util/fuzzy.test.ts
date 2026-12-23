@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { fuzzyMatch } from "./fuzzy";
+import { fuzzyHighlight, fuzzyMatch } from "./fuzzy";
 
 describe("fuzzyMatch", () => {
   it("non-subsequence queries return null", () => {
@@ -64,5 +64,47 @@ describe("fuzzyMatch", () => {
     const a = fuzzyMatch("conn", "Connection");
     const b = fuzzyMatch("conn", "Connection");
     expect(a).toBe(b);
+  });
+});
+
+describe("fuzzyHighlight", () => {
+  const flat = (segs: { text: string; hit: boolean }[]) => segs.map((s) => s.text).join("");
+
+  it("empty query highlights nothing and keeps the text intact", () => {
+    const segs = fuzzyHighlight("", "hello");
+    expect(segs).toEqual([{ text: "hello", hit: false }]);
+  });
+
+  it("non-matching query returns the whole text unhit", () => {
+    const segs = fuzzyHighlight("xyz", "hello world");
+    expect(segs).toEqual([{ text: "hello world", hit: false }]);
+  });
+
+  it("contiguous match produces one hit segment", () => {
+    const segs = fuzzyHighlight("lo", "xlo");
+    expect(flat(segs)).toBe("xlo");
+    expect(segs.filter((s) => s.hit)).toEqual([{ text: "lo", hit: true }]);
+  });
+
+  it("scattered matches split into alternating segments (greedy leftmost)", () => {
+    const segs = fuzzyHighlight("abc", "aXbYc");
+    expect(flat(segs)).toBe("aXbYc");
+    expect(segs.filter((s) => s.hit).map((s) => s.text)).toEqual(["a", "b", "c"]);
+  });
+
+  it("case-insensitive: query case does not matter", () => {
+    const segs = fuzzyHighlight("ABC", "aXbYc");
+    expect(segs.filter((s) => s.hit).map((s) => s.text)).toEqual(["a", "b", "c"]);
+  });
+
+  it("repeated characters consume leftmost occurrences only", () => {
+    const segs = fuzzyHighlight("ll", "hello");
+    expect(segs.filter((s) => s.hit).map((s) => s.text)).toEqual(["ll"]);
+  });
+
+  it("unicode text highlights correctly", () => {
+    const segs = fuzzyHighlight("äh", "nähe");
+    expect(flat(segs)).toBe("nähe");
+    expect(segs.filter((s) => s.hit).map((s) => s.text)).toEqual(["äh"]);
   });
 });

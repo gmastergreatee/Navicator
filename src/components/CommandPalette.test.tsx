@@ -130,6 +130,7 @@ const fakeInstance = {} as editor.IStandaloneCodeEditor;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.removeItem("nv.palette.recents");
   resetActiveEditor();
   resetGridStore();
   resetStore();
@@ -234,6 +235,67 @@ describe("fuzzy filtering", () => {
 
     expect(itemButtons(view)).toHaveLength(0);
     expect(view.container.querySelector(".nv-palette-empty")?.textContent).toBe(t.palette.noResults);
+  });
+});
+
+describe("I-4: recents section and fuzzy highlight", () => {
+  it("running an entry puts it in a Recent section on the next open", () => {
+    const first = mount();
+    fireEvent.click(findByLabel(first, t.palette.openSettings));
+
+    // Re-open with clean storage-derived recents: the running entry leads.
+    localStorage.setItem("nv.palette.recents", JSON.stringify(["cmd-settings"]));
+    const second = mount();
+    const titles = Array.from(
+      second.container.querySelectorAll(".nv-palette-section-title"),
+    ).map((e) => e.textContent);
+    expect(titles[0]).toBe(t.palette.recent);
+
+    const recentBtn = second.container
+      .querySelector(".nv-palette-section")!
+      .querySelector("button.nv-palette-item")!;
+    expect(recentBtn.textContent).toBe(t.palette.openSettings);
+    // The entry appears exactly once (excluded from the main list).
+    const count = itemButtons(second).filter((b) => b.textContent === t.palette.openSettings).length;
+    expect(count).toBe(1);
+  });
+
+  it("a recent key with no matching item is skipped", () => {
+    localStorage.setItem("nv.palette.recents", JSON.stringify(["cmd-gone", "cmd-settings"]));
+    const view = mount();
+    const titles = Array.from(
+      view.container.querySelectorAll(".nv-palette-section-title"),
+    ).map((e) => e.textContent);
+    expect(titles[0]).toBe(t.palette.recent);
+    const recentBtn = view.container
+      .querySelector(".nv-palette-section")!
+      .querySelector("button.nv-palette-item")!;
+    expect(recentBtn.textContent).toBe(t.palette.openSettings);
+  });
+
+  it("recents are hidden while searching; matches are highlighted", () => {
+    localStorage.setItem("nv.palette.recents", JSON.stringify(["cmd-settings"]));
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+
+    fireEvent.change(input, { target: { value: "paper" } });
+
+    const titles = Array.from(
+      view.container.querySelectorAll(".nv-palette-section-title"),
+    ).map((e) => e.textContent);
+    expect(titles).not.toContain(t.palette.recent);
+
+    const btn = itemButtons(view)[0];
+    expect(btn.textContent).toContain("Paper"); // textContent unchanged by marks
+    const hit = btn.querySelector(".nv-palette-hit");
+    expect(hit).not.toBeNull();
+    expect(hit!.textContent.length).toBeGreaterThan(0);
+    expect(hit!.textContent.toLowerCase()).toContain("p");
+  });
+
+  it("empty query renders no highlight marks", () => {
+    const view = mount();
+    expect(view.container.querySelectorAll(".nv-palette-hit")).toHaveLength(0);
   });
 });
 
