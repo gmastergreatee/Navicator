@@ -2075,6 +2075,17 @@ html[data-motion="off"] *::after {
   margin-left: auto;
 }
 
+/* I-5: test-before-save checkbox in the connection manager footer. */
+.nv-test-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 /* --- forms -------------------------------------------------------------- */
 
 .nv-field {

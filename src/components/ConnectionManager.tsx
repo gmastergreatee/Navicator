@@ -13,6 +13,7 @@ import {
   CONFIG_SCHEMA_VERSION,
   type ConnectTest,
   type MssqlConfig,
+  type SaveConnectionRequest,
 } from "../api";
 import { en as t } from "../i18n/en";
 import {
@@ -44,7 +45,33 @@ const COLOR_PRESETS = [
   "#a371f7", "#30c7dd", "#e8a33d", "#8b949e",
 ];
 
+/**
+ * Per-engine field presets (issue I-5): applied when the engine selection
+ * changes, so switching engines pre-fills the fields that engine expects —
+ * SQL Server defaults to Windows auth + TLS, Postgres to SSL on its default
+ * port. Unknown engines fall through to no preset fields (the form keeps its
+ * current values); the registry drives which engines appear in the selector.
+ */
+const ENGINE_PRESETS: Record<string, Partial<FormState>> = {
+  mssql: {
+    authMode: "windows",
+    transport: "tcp",
+    encrypt: true,
+    trustCert: true,
+    applicationName: "Navicator",
+  },
+  postgres: {
+    authMode: "sql",
+    transport: "tcp",
+    encrypt: true,
+    trustCert: true,
+    applicationName: "Navicator",
+    port: "5432",
+  },
+};
+
 interface FormState {
+  engine: string;
   name: string;
   host: string;
   port: string;
@@ -66,6 +93,7 @@ interface FormState {
 function configToForm(config: MssqlConfig): FormState {
   const auth = config.auth;
   return {
+    engine: config.engine,
     name: "",
     host: config.host,
     port: config.port === null ? "" : String(config.port),
@@ -150,30 +178,37 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   const [testResult, setTestResult] = useState<ConnectTest | string | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // I-5: when set, Save runs the connection test first and aborts on failure.
+  const [testOnSave, setTestOnSave] = useState(false);
 
   useEffect(() => {
     setForm(initial);
     setErrors([]);
     setTestResult(null);
     setConfirmDelete(false);
+    setTestOnSave(false);
   }, [initial]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
+  /** Shared wire payload for Test and Save (identical shape by contract). */
+  function formRequest(): SaveConnectionRequest {
+    return {
+      id: editing ? editing.id : null,
+      name: form.name.trim() || "unsaved",
+      config: formToConfig(form),
+      password: form.password === "" ? null : form.password,
+      color: form.color || null,
+      note: form.note || null,
+    };
+  }
+
   async function runTest() {
     setBusy("test");
     setTestResult(null);
     try {
-      const result = await testConfig({
-        id: editing ? editing.id : null,
-        name: form.name.trim() || "unsaved",
-        config: formToConfig(form),
-        password: form.password === "" ? null : form.password,
-        color: form.color || null,
-        note: form.note || null,
-      });
-      setTestResult(result);
+      setTestResult(await testConfig(formRequest()));
     } catch (e) {
       setTestResult(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
     } finally {
@@ -187,14 +222,17 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
     if (errs.length > 0) return;
     setBusy("save");
     try {
-      await saveConnection({
-        id: editing ? editing.id : null,
-        name: form.name.trim(),
-        config: formToConfig(form),
-        password: form.password === "" ? null : form.password,
-        color: form.color || null,
-        note: form.note || null,
-      });
+      if (testOnSave) {
+        // Test-on-save: a failing test blocks the save and surfaces the error.
+        try {
+          setTestResult(await testConfig(formRequest()));
+        } catch (e) {
+          setTestResult(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+          setBusy(null);
+          return;
+        }
+      }
+      await saveConnection(formRequest());
       // Store closes the manager on success.
     } catch (e) {
       setErrors([typeof e === "string" ? e : e instanceof Error ? e.message : String(e)]);
@@ -234,8 +272,12 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
           <label className="nv-field">
             <span>{t.form.engine}</span>
             <select
-              value="mssql"
-              onChange={() => undefined}
+              value={form.engine}
+              onChange={(e) => {
+                const engine = e.currentTarget.value;
+                // Apply the per-engine field preset on top of the current form.
+                setForm((prev) => ({ ...prev, engine, ...ENGINE_PRESETS[engine] }));
+              }}
               title={engines.map((e) => e.display_name).join(", ")}
             >
               {engines.length > 0
@@ -462,6 +504,14 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
               )}
             </div>
           )}
+          <label className="nv-test-save">
+            <input
+              type="checkbox"
+              checked={testOnSave}
+              onChange={(e) => setTestOnSave(e.currentTarget.checked)}
+            />{" "}
+            {t.connections.testOnSave}
+          </label>
           <div className="nv-slide-foot-actions">
             <button className="nv-btn" onClick={() => void runTest()} disabled={busy !== null}>
               <Icon name="play" /> {busy === "test" ? t.connections.testing : t.connections.test}

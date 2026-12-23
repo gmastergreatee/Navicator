@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+/**
+ * Connection manager contract (src/components/ConnectionManager.tsx), issue
+ * I-5: per-engine field presets applied on engine change (SQL Server →
+ * Windows auth + TLS, Postgres → SSL + default port; unknown engines keep
+ * their fields) and test-on-save (a checked footer checkbox makes Save run
+ * the connection test first; a failing test blocks the save and surfaces the
+ * error, a passing one proceeds). The Tauri command layer is mocked; the
+ * store is real (reset per test like AppShell.test).
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ConnectionManager from "./ConnectionManager";
+import { store, type AppState } from "../state/store";
+import { DEFAULT_SETTINGS } from "../state/settings";
+import { en as t } from "../i18n/en";
+import type { Capabilities, EngineInfo } from "../api";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
+function resetStore(patch: Partial<AppState> = {}): void {
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue(undefined);
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: [],
+    engines: [],
+    customs: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    prefersDark: true,
+    managerOpen: true,
+    editingId: null,
+    selectedConnectionId: null,
+    paletteOpen: false,
+    settingsOpen: false,
+    aboutOpen: false,
+    managerClosing: false,
+    paletteClosing: false,
+    settingsClosing: false,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+    ...patch,
+  });
+}
+
+const DEFAULT_ROUTES: Record<string, unknown> = {
+  connections_list: [],
+  connections_save: { id: "c1", name: "x" },
+  connections_test_config: { server_version: "16.0", latency_ms: 3 },
+};
+
+/** Route invokes by command name; Error values reject. Reset + route together. */
+function setup(patch: Partial<AppState> = {}, routes: Record<string, unknown> = DEFAULT_ROUTES): void {
+  resetStore(patch);
+  invokeMock.mockImplementation((cmd: string, _args?: Record<string, unknown>) => {
+    const v = routes[cmd];
+    return v instanceof Error ? Promise.reject(v) : Promise.resolve(v);
+  });
+}
+
+const ALL_CAPS: Capabilities = {
+  sql_editor: true,
+  catalog_browser: true,
+  crud_grid: true,
+  er_diagrams: true,
+  transactions: true,
+  bulk_import: true,
+  batch_execution: true,
+};
+
+function engineInfo(id: string, name: string): EngineInfo {
+  return { id, display_name: name, capabilities: ALL_CAPS };
+}
+
+function mount() {
+  const onClose = vi.fn();
+  const view = render(<ConnectionManager onClose={onClose} />);
+  return { view, onClose };
+}
+
+type View = ReturnType<typeof mount>["view"];
+
+function authRadios(view: View): HTMLInputElement[] {
+  return [...view.container.querySelectorAll<HTMLInputElement>('input[name="auth"]')];
+}
+
+function portInput(view: View): HTMLInputElement {
+  return view.container.querySelector<HTMLInputElement>(
+    `input[placeholder="${t.form.portPlaceholder}"]`,
+  )!;
+}
+
+/** Fill the two locally-required fields (name + host). */
+function fillRequired(view: View): void {
+  fireEvent.change(view.container.querySelector<HTMLInputElement>("input")!, {
+    target: { value: "dev" },
+  });
+  fireEvent.change(view.container.querySelector<HTMLInputElement>(".nv-field-row input")!, {
+    target: { value: "localhost" },
+  });
+}
+
+function clickSave(view: View): void {
+  fireEvent.click(
+    [...view.container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes(t.connections.save),
+    )!,
+  );
+}
+
+function checkTestOnSave(view: View): void {
+  fireEvent.click(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!);
+}
+
+function cmds(): string[] {
+  return invokeMock.mock.calls.map((c) => c[0] as string);
+}
+
+beforeEach(() => {
+  setup();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("per-engine field presets (I-5)", () => {
+  it("seeds the form with the SQL Server preset (Windows auth, TLS on)", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    const radios = authRadios(view);
+    expect(radios[0].checked).toBe(true); // windows
+    expect(radios[1].checked).toBe(false);
+    expect(
+      [...view.container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].filter(
+        (c) => c.checked,
+      ).length,
+    ).toBeGreaterThanOrEqual(2); // encrypt + trustCert
+  });
+
+  it("switching to Postgres applies its preset (SQL auth, SSL, port 5432)", () => {
+    setup({
+      engines: [engineInfo("mssql", "SQL Server"), engineInfo("postgres", "PostgreSQL")],
+    });
+    const { view } = mount();
+    fireEvent.change(view.container.querySelector("select")!, { target: { value: "postgres" } });
+    expect(portInput(view).value).toBe("5432");
+    expect(authRadios(view)[1].checked).toBe(true); // sql
+    expect(view.container.querySelector("select")!.value).toBe("postgres");
+  });
+
+  it("switching back to SQL Server re-applies the Windows-auth preset", () => {
+    setup({
+      engines: [engineInfo("mssql", "SQL Server"), engineInfo("postgres", "PostgreSQL")],
+    });
+    const { view } = mount();
+    const select = view.container.querySelector("select")!;
+    fireEvent.change(select, { target: { value: "postgres" } });
+    fireEvent.change(select, { target: { value: "mssql" } });
+    expect(authRadios(view)[0].checked).toBe(true); // windows again
+  });
+
+  it("an engine without a preset keeps all current field values", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server"), engineInfo("oracle", "Oracle")] });
+    const { view } = mount();
+    fireEvent.change(portInput(view), { target: { value: "1521" } });
+    fireEvent.change(view.container.querySelector("select")!, { target: { value: "oracle" } });
+    expect(portInput(view).value).toBe("1521"); // untouched
+    expect(authRadios(view)[0].checked).toBe(true); // still windows
+  });
+});
+
+describe("test-on-save (I-5)", () => {
+  it("runs the test first and saves when it passes", async () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    checkTestOnSave(view);
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    expect(cmds().indexOf("connections_test_config")).toBeLessThan(cmds().indexOf("connections_save"));
+    expect(view.container.querySelector(".nv-conn-result.ok")?.textContent).toContain("16.0");
+  });
+
+  it("a failing test blocks the save and surfaces the error", async () => {
+    setup(
+      { engines: [engineInfo("mssql", "SQL Server")] },
+      { ...DEFAULT_ROUTES, connections_test_config: new Error("login failed for user 'sa'") },
+    );
+    const { view } = mount();
+    fillRequired(view);
+    checkTestOnSave(view);
+    clickSave(view);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(
+        "login failed for user 'sa'",
+      ),
+    );
+    expect(cmds().filter((c) => c === "connections_save")).toHaveLength(0);
+  });
+
+  it("without the checkbox, save skips the test entirely", async () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    expect(cmds().filter((c) => c === "connections_test_config")).toHaveLength(0);
+    expect(cmds().filter((c) => c === "connections_save")).toHaveLength(1);
+  });
+
+  it("validation errors block before any test or save", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    checkTestOnSave(view); // name + host still empty → local validation fails
+    clickSave(view);
+    expect(cmds()).toHaveLength(0);
+    expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(t.form.name);
+  });
+
+  it("the checkbox resets when the manager re-targets another connection", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    checkTestOnSave(view);
+    expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(true);
+    act(() => {
+      store.set({ editingId: "c1" });
+    });
+    expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(false);
+  });
+});

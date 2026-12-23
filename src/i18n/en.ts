@@ -21,6 +21,7 @@ export const en = {
     empty: "No connections yet. Press {shortcut} and choose “New connection”.",
     test: "Test connection",
     testing: "Testing…",
+    testOnSave: "Test before saving",
     testSaved: "Tested — connection saved",
     connected: "Connected",
     failed: "Connection failed",
