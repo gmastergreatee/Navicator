@@ -18,6 +18,7 @@ PENDING entry and flip it to `DONE`.
 | 10 | 2026-12-23T05:15Z | git | `git push Github master` (11 commits `4411df5..8cbffb7`: M9 packaging, geometry/updater, F-08, audit docs, F-02/03/04, F-11, screenshot regenerations) | github.com does not resolve (re-probed 2026-12-23 post-audit, still offline) | DONE — pushed `4411df5..4955b3f` (12 commits incl. `4955b3f` retry-log note) in one pass on 2026-12-23 |
 | 11 | 2026-12-23T05:15Z | cargo | `cargo metadata --offline` license audit (android_system_properties 0.1.7 not in local cache) | blocked until network | DONE — full graph resolved online (527 packages); all licenses permissive (MIT/Apache/BSD/ISC/MPL/Zlib/Unicode-3.0/CDLA-Permissive-2.0); only gap was navicator's own missing `license` field, fixed (`license = "MIT"`) (2026-12-23) |
 | 12 | 2026-12-24T00:00Z | git | `git push Github master` (commit 9e2e935, audit #14) | Could not resolve host: github.com | DONE — retried immediately, `94024cb..9e2e935` pushed (2026-12-24) |
+| 13 | 2026-12-24T03:40Z | (user report) | general internet access | user reported "internet is now offline" during GUI audit round 2 | PENDING — GUI/SSMS/intellisense audits proceed locally (CDP + source); websearch/webfetch deferred; retry pushes + any doc lookups when back |
 
 **Entry #5 detail â€” RESOLVED 2026-12-17:** all keyring code was implemented
 and unit-tested in `src-tauri/src/storage/secrets.rs`: `KeyringSecretStore`

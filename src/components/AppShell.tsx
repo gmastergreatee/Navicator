@@ -126,6 +126,21 @@ function WindowControls() {
   );
 }
 
+/** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
+ *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
+ *  (`%3A` first, then `%25`); null when the node carries no database.
+ *  Exported for tests — the diagram panel's default-db preference. */
+export function dbOfNode(node: { id: string } | null): string | null {
+  if (node === null) return null;
+  const cut = node.id.indexOf(":");
+  if (cut < 0) return null;
+  const kind = node.id.slice(0, cut);
+  if (kind !== "db" && kind !== "schema" && kind !== "table") return null;
+  const seg = node.id.slice(cut + 1).split(":")[0] ?? "";
+  const decoded = seg.replace("%3A", ":").replace("%25", "%");
+  return decoded === "" ? null : decoded;
+}
+
 export default function AppShell() {
   const state = useApp();
   const mode = selectActiveMode(state);
@@ -206,10 +221,16 @@ export default function AppShell() {
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );
       case "diagram":
-        // M6 Stage B: the ER diagram panel — DB picker inside the panel,
-        // connection from the selected tree connection.
+        // M6 Stage B: the ER diagram panel — DB picker inside the panel.
+        // Default database: the selected tree node's database (the user's
+        // current context), then the connection default; a default-less
+        // connection used to open on the alphabetical first database
+        // (often master: "No tables in this database").
         return selected ? (
-          <DiagramPanel connId={selected.id} defaultDatabase={selected.database} />
+          <DiagramPanel
+            connId={selected.id}
+            defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
+          />
         ) : (
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );

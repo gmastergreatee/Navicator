@@ -663,6 +663,7 @@ export function typeTitle(type: string): string {
     diagram: "ER Diagram",
     history: "Query History",
     snippets: "Snippets",
+    queryLog: "Query Log",
   };
   return type
     .split(",")

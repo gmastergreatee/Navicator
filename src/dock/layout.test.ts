@@ -31,6 +31,7 @@ import {
   retypePanel,
   serializeLayout,
   splitMirror,
+  typeTitle,
 } from "./layout";
 
 /** Every operation must preserve these invariants. */
@@ -429,6 +430,14 @@ describe("type helpers", () => {
   it("isBasePanelType matches the base list", () => {
     expect(isBasePanelType("connections")).toBe(true);
     expect(isBasePanelType("Connections, Query Editor")).toBe(false);
+  });
+
+  it("typeTitle maps every base type and composites to human labels", () => {
+    expect(typeTitle("queryLog")).toBe("Query Log");
+    expect(typeTitle("connections, queryLog")).toBe("Connections, Query Log");
+    for (const type of [...BASE_PANEL_TYPES, "queryLog"]) {
+      expect(typeTitle(type)).not.toBe(type);
+    }
   });
 });
 

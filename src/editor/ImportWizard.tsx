@@ -107,31 +107,38 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   const genRef = useRef(0);
 
   // Enumerate user tables: root -> database -> schema -> tables. The backend
-  // applies the system-object filter per schema, so one pass suffices. The
-  // database comes from the schema-tree selection when there is one (the
-  // user's current context), then the connection default, then the first
-  // database — a connection without a default used to fall straight to the
-  // first database (often master: zero user tables) and show an empty list.
+  // applies the system-object filter per schema, so one pass per candidate
+  // database suffices. Candidates are ordered by relevance: the schema-tree
+  // selection's database (the user's current context), then the connection
+  // default, then everything else alphabetically. The first candidate that
+  // yields any user table wins — a connection without a default used to fall
+  // straight to the first database (often master: zero user tables) and show
+  // an empty, unretryable list.
   const loadTables = useCallback(async () => {
     setTablesError(null);
     try {
       const dbs = await browseCatalog(connection.id, "", false);
       const selDb = state.selectedNode ? dbFromNodeId(state.selectedNode.id) : null;
-      const dbNode =
-        (selDb !== null ? dbs.find((d) => d.label === selDb) : undefined) ??
-        dbs.find((d) => d.label === connection.database) ??
-        dbs[0];
-      if (!dbNode) {
-        setTables([]);
-        return;
+      const preferred = (label: string | null | undefined) =>
+        label != null && label !== "" ? dbs.filter((d) => d.label === label) : [];
+      const ordered = [
+        ...preferred(selDb),
+        ...preferred(connection.database).filter((d) => d.label !== selDb),
+        ...dbs.filter((d) => d.label !== selDb && d.label !== connection.database),
+      ];
+      for (const dbNode of ordered) {
+        const schemas = await browseCatalog(connection.id, dbNode.id, false);
+        const out: TreeNode[] = [];
+        for (const s of schemas) {
+          const objs = await browseCatalog(connection.id, s.id, false);
+          out.push(...objs.filter((o) => o.kind === "table"));
+        }
+        if (out.length > 0) {
+          setTables(out);
+          return;
+        }
       }
-      const schemas = await browseCatalog(connection.id, dbNode.id, false);
-      const out: TreeNode[] = [];
-      for (const s of schemas) {
-        const objs = await browseCatalog(connection.id, s.id, false);
-        out.push(...objs.filter((o) => o.kind === "table"));
-      }
-      setTables(out);
+      setTables([]);
     } catch (e) {
       setTablesError(errText(e));
     }
@@ -350,7 +357,7 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
                     ))}
                   </select>
                 )}
-                {tablesError !== null && (
+                {(tablesError !== null || (tables !== null && tables.length === 0)) && (
                   <button type="button" className="nv-btn" onClick={() => void loadTables()}>
                     {t.import.loadTables}
                   </button>

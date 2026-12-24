@@ -28,7 +28,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AppShell from "./AppShell";
+import AppShell, { dbOfNode } from "./AppShell";
 import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS, type UiSettings } from "../state/settings";
 import { en as t } from "../i18n/en";
@@ -672,5 +672,27 @@ describe("AppShell titlebar adversarial cases", () => {
     expect(view.container.querySelectorAll(".nv-titlebar")).toHaveLength(1);
     expect(view.container.querySelectorAll(".nv-brand")).toHaveLength(1);
     expect(view.container.querySelectorAll(`button[aria-label="${t.menu.minimize}"]`)).toHaveLength(1);
+  });
+});
+
+describe("dbOfNode (diagram default-db preference)", () => {
+  it("extracts the database segment of db:, schema: and table: node ids", () => {
+    expect(dbOfNode({ id: "db:TestDb" })).toBe("TestDb");
+    expect(dbOfNode({ id: "schema:TestDb:dbo" })).toBe("TestDb");
+    expect(dbOfNode({ id: "table:TestDb:dbo:AcademicSession" })).toBe("TestDb");
+  });
+
+  it("percent-decodes like the engine encodes (%3A first, then %25)", () => {
+    expect(dbOfNode({ id: "db:My%3ADb" })).toBe("My:Db");
+    expect(dbOfNode({ id: "db:My%25Db" })).toBe("My%Db");
+    expect(dbOfNode({ id: "db:100%3A%25" })).toBe("100:%");
+  });
+
+  it("returns null for null nodes, non-db kinds and empty segments", () => {
+    expect(dbOfNode(null)).toBeNull();
+    expect(dbOfNode({ id: "connection:abc" })).toBeNull();
+    expect(dbOfNode({ id: "node:abc" })).toBeNull();
+    expect(dbOfNode({ id: "db:" })).toBeNull();
+    expect(dbOfNode({ id: "no-colon" })).toBeNull();
   });
 });

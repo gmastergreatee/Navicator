@@ -241,6 +241,67 @@ describe("step 1: file", () => {
     });
   });
 
+  it("an empty table list still offers the Load tables retry", async () => {
+    // No selection, no default, and the only database holds no user tables:
+    // the message tells the user to press "Load tables" — so the button must
+    // exist in the empty state, not only after an error.
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB];
+      if (parent === DB.id) return [SCH];
+      return [];
+    });
+    const view = mount();
+    await waitFor(() => {
+      expect(overlay(view).textContent).toContain(t.import.noTables);
+      expect(btn(view, t.import.loadTables)).not.toBeUndefined();
+    });
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB];
+      if (parent === DB.id) return [SCH];
+      if (parent === SCH.id) return [TBL];
+      if (parent === TBL.id) return COLS;
+      return [];
+    });
+    fireEvent.click(btn(view, t.import.loadTables)!);
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel).not.toBeNull();
+      expect([...sel!.options].map((o) => o.value)).toContain(TBL.id);
+    });
+  });
+
+  it("falls back to a database with user tables when the first has none", async () => {
+    // Default-less connection: alphabetical first database (master-like) has
+    // zero user tables; the scan must continue until one yields tables.
+    const EMPTY_DB = { id: "database:AaaDb", kind: "database", label: "AaaDb", has_children: true, meta: {} };
+    const EMPTY_SCH = { id: "schema:AaaDb:dbo", kind: "schema", label: "dbo", has_children: true, meta: {} };
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [EMPTY_DB, DB];
+      if (parent === EMPTY_DB.id) return [EMPTY_SCH];
+      if (parent === EMPTY_SCH.id) return [];
+      if (parent === DB.id) return [SCH];
+      if (parent === SCH.id) return [TBL];
+      if (parent === TBL.id) return COLS;
+      return [];
+    });
+    const view = render(
+      <ImportWizard
+        connection={{ ...CONNECTION, database: null } as unknown as ConnectionSummary}
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => {
+      const sel = overlay(view).querySelector<HTMLSelectElement>(
+        'select[aria-label="' + t.import.targetTable + '"]',
+      );
+      expect(sel).not.toBeNull();
+      expect([...sel!.options].map((o) => o.value)).toContain(TBL.id);
+      expect([...sel!.options].map((o) => o.value)).not.toContain(EMPTY_DB.id);
+    });
+  });
+
   it("picking a file previews with the default options", async () => {
     const view = mount();
     await waitFor(() =>
