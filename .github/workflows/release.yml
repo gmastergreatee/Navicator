@@ -82,7 +82,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "${{ github.ref_name }}" ../navicator-portable.zip --clobber
-          Get-FileHash ..\navicator-portable.zip -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  navicator-portable.zip" } |
-            Out-File -Encoding ascii ../SHA256SUMS.txt
+          # Checksum every release asset, not just the portable zip. The
+          # download excludes the previous SHA256SUMS.txt so its own hash
+          # never enters the file (self-reference churn on re-runs).
+          gh release download "${{ github.ref_name }}" --pattern "*" --dir artifacts
+          Get-ChildItem artifacts -File |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            ForEach-Object {
+              "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+            } | Out-File -Encoding ascii ../SHA256SUMS.txt
           gh release upload "${{ github.ref_name }}" ../SHA256SUMS.txt --clobber
