@@ -294,9 +294,11 @@ describe("column resize handles (I-1)", () => {
     const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
     const handle = view.container.querySelectorAll(".nv-col-resizer")[1] as HTMLElement;
     dragHandle(handle, 50);
-    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"));
+    // Generous timeouts: under full-suite parallel load, React style
+    // application can outrun the default 1s waitFor (audit #14 follow-up).
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"), { timeout: 4000 });
     fireEvent.doubleClick(handle);
-    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"));
+    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"), { timeout: 4000 });
     expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({});
   });
 
