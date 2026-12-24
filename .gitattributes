@@ -1,0 +1,40 @@
+# Audit #11: pin line-ending handling in the repo itself instead of relying on
+# each contributor's core.autocrlf setting. Text files are stored LF-normalized
+# in the index and checked out with LF; Windows scripts stay CRLF.
+
+* text=auto eol=lf
+
+# Batch/cmd parsers and legacy Notepad require CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell scripts run on Linux/macOS too — always LF.
+*.sh text eol=lf
+
+# Binaries: never text-convert, no diffs.
+*.png binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.zip binary
+*.gz binary
+*.xz binary
+*.7z binary
+*.pdf binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.sqlite binary
+*.db binary
+*.key binary
+*.pub binary
