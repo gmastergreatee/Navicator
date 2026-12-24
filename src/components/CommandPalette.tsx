@@ -38,6 +38,7 @@ import {
 } from "../editor/actions";
 import { dockActivate, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
+import { newTab } from "../editor/workspace";
 
 interface PaletteItem {
   key: string;
@@ -122,7 +123,21 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       },
     );
 
-    if (state.selectedConnectionId !== null) {
+    const connId = state.selectedConnectionId;
+    if (connId !== null) {
+      // Palette-first navigation: create a query tab on the selected
+      // connection and surface the editor panel (the tab-strip button is the
+      // only other way to start a query).
+      list.push({
+        key: "cmd-new-query",
+        section: "commands",
+        label: t.palette.newQuery,
+        icon: "plus",
+        run: () => {
+          newTab(connId);
+          dockActivate(PANEL_ID.queryEditor);
+        },
+      });
       // M7 Stage D: CSV import needs a selected connection (Tools → Import
       // CSV is gated the same way).
       list.push({

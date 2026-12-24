@@ -125,6 +125,7 @@ export const en = {
     queryHistory: "Open query history",
     snippets: "Open snippets",
     queryLog: "Open query log",
+    newQuery: "New query",
     switchMode: "Switch mode",
     noResults: "No matches",
     // Editor entries — only present while a query tab is mounted (Stage F).

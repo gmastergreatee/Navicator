@@ -31,6 +31,9 @@ vi.mock("../editor/actions", () => ({
   formatSelection: (...a: unknown[]) => actionMocks.formatSelection(...a),
   formatDocument: (...a: unknown[]) => actionMocks.formatDocument(...a),
 }));
+// dockActivate schedules a debounced session persist (invoke); stub the
+// Tauri bridge so it never reaches the real (absent) __TAURI_INTERNALS__.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import CommandPalette from "./CommandPalette";
 import { store } from "../state/store";
@@ -38,6 +41,9 @@ import { DEFAULT_SETTINGS } from "../state/settings";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { gridStore, resetGridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
+import { resetWorkspace, workspace } from "../editor/workspace";
+import { dockStore } from "../dock/dockStore";
+import { PANEL_ID, type DockNode } from "../dock/layout";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary } from "../api";
 
@@ -126,6 +132,18 @@ function findByLabel(view: ReturnType<typeof render>, label: string): HTMLElemen
   return btn;
 }
 
+/** The panel ids currently visible in any dock group (after dockActivate). */
+function activePanelIds(): string[] {
+  const out: string[] = [];
+  const walk = (node: DockNode | null): void => {
+    if (node === null) return;
+    if (node.kind === "group") out.push(node.active);
+    else for (const child of node.children) walk(child);
+  };
+  walk(dockStore.getState().layout.root);
+  return out;
+}
+
 const fakeInstance = {} as editor.IStandaloneCodeEditor;
 
 beforeEach(() => {
@@ -133,6 +151,7 @@ beforeEach(() => {
   localStorage.removeItem("nv.palette.recents");
   resetActiveEditor();
   resetGridStore();
+  resetWorkspace();
   resetStore();
 });
 
@@ -165,6 +184,30 @@ describe("registry gating of editor commands (M3 Stage F)", () => {
     for (const label of EDITOR_LABELS) {
       expect(findByLabel(view, label)).toBeDefined();
     }
+  });
+});
+
+describe("New query command", () => {
+  it("creates a tab on the selected connection, activates the editor panel and requests close", () => {
+    const view = mount();
+
+    fireEvent.click(findByLabel(view, t.palette.newQuery));
+
+    const ws = workspace.getState();
+    const ids = Object.keys(ws.tabs);
+    expect(ids).toHaveLength(1);
+    expect(ws.tabs[ids[0]].connectionId).toBe("conn1");
+    expect(ws.activeByConnection["conn1"]).toBe(ids[0]);
+    expect(activePanelIds()).toContain(PANEL_ID.queryEditor);
+    // requestClosePalette: exit phase starts, palette stays mounted.
+    expect(store.getState().paletteClosing).toBe(true);
+    expect(store.getState().paletteOpen).toBe(true);
+  });
+
+  it("is hidden when no connection is selected", () => {
+    store.set({ selectedConnectionId: null });
+    const view = mount();
+    expect(itemButtons(view).map((b) => b.textContent)).not.toContain(t.palette.newQuery);
   });
 });
 
