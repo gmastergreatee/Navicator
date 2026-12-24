@@ -17,6 +17,8 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npx tsc --noEmit
+      - name: Lint
+        run: npx eslint .
       - name: Unit tests
         run: npx vitest run
 
@@ -34,6 +36,6 @@ jobs:
         with:
           workspaces: src-tauri
       - name: Tests
-        run: cargo test --lib
+        run: cargo test
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
