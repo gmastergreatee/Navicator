@@ -13,10 +13,6 @@ pub mod querylog;
 pub mod storage;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -39,12 +35,16 @@ pub fn run() {
                 use tauri::{Manager, WindowEvent};
                 let force = matches!(event, WindowEvent::Destroyed);
                 if !force {
-                    let mut guard = last.lock().unwrap();
-                    let now = std::time::Instant::now();
-                    if let Some(t) = *guard && now.duration_since(t).as_millis() < 500 {
-                        return;
+                    // Audit #4: a poisoned lock (a thread panicked while
+                    // holding it) must not panic this handler — worst case is
+                    // one missed throttle check, so fall through and save.
+                    if let Ok(mut guard) = last.lock() {
+                        let now = std::time::Instant::now();
+                        if let Some(t) = *guard && now.duration_since(t).as_millis() < 500 {
+                            return;
+                        }
+                        *guard = Some(now);
                     }
-                    *guard = Some(now);
                 }
                 let Ok(scale) = window.scale_factor() else { return };
                 let Ok(pos) = window.outer_position() else { return };
@@ -122,7 +122,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
             commands::connections_list,
             commands::connections_save,
             commands::connections_delete,
