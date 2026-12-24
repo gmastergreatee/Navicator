@@ -54,6 +54,21 @@ jobs:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v4
+      # The exe embeds ../dist (tauri.conf.json frontendDist). Plain
+      # `cargo build` never runs the frontend build, so without this the
+      # binary ships with no UI (v1.0.0 shipped a blank-window portable
+      # zip: 9.9 MB vs 14.2 MB with assets). Build it first.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build frontend
+        run: npm ci
+        working-directory: ${{ github.workspace }}
+      - name: Vite build
+        run: npm run build
+        working-directory: ${{ github.workspace }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
