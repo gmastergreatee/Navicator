@@ -117,7 +117,7 @@ export function tsqlLanguage(): languages.IMonarchLanguage {
         }],
         // Punctuation and operators.
         [/[;(),.]/, "delimiter"],
-        [/[\[\]{}()]/, "delimiter.bracket"],
+        [/[[\]{}()]/, "delimiter.bracket"],
         [/[-+*/%=!<>&|^~]+/, "operator"],
       ],
       block_comment: [

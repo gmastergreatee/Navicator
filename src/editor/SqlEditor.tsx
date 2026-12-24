@@ -148,13 +148,11 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
       instanceRef.current = null;
       monacoRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Dark/light variant changed: re-apply the base theme.
   useEffect(() => {
     if (instanceRef.current) resyncTheme();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dark]);
 
   // External value change (tab switch/restore): adopt it unless identical,

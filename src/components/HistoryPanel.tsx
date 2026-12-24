@@ -72,7 +72,6 @@ export default function HistoryPanel() {
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId, search]);
 
   useEffect(() => {

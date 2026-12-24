@@ -294,7 +294,7 @@ describe("splitMirror", () => {
 
 describe("floatPanel", () => {
   it("floats and re-floats idempotently", () => {
-    let layout = floatPanel(normalLayout(), "main:queryEditor");
+    const layout = floatPanel(normalLayout(), "main:queryEditor");
     expect(layout.floating).toEqual(["main:queryEditor"]);
     expect(layout.panels["main:queryEditor"]).toBeTruthy();
     expectValid(layout);

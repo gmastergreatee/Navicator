@@ -229,7 +229,6 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
 
     return list;
     // editorActive/gridActive: entries join/leave with the registries (Stage F).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, editorActive, gridActive]);
 
   // I-4: recent items only when the search is empty; the main list then

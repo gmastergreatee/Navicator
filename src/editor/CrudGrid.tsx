@@ -184,7 +184,7 @@ export function isDateOnly(col: GridColumn): boolean {
 /** Draft text for one cell: the current value without the NULL ghost. */
 function draftFor(doc: GridDoc, token: string | null, colIndex: number): string {
   if (token === null) return "";
-  let value: unknown = null;
+  let value: unknown;
   if (token.startsWith(INSERT_TOKEN_PREFIX)) {
     const index = Number(token.slice(INSERT_TOKEN_PREFIX.length));
     value = doc.inserts[index]?.[colIndex];

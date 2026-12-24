@@ -81,7 +81,6 @@ export default function QueryLogPanel() {
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, search]);
 
   useEffect(() => {

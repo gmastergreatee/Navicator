@@ -141,9 +141,9 @@ interface FakeEditor {
 
 let fakeValue = "";
 let contentListener: (() => void) | null = null;
-let cursorListener: ((e: any) => void) | null = null;
-let selectionListener: ((e: any) => void) | null = null;
-let scrollListener: ((e: any) => void) | null = null;
+let cursorListener: ((e: unknown) => void) | null = null;
+let selectionListener: ((e: unknown) => void) | null = null;
+let scrollListener: ((e: unknown) => void) | null = null;
 // Stage F fake surface (reset per test in beforeEach).
 let addCommandCalls: Array<{ kb: number; handler: () => void }> = [];
 let fakeModel: FakeTextModel | null = null;
@@ -219,14 +219,30 @@ function row(overrides: Partial<EditorTab> = {}): EditorTab {
   };
 }
 
+/** The args shapes the fake invoke switch reads (no `any` — audit item). */
+interface FakeInvokeArgs {
+  request?: {
+    id?: string | null;
+    connection_id?: string;
+    name?: string;
+    sql_text?: string;
+    cursor?: { line: number; col: number } | null;
+    selection?: unknown;
+    scroll_top?: number | null;
+  };
+  id?: string;
+  offset?: number;
+  limit?: number;
+}
+
 function installInvoke(): void {
-  invokeMock.mockImplementation(async (cmd: string, args: Record<string, any> = {}) => {
+  invokeMock.mockImplementation(async (cmd: string, args: FakeInvokeArgs = {}) => {
     switch (cmd) {
       case "editor_tabs_list":
         if (listError !== null) throw listError;
         return tabRows;
       case "editor_tab_save": {
-        const req = args.request;
+        const req = args.request ?? {};
         return {
           id: req.id ?? `gen-${++genCounter}`,
           connection_id: req.connection_id,
@@ -240,7 +256,7 @@ function installInvoke(): void {
         };
       }
       case "editor_tab_delete":
-        deletedIds.push(args.id);
+        deletedIds.push(args.id ?? "");
         return undefined;
       case "editor_run":
         if (runError !== null) throw runError;
@@ -355,8 +371,8 @@ async function mount() {
   return view;
 }
 
-function calls(cmd: string): Array<Record<string, any>> {
-  return invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
+function calls(cmd: string): FakeInvokeArgs[] {
+  return invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as FakeInvokeArgs);
 }
 
 describe("rendering persisted tabs", () => {
@@ -465,7 +481,7 @@ describe("typing, dirty state and autosave", () => {
       () => expect(calls("editor_tab_save")).toHaveLength(1),
       { timeout: 2000 },
     );
-    const req = calls("editor_tab_save")[0].request;
+    const req = calls("editor_tab_save")[0].request!;
     expect(req.id).toBeNull(); // first save: backend assigns the uuid
     expect(req.sql_text).toBe("SELECT 9");
 
@@ -488,7 +504,7 @@ describe("typing, dirty state and autosave", () => {
     });
     cleanup(); // unmount: effect cleanup runs flushAll (no debounce wait)
     await waitFor(() => expect(calls("editor_tab_save")).toHaveLength(1), { timeout: 2000 });
-    expect(calls("editor_tab_save")[0].request.sql_text).toBe("SELECT FLUSH");
+    expect(calls("editor_tab_save")[0].request!.sql_text).toBe("SELECT FLUSH");
   });
 });
 
@@ -527,7 +543,7 @@ describe("view state persistence", () => {
       scrollListener?.({ scrollTop: 120 });
     });
     await waitFor(() => expect(calls("editor_tab_save")).toHaveLength(1), { timeout: 2000 });
-    const req = calls("editor_tab_save")[0].request;
+    const req = calls("editor_tab_save")[0].request!;
     expect(req.cursor).toEqual({ line: 5, col: 7 });
     expect(req.selection).toEqual({
       start_line: 2,
