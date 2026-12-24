@@ -27,6 +27,7 @@ import { Icon, type IconName } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 import { useActiveEditor } from "../editor/activeEditor";
 import { useGridStore } from "../editor/gridStore";
+import { openSqlFile, saveSqlFile } from "../editor/fileActions";
 import {
   closeActiveTab,
   formatDocument,
@@ -147,6 +148,15 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         icon: "table",
         run: () => openImport(),
       });
+      // SSMS parity: opening a .sql file creates a tab on the selected
+      // connection, so it is gated the same way.
+      list.push({
+        key: "cmd-open-file",
+        section: "commands",
+        label: t.palette.openFile,
+        icon: "folder",
+        run: () => void openSqlFile(connId),
+      });
     }
 
     if (editorActive !== null) {
@@ -156,6 +166,8 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         { key: "cmd-run-query", section: "commands", label: t.palette.runQuery, icon: "play", run: runQuery },
         { key: "cmd-run-all", section: "commands", label: t.palette.runAll, icon: "refresh", run: runAll },
         { key: "cmd-save-tab", section: "commands", label: t.palette.saveTab, icon: "check", run: saveActiveTab },
+        // SSMS parity: write the active tab to a .sql file.
+        { key: "cmd-save-file", section: "commands", label: t.palette.saveFile, icon: "folder", run: saveSqlFile },
         { key: "cmd-close-tab", section: "commands", label: t.palette.closeTab, icon: "x", run: closeActiveTab },
         {
           key: "cmd-toggle-comment",

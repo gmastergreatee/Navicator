@@ -88,6 +88,9 @@ export interface MenuActions {
   openHistory: () => void;
   openSnippets: () => void;
   openQueryLog: () => void;
+  // SSMS parity — File > Open / Save file (.sql round-trip).
+  openFile: () => void;
+  saveFileAs: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -118,6 +121,24 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
         },
         { id: "file.manager", label: t.menu.connectionManager, run: actions.openManager },
         { id: "file.sep1", role: "separator" },
+        // SSMS parity: File > Open / Save file (.sql round-trip). Open needs a
+        // selected connection (the tab belongs to it); Save file needs a
+        // mounted editor tab.
+        {
+          id: "file.open",
+          label: t.menu.openFile,
+          shortcut: modKey("O"),
+          enabled: hasSelection,
+          run: actions.openFile,
+        },
+        {
+          id: "file.saveAs",
+          label: t.menu.saveFile,
+          shortcut: modCombo(["ctrl", "shift", "S"]),
+          enabled: editorAvailable,
+          run: actions.saveFileAs,
+        },
+        { id: "file.sep2", role: "separator" },
         { id: "file.exit", label: t.menu.exit, run: actions.closeWindow },
       ],
     },

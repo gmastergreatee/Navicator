@@ -1,7 +1,8 @@
 /**
  * Navicator app root: boots the store (settings + connections + modes),
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
- * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection; Escape closes overlays).
+ * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection, Ctrl+O / Ctrl+Shift+S
+ * file open/save; Escape closes overlays).
  * Layout itself lives in AppShell and is driven by the active UI mode.
  */
 
@@ -17,8 +18,10 @@ import {
   requestCloseSettings,
   requestCloseImport,
   startSystemWatch,
+  store,
   useApp,
 } from "./state/store";
+import { openSqlFile, saveSqlFile } from "./editor/fileActions";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
 import { en as t } from "./i18n/en";
@@ -48,6 +51,19 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         openManager(null);
+        return;
+      }
+      // SSMS parity — File > Open / Save file (.sql round-trip). Neither key
+      // is claimed by Monaco or any overlay input, so a window-level handler
+      // fires regardless of focus.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void openSqlFile(store.getState().selectedConnectionId);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveSqlFile();
         return;
       }
       if (e.key === "Escape") {

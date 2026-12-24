@@ -759,6 +759,18 @@ export async function snippetsImport(path: string): Promise<number> {
   return invoke<number>("snippets_import", { path });
 }
 
+// --- SSMS parity: File > Open / Save file (.sql round-trip) -------------------
+
+/** Read a text file (SQL script) from disk; errors carry the path. */
+export async function readTextFile(path: string): Promise<string> {
+  return invoke<string>("read_text_file", { path });
+}
+
+/** Write a text file (SQL script) to disk, creating or overwriting it. */
+export async function writeTextFile(path: string, contents: string): Promise<void> {
+  await invoke<void>("write_text_file", { path, contents });
+}
+
 // --- M8 Stage C: in-memory query log ------------------------------------------
 
 /** Column metadata for a snapshot's first result set (mirrors ColumnMeta). */

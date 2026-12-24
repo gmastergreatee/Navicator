@@ -47,6 +47,9 @@ export interface SqlTabState extends BaseTabState {
   cursor: EditorCursor | null;
   selection: EditorSelection | null;
   scrollTop: number | null;
+  /** SSMS parity: disk path when this tab was opened from / last saved to a
+   *  .sql file (null = database-only tab). File > Save file writes here. */
+  filePath: string | null;
 }
 
 /** CRUD grid tab (M4 Stage C). Ephemeral — never persisted to the backend,
@@ -76,6 +79,7 @@ export interface TabPatch {
   selection?: EditorSelection | null;
   scrollTop?: number | null;
   nodeId?: string;
+  filePath?: string | null;
 }
 
 /** Type guards for the tab union (use these to narrow before touching
@@ -261,6 +265,7 @@ export async function loadTabs(connectionId: string): Promise<void> {
             }
           : null,
         scrollTop: row.scroll_top,
+        filePath: null,
       };
       lastId = row.id; // list is created_at ASC -> last is most recent
     }
@@ -300,6 +305,40 @@ export function newTab(connectionId: string): SqlTabState {
     cursor: null,
     selection: null,
     scrollTop: null,
+    filePath: null,
+  };
+  workspace.set({
+    tabs: { ...workspace.getState().tabs, [id]: tab },
+    activeByConnection: {
+      ...workspace.getState().activeByConnection,
+      [connectionId]: id,
+    },
+  });
+  return tab;
+}
+
+/** SSMS parity: open a .sql file's text in a new tab named after the file,
+ *  remembering `filePath` so File > Save file writes back to the same path.
+ *  The tab starts clean (its text came from disk); the regular autosave still
+ *  persists it to the connection's tab store like any other tab. */
+export function openFileTab(connectionId: string, filePath: string, sqlText: string): SqlTabState {
+  const id = `new-${++newCounter}`;
+  const name = filePath.split(/[\\/]/).pop() || filePath;
+  const tab: SqlTabState = {
+    kind: "editor",
+    id,
+    connectionId,
+    name,
+    sqlText,
+    dirty: false,
+    saving: false,
+    saveError: null,
+    persistedId: null,
+    version: 0,
+    cursor: null,
+    selection: null,
+    scrollTop: null,
+    filePath,
   };
   workspace.set({
     tabs: { ...workspace.getState().tabs, [id]: tab },

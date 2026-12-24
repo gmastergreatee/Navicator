@@ -72,7 +72,9 @@ Navicat inside it; it is Navicator.
 |---|---|
 | Ctrl+K / Ctrl+P | Command palette (every action, searchable) |
 | Ctrl+N | New connection (connection manager) |
-| Ctrl+Enter | Run statement / selection in the editor |
+| Ctrl+Enter / F5 | Run statement / selection in the editor |
+| Ctrl+O | Open a .sql file in a new editor tab |
+| Ctrl+Shift+S | Save the active tab to a .sql file |
 | F2 / Enter | Edit the focused grid cell |
 | Ctrl+Z / Ctrl+X | Undo / cut staged grid edits |
 

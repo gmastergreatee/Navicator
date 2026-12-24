@@ -98,6 +98,9 @@ function spyActions(): MenuActions {
     openHistory: vi.fn(),
     openSnippets: vi.fn(),
     openQueryLog: vi.fn(),
+    // SSMS parity File > Open / Save file.
+    openFile: vi.fn(),
+    saveFileAs: vi.fn(),
   };
 }
 
@@ -186,6 +189,9 @@ describe("File menu", () => {
       "file.new",
       "file.manager",
       "file.sep1",
+      "file.open",
+      "file.saveAs",
+      "file.sep2",
       "file.exit",
     ]);
   });
@@ -204,6 +210,33 @@ describe("File menu", () => {
     expect(actions.openManager).toHaveBeenCalledTimes(1);
     find(sections, "file.exit").run!();
     expect(actions.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("Open file is gated on a selected connection and runs openFile", () => {
+    const open = find(sections, "file.open");
+    expect(open.label).toBe(en.menu.openFile);
+    expect(open.shortcut).toBe(modKey("O"));
+    expect(open.enabled).toBe(false); // no selection in baseState
+    const selected = buildMenu(baseState({ selectedConnectionId: "c1" }), actions, en);
+    const openOn = find(selected, "file.open");
+    expect(openOn.enabled).toBe(true);
+    openOn.run!();
+    expect(actions.openFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("Save file is gated on the active editor registry and runs saveFileAs", () => {
+    resetActiveEditor();
+    const off = buildMenu(baseState(), actions, en);
+    expect(find(off, "file.saveAs").enabled).toBe(false);
+    setActiveEditor(fakeInstance(), "c1", "t1");
+    const on = buildMenu(baseState(), actions, en);
+    const save = find(on, "file.saveAs");
+    expect(save.label).toBe(en.menu.saveFile);
+    expect(save.shortcut).toBe(modCombo(["ctrl", "shift", "S"]));
+    expect(save.enabled).toBe(true);
+    save.run!();
+    expect(actions.saveFileAs).toHaveBeenCalledTimes(1);
+    resetActiveEditor();
   });
 });
 

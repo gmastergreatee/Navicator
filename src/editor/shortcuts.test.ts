@@ -1,10 +1,11 @@
 /**
  * Editor-scoped shortcut contract (src/editor/shortcuts.ts): the numeric
  * keybindings match monaco-editor 0.58 enum values (verified against
- * standaloneEnums/keybindings), all five combos are distinct and carry exactly
- * their intended modifiers, and wireShortcuts registers exactly those five on
- * the instance with handlers that delegate to the supplied ShortcutHandlers —
- * nothing more, nothing less, and nothing fired at registration time.
+ * standaloneEnums/keyCodes/keybindings), all six combos are distinct and carry
+ * exactly their intended modifiers (F5 alone — the SSMS execute alias — and
+ * the five Ctrl-modified ones), and wireShortcuts registers exactly those six
+ * on the instance with handlers that delegate to the supplied ShortcutHandlers
+ * — nothing more, nothing less, and nothing fired at registration time.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import {
   KB_RUN_ALL,
   KB_SAVE,
   KB_SMART_RUN,
+  KB_SMART_RUN_F5,
   MOD_ALT,
   MOD_CTRL,
   MOD_SHIFT,
@@ -39,8 +41,9 @@ describe("keybinding constants", () => {
     expect(MOD_SHIFT).toBe(1024);
   });
 
-  it("the five combos match the verified numeric bindings", () => {
+  it("the six combos match the verified numeric bindings", () => {
     expect(KB_SMART_RUN).toBe(2051); // Ctrl+Enter
+    expect(KB_SMART_RUN_F5).toBe(63); // F5 (SSMS execute alias)
     expect(KB_RUN_ALL).toBe(2563); // Ctrl+Alt+Enter
     expect(KB_SAVE).toBe(2097); // Ctrl+S
     expect(KB_CLOSE_TAB).toBe(2101); // Ctrl+W
@@ -48,7 +51,14 @@ describe("keybinding constants", () => {
   });
 
   it("no two shortcuts share a binding", () => {
-    const all = [KB_SMART_RUN, KB_RUN_ALL, KB_SAVE, KB_CLOSE_TAB, KB_FORMAT_DOCUMENT];
+    const all = [
+      KB_SMART_RUN,
+      KB_SMART_RUN_F5,
+      KB_RUN_ALL,
+      KB_SAVE,
+      KB_CLOSE_TAB,
+      KB_FORMAT_DOCUMENT,
+    ];
     expect(new Set(all).size).toBe(all.length);
   });
 
@@ -56,6 +66,7 @@ describe("keybinding constants", () => {
     const mods = (kb: number): number[] =>
       [MOD_CTRL, MOD_ALT, MOD_SHIFT].filter((m) => (kb & m) !== 0);
     expect(mods(KB_SMART_RUN)).toEqual([MOD_CTRL]);
+    expect(mods(KB_SMART_RUN_F5)).toEqual([]); // bare F5 — no modifiers
     expect(mods(KB_RUN_ALL)).toEqual([MOD_CTRL, MOD_ALT]);
     expect(mods(KB_SAVE)).toEqual([MOD_CTRL]);
     expect(mods(KB_CLOSE_TAB)).toEqual([MOD_CTRL]);
@@ -71,11 +82,12 @@ describe("wireShortcuts", () => {
     return { addCommand, handlers };
   }
 
-  it("registers exactly the five commands on the instance", () => {
+  it("registers exactly the six commands on the instance", () => {
     const { addCommand } = wire();
-    expect(addCommand).toHaveBeenCalledTimes(5);
+    expect(addCommand).toHaveBeenCalledTimes(6);
     expect(addCommand.mock.calls.map((c) => c[0])).toEqual([
       KB_SMART_RUN,
+      KB_SMART_RUN_F5,
       KB_RUN_ALL,
       KB_SAVE,
       KB_CLOSE_TAB,
@@ -89,11 +101,12 @@ describe("wireShortcuts", () => {
       addCommand.mock.calls.map((c) => [c[0] as number, c[1] as () => void]),
     );
     byKey.get(KB_SMART_RUN)!();
+    byKey.get(KB_SMART_RUN_F5)!();
     byKey.get(KB_RUN_ALL)!();
     byKey.get(KB_SAVE)!();
     byKey.get(KB_CLOSE_TAB)!();
     byKey.get(KB_FORMAT_DOCUMENT)!();
-    expect(handlers.smartRun).toHaveBeenCalledTimes(1);
+    expect(handlers.smartRun).toHaveBeenCalledTimes(2); // Ctrl+Enter AND F5
     expect(handlers.runAll).toHaveBeenCalledTimes(1);
     expect(handlers.save).toHaveBeenCalledTimes(1);
     expect(handlers.closeTab).toHaveBeenCalledTimes(1);

@@ -4,9 +4,10 @@
  * Registered on the Monaco instance itself via `addCommand`, so they only fire
  * while the editor has focus and die with it on dispose — no global listener,
  * no cross-talk between tabs. The numeric keybinding values were verified
- * against monaco-editor 0.58 (standaloneEnums.js + keybindings.js): Enter=3,
- * KeyF=36, KeyS=49, KeyW=53; CtrlCmd=2048, Alt=512, Shift=1024. No default
- * Monaco binding exists for any of these combos (checked — no conflicts).
+ * against monaco-editor 0.58 (standaloneEnums.js + keyCodes.js +
+ * keybindings.js): Enter=3, KeyF=36, KeyS=49, KeyW=53, F5=63;
+ * CtrlCmd=2048, Alt=512, Shift=1024. No default Monaco binding exists for any
+ * of these combos (checked — no conflicts; F5 is unbound in 0.58).
  *
  * Deliberately NOT registered here: Ctrl+/ (toggle comment) and Ctrl+F (find)
  * keep Monaco's own default bindings; the menu/palette reach the same
@@ -26,9 +27,12 @@ const KEY_ENTER = 3;
 const KEY_F = 36;
 const KEY_S = 49;
 const KEY_W = 53;
+const KEY_F5 = 63;
 
 /** Ctrl+Enter — smart run: selection wins, else statement-at-caret. */
 export const KB_SMART_RUN = MOD_CTRL | KEY_ENTER; // 2051
+/** F5 — SSMS-parity alias for smart run (selection wins, else script). */
+export const KB_SMART_RUN_F5 = KEY_F5; // 63
 /** Ctrl+Alt+Enter — run every batch in the active tab. */
 export const KB_RUN_ALL = MOD_CTRL | MOD_ALT | KEY_ENTER; // 2563
 /** Ctrl+S — save the active tab now. */
@@ -48,7 +52,7 @@ export interface ShortcutHandlers {
 }
 
 /**
- * Wire the five editor-scoped commands onto `instance`. Call ONCE per instance
+ * Wire the editor-scoped commands onto `instance`. Call ONCE per instance
  * (SqlEditor's onReady fires exactly once); bindings live in the editor's own
  * keybinding service and are disposed with it.
  */
@@ -57,6 +61,7 @@ export function wireShortcuts(
   handlers: ShortcutHandlers,
 ): void {
   instance.addCommand(KB_SMART_RUN, () => handlers.smartRun());
+  instance.addCommand(KB_SMART_RUN_F5, () => handlers.smartRun());
   instance.addCommand(KB_RUN_ALL, () => handlers.runAll());
   instance.addCommand(KB_SAVE, () => handlers.save());
   instance.addCommand(KB_CLOSE_TAB, () => handlers.closeTab());

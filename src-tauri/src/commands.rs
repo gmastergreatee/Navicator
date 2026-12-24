@@ -1104,6 +1104,24 @@ pub fn snippets_import(storage: State<'_, Storage>, path: String) -> Result<u64,
     import_snippets_from(&storage, &path)
 }
 
+// --- SSMS parity: File > Open / Save file (.sql round-trip) -------------------
+
+/// Read a text file (SQL script) from disk. Backs File > Open: the frontend
+/// picks the path via the native open dialog, then loads the text into a new
+/// editor tab. Errors carry the path so the UI can name the failed file.
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Write a text file (SQL script) to disk, creating or overwriting it. Backs
+/// File > Save file. The parent directory must already exist (the save dialog
+/// always proposes a path inside an existing directory).
+#[tauri::command]
+pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1580,5 +1598,44 @@ mod tests {
         assert_eq!(report.failed, 2);
         assert_eq!(progress.len(), 3, "all three batches report progress");
         assert!(pool.contains("imp"), "non-timeout error keeps the session");
+    }
+
+    // --- SSMS parity: File > Open / Save file (.sql round-trip) ---------------
+
+    #[test]
+    fn text_file_round_trip_preserves_unicode_content() {
+        let dir = TempDir::new("textfile-roundtrip");
+        let file = dir.0.join("script.sql");
+        let path = file.to_str().expect("utf-8 path");
+        let content = "SELECT N'héllo — 日本語' AS greeting;\nGO\n";
+        write_text_file(path.to_string(), content.to_string()).expect("write");
+        assert_eq!(read_text_file(path.to_string()).expect("read"), content);
+    }
+
+    #[test]
+    fn text_file_write_overwrites_and_empty_round_trips() {
+        let dir = TempDir::new("textfile-overwrite");
+        let file = dir.0.join("notes.sql");
+        let path = file.to_str().expect("utf-8 path");
+        write_text_file(path.to_string(), "old".to_string()).expect("write");
+        write_text_file(path.to_string(), String::new()).expect("overwrite");
+        assert_eq!(read_text_file(path.to_string()).expect("read"), "");
+        write_text_file(path.to_string(), "new".to_string()).expect("rewrite");
+        assert_eq!(read_text_file(path.to_string()).expect("read"), "new");
+    }
+
+    #[test]
+    fn text_file_errors_name_the_path() {
+        let dir = TempDir::new("textfile-errors");
+        let missing = dir.0.join("nope.sql");
+        let path = missing.to_str().expect("utf-8 path");
+        let read_err = read_text_file(path.to_string()).expect_err("missing file");
+        assert!(read_err.contains("nope.sql"), "error names the file: {read_err}");
+        // Write into a directory that does not exist (parent missing).
+        let bad = dir.0.join("no-dir").join("out.sql");
+        let bad_path = bad.to_str().expect("utf-8 path");
+        let write_err = write_text_file(bad_path.to_string(), "x".to_string())
+            .expect_err("missing parent dir");
+        assert!(write_err.contains("out.sql"), "error names the file: {write_err}");
     }
 }

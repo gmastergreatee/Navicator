@@ -65,7 +65,14 @@ vi.mock("../theme/engine", () => ({
 
 import EditorWorkspace from "./EditorWorkspace";
 import { getActiveEditor, resetActiveEditor } from "./activeEditor";
-import { KB_CLOSE_TAB, KB_FORMAT_DOCUMENT, KB_RUN_ALL, KB_SAVE, KB_SMART_RUN } from "./shortcuts";
+import {
+  KB_CLOSE_TAB,
+  KB_FORMAT_DOCUMENT,
+  KB_RUN_ALL,
+  KB_SAVE,
+  KB_SMART_RUN,
+  KB_SMART_RUN_F5,
+} from "./shortcuts";
 import { resetRuns } from "./runs";
 import { isEditorTab, openGridTab, resetWorkspace, selectTab, workspace } from "./workspace";
 import { resetGridStore } from "./gridStore";
@@ -822,15 +829,20 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     expect(reg!.tabId).toBe(workspace.getState().activeByConnection["conn1"]);
   });
 
-  it("binds exactly the five editor-scoped shortcuts with verified numerics", async () => {
+  it("binds exactly the six editor-scoped shortcuts with verified numerics", async () => {
     await mountedWith();
     const fake = mockCreate.mock.results[0].value as FakeEditor;
-    expect(fake.addCommand).toHaveBeenCalledTimes(5);
-    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 2563, 2097, 2101, 3108]);
+    expect(fake.addCommand).toHaveBeenCalledTimes(6);
+    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 63, 2563, 2097, 2101, 3108]);
     // The KB constants themselves are pinned against monaco 0.58 key codes.
-    expect([KB_SMART_RUN, KB_RUN_ALL, KB_SAVE, KB_CLOSE_TAB, KB_FORMAT_DOCUMENT]).toEqual([
-      2051, 2563, 2097, 2101, 3108,
-    ]);
+    expect([
+      KB_SMART_RUN,
+      KB_SMART_RUN_F5,
+      KB_RUN_ALL,
+      KB_SAVE,
+      KB_CLOSE_TAB,
+      KB_FORMAT_DOCUMENT,
+    ]).toEqual([2051, 63, 2563, 2097, 2101, 3108]);
   });
 
   it("Ctrl+Enter with a caret runs statement-at-caret (statementLine sent)", async () => {
@@ -878,13 +890,38 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     );
   });
 
+  it("F5 runs exactly like Ctrl+Enter (SSMS execute alias)", async () => {
+    fakeModel = {
+      getValue: () => fakeValue,
+      getEOL: () => "\n",
+      getValueInRange: (s) =>
+        (fakeValue.split("\n")[s.startLineNumber - 1] ?? "").slice(s.startColumn - 1, s.endColumn - 1),
+    };
+    fakeSelections = [{ startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 5 }];
+    fakePosition = { lineNumber: 9, column: 1 };
+    await mountedWith("alpha\nbeta");
+
+    act(() => {
+      addCommandCalls[1].handler(); // KB_SMART_RUN_F5
+    });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_run", {
+        connectionId: "conn1",
+        sql: "beta",
+        database: null,
+        statementLine: null,
+      }),
+    );
+  });
+
   it("Ctrl+Alt+Enter runs everything regardless of selection or caret", async () => {
     fakeModel = { getValue: () => fakeValue, getEOL: () => "\n", getValueInRange: () => "" };
     fakeSelections = [{ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 }];
     await mountedWith("SELECT 1\nGO\nSELECT 2");
 
     act(() => {
-      addCommandCalls[1].handler(); // KB_RUN_ALL
+      addCommandCalls[2].handler(); // KB_RUN_ALL
     });
 
     await waitFor(() =>

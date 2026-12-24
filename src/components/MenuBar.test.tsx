@@ -145,6 +145,8 @@ describe("MenuBar mouse interaction", () => {
     expect(menuItems(container).map((m) => m.querySelector(".nv-menu-label")?.textContent)).toEqual([
       en.menu.newConnection,
       en.menu.connectionManager,
+      en.menu.openFile,
+      en.menu.saveFile,
       en.menu.exit,
     ]);
 
@@ -315,17 +317,18 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
-    // new(0) manager(1) exit(2) — all runnable.
+    // new(0) manager(1) open(2) saveAs(3) exit(4) — open/saveAs are disabled
+    // without a selected connection / mounted editor in this test state.
     fireEvent.keyDown(bar, { key: "ArrowDown" }); // parked -> first runnable
     expect(activeItemIndex(container)).toBe(0);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
     expect(activeItemIndex(container)).toBe(1);
 
-    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over the separator
-    expect(activeItemIndex(container)).toBe(2);
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + disabled open/saveAs
+    expect(activeItemIndex(container)).toBe(4);
 
-    fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over the separator
+    fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over them
     expect(activeItemIndex(container)).toBe(1);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" });
@@ -333,7 +336,7 @@ describe("MenuBar keyboard interaction", () => {
 
     // Wrap: up from the first item lands on the last runnable.
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(2);
+    expect(activeItemIndex(container)).toBe(4);
   });
 
   it("ArrowUp from a parked cursor lands on the last runnable item", () => {
@@ -342,7 +345,7 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(2); // Exit is the last runnable
+    expect(activeItemIndex(container)).toBe(4); // Exit is the last runnable
   });
 
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {

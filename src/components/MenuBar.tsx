@@ -54,6 +54,7 @@ import {
   toggleCommentActive,
   undoActive,
 } from "../editor/actions";
+import { openSqlFile, saveSqlFile } from "../editor/fileActions";
 import { useActiveEditor } from "../editor/activeEditor";
 import { useGridStore } from "../editor/gridStore";
 import {
@@ -153,6 +154,10 @@ export default function MenuBar() {
       saveArrangement: () => void saveArrangementToMode(selectActiveMode(store.getState()).id),
       // M7 Stage D — CSV import wizard (Tools menu; connection-gated).
       importCsv: () => openImport(),
+      // SSMS parity — File > Open / Save file (.sql round-trip). Open reads the
+      // selection from the store at click time so the closure can't go stale.
+      openFile: () => void openSqlFile(store.getState().selectedConnectionId),
+      saveFileAs: () => void saveSqlFile(),
       // M8 Stage B — opt-in dock panels (View menu + palette).
       openHistory: () => {
         dockEnsure(PANEL_ID.history, "history", "Query History");

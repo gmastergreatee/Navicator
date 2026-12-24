@@ -126,6 +126,8 @@ export const en = {
     snippets: "Open snippets",
     queryLog: "Open query log",
     newQuery: "New query",
+    openFile: "Open file…",
+    saveFile: "Save file…",
     switchMode: "Switch mode",
     noResults: "No matches",
     // Editor entries — only present while a query tab is mounted (Stage F).
@@ -442,6 +444,8 @@ export const en = {
     help: "Help",
     newConnection: "New connection…",
     connectionManager: "Connection manager…",
+    openFile: "Open file…",
+    saveFile: "Save file…",
     exit: "Exit",
     undo: "Undo",
     redo: "Redo",

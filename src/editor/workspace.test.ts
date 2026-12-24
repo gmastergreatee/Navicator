@@ -31,6 +31,7 @@ import {
   flushAll,
   loadTabs,
   newTab,
+  openFileTab,
   openGridTab,
   renameTab,
   resetWorkspace,
@@ -94,6 +95,7 @@ describe("loadTabs", () => {
     expect(state().tabs["a"]).toMatchObject({
       connectionId: "conn-1", name: "Query 1", sqlText: "SELECT 1",
       dirty: false, persistedId: "a", cursor: { line: 1, col: 1 },
+      filePath: null,
     });
     expect(state().activeByConnection["conn-1"]).toBe("b");
     expect(state().loading["conn-1"]).toBe(false);
@@ -169,6 +171,34 @@ describe("newTab", () => {
     newTab("conn-1");
     const other = newTab("conn-2");
     expect(other.name).toBe("Query 1");
+  });
+});
+
+describe("openFileTab (SSMS parity)", () => {
+  it("creates a clean tab named after the file, remembering the path", () => {
+    const tab = openFileTab("conn-1", String.raw`C:\sql\report.sql`, "SELECT 1");
+    expect(tab.name).toBe("report.sql");
+    expect(tab.sqlText).toBe("SELECT 1");
+    expect(tab.filePath).toBe(String.raw`C:\sql\report.sql`);
+    expect(tab.dirty).toBe(false);
+    expect(tab.persistedId).toBeNull();
+    expect(state().activeByConnection["conn-1"]).toBe(tab.id);
+    // It participates in the regular tab set (tabsFor / close semantics).
+    expect(tabsFor("conn-1")).toHaveLength(1);
+  });
+
+  it("accepts forward-slash paths and falls back to the raw path", () => {
+    expect(openFileTab("conn-1", "/home/user/a.sql", "x").name).toBe("a.sql");
+    // No separator at all: the whole string is the (degenerate) name.
+    expect(openFileTab("conn-2", "noslash", "x").name).toBe("noslash");
+  });
+
+  it("two file tabs get distinct ids and coexist", () => {
+    const a = openFileTab("conn-1", "/x/one.sql", "1");
+    const b = openFileTab("conn-1", "/x/two.sql", "2");
+    expect(a.id).not.toBe(b.id);
+    expect(state().activeByConnection["conn-1"]).toBe(b.id);
+    expect(tabsFor("conn-1")).toHaveLength(2);
   });
 });
 
