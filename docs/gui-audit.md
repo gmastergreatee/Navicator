@@ -125,3 +125,12 @@ screenshot in the same commit.
   and F-13 (AutoFit zoom floor) fixed with covering tests; F-14 documented.
   Gates: cargo test 303/303, clippy clean, vitest 1273/1273, tsc clean.
   Committing locally; push queued offline.
+- **2026-12-24** — SSMS-parity features re-verified end-to-end on the installed
+  production build via CDP: F5 execute works (grid 7 -> 9; the earlier "F5 does
+  not fire" was a harness artifact — CDP `windowsVirtualKeyCode` must carry the
+  DOM code 116, not Monaco's internal KeyCode 63, and CDP modifier masks are
+  Alt=1/Ctrl=2/Meta=4/Shift=8, so Ctrl+Shift = 10); Ctrl+Enter verified (42);
+  Ctrl+O opened the native dialog and loaded open-roundtrip.sql into a new tab
+  with content intact; Ctrl+Shift+S saved the tab to its remembered filePath
+  (file on disk updated, content matches editor). No code change required;
+  gates remain green at 64eafaa.
