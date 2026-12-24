@@ -334,11 +334,15 @@ describe("DiagramPanel", () => {
     render(<DiagramPanel connId="c1" defaultDatabase="master" />);
     await waitFor(() => expect(browseCatalog).toHaveBeenCalled());
     const select = screen.getByLabelText(t.diagram.database) as HTMLSelectElement;
+    // Wait for the options commit, not just the catalog call — under
+    // full-suite CPU load the call fires before React renders the list.
+    await waitFor(() => expect(select.options.length).toBeGreaterThan(0));
     expect(select.value).toBe("master");
     cleanup();
     render(<DiagramPanel connId="c1" defaultDatabase="ghost" />);
     await waitFor(() => expect(browseCatalog).toHaveBeenCalled());
     const s2 = screen.getByLabelText(t.diagram.database) as HTMLSelectElement;
+    await waitFor(() => expect(s2.options.length).toBeGreaterThan(0));
     expect(s2.value).toBe("TestDb");
   });
 

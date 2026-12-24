@@ -323,37 +323,45 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   const widthScope = `crud:${connectionId}:${nodeId}`;
   const [colWidths, setColWidths] = useState<ColWidths>({});
-  const widthsDirty = useRef(false);
+  // Latest widths, updated synchronously by the resize/reset handlers — the
+  // save happens IN the handler, so no effect ordering can interleave a stale
+  // width (same race ResultGrid documents; the load effect yields to
+  // user-edited scopes via the marker the handlers set synchronously).
+  const widthsRef = useRef<ColWidths>({});
+  const editedScopes = useRef<Set<string>>(new Set());
+  const scopeRef = useRef("");
+  scopeRef.current = widthScope;
+
   useEffect(() => {
-    setColWidths(loadColWidths(widthScope));
-    widthsDirty.current = false;
+    if (editedScopes.current.has(widthScope)) return;
+    const loaded = loadColWidths(widthScope);
+    widthsRef.current = loaded;
+    setColWidths(loaded);
   }, [widthScope]);
-  useEffect(() => {
-    if (!widthsDirty.current) return;
-    saveColWidths(widthScope, colWidths);
-  }, [colWidths, widthScope]);
 
   /** Drag-resize one column: the FIRST delta of a drag anchors on the
    *  column's current width (persisted, else the header's measured width),
    *  then the cumulative delta moves absolutely — no state races. */
   const resizeColumn = useCallback((ci: number, deltaPx: number, measuredPx: number): void => {
-    setColWidths((prev) => {
-      const base = prev[ci] ?? measuredPx;
-      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
-      return { ...prev, [ci]: w };
-    });
-    widthsDirty.current = true;
+    const prev = widthsRef.current;
+    const base = prev[ci] ?? measuredPx;
+    const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
+    const next = { ...prev, [ci]: w };
+    widthsRef.current = next;
+    editedScopes.current.add(widthScope);
+    saveColWidths(widthScope, next);
+    setColWidths(next);
   }, []);
 
   /** Reset one column to the fluid default (double-click / Enter). */
   const resetColumn = useCallback((ci: number): void => {
-    setColWidths((prev) => {
-      if (!(ci in prev)) return prev;
-      const next = { ...prev };
-      delete next[ci];
-      return next;
-    });
-    widthsDirty.current = true;
+    if (!(ci in widthsRef.current)) return;
+    const next = { ...widthsRef.current };
+    delete next[ci];
+    widthsRef.current = next;
+    editedScopes.current.add(widthScope);
+    saveColWidths(widthScope, next);
+    setColWidths(next);
   }, []);
 
   // --- edit lifecycle --------------------------------------------------------------

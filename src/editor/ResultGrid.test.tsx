@@ -270,12 +270,15 @@ function dragHandle(handle: HTMLElement, dx: number): void {
 }
 
 describe("column resize handles (I-1)", () => {
+  // These five race full-suite CPU contention (style commits + the
+  // localStorage width effects); their 10s waitFor budgets need per-test
+  // timeouts above vitest's 5s default.
   it("renders one resize handle per header cell", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"]]));
     const view = render(<ResultGrid resultId="r1" />);
     await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
     expect(view.container.querySelectorAll(".nv-col-resizer")).toHaveLength(2);
-  });
+  }, 20000);
 
   it("dragging a handle fixes that column's width and persists it", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"]]));
@@ -283,9 +286,9 @@ describe("column resize handles (I-1)", () => {
     await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
     const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
     dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 60);
-    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("60px"));
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("60px"), { timeout: 10000 });
     expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 });
-  });
+  }, 20000);
 
   it("double-click resets the column to the fluid default", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"]]));
@@ -296,32 +299,36 @@ describe("column resize handles (I-1)", () => {
     dragHandle(handle, 50);
     // Generous timeouts: under full-suite parallel load, React style
     // application can outrun the default 1s waitFor (audit #14 follow-up).
-    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"), { timeout: 4000 });
+    await waitFor(() => expect(header.style.gridTemplateColumns).toContain("50px"), { timeout: 10000 });
     fireEvent.doubleClick(handle);
-    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"), { timeout: 4000 });
+    await waitFor(() => expect(header.style.gridTemplateColumns).not.toContain("50px"), { timeout: 10000 });
     expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({});
-  });
+  }, 20000);
 
   it("a rerun with the same columns inherits persisted widths", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"]]));
     const first = render(<ResultGrid resultId="r1" />);
     await waitFor(() => expect(first.container.querySelector(".nv-grid-header")).not.toBeNull());
     dragHandle(first.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 80);
-    await waitFor(() =>
-      expect((first.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
-        "80px",
-      ),
+    await waitFor(
+      () =>
+        expect((first.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+          "80px",
+        ),
+      { timeout: 10000 },
     );
     cleanup();
     const second = render(<ResultGrid resultId="r2" />);
     await waitFor(() => expect(second.container.querySelector(".nv-grid-header")).not.toBeNull());
     // Widths load from storage in an effect after first paint — poll for them.
-    await waitFor(() =>
-      expect((second.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
-        "80px",
-      ),
+    await waitFor(
+      () =>
+        expect((second.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+          "80px",
+        ),
+      { timeout: 10000 },
     );
-  });
+  }, 20000);
 
   it("corrupted persisted widths degrade to fluid defaults", async () => {
     localStorage.setItem(WIDTH_KEY, "[not-an-object]");
@@ -331,7 +338,7 @@ describe("column resize handles (I-1)", () => {
     expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toBe(
       "minmax(120px, 1fr) minmax(120px, 1fr)",
     );
-  });
+  }, 20000);
 });
 // --- I-3: row context menu (copy as SQL / CSV) ---------------------------------
 

@@ -90,3 +90,16 @@ if (typeof window !== "undefined" && typeof window.ResizeObserver === "undefined
   }
   window.ResizeObserver = ResizeObserverShim as unknown as typeof ResizeObserver;
 }
+
+// Audit #14 follow-up: RTL's asyncUtilTimeout (default 1000ms) starves under
+// the full suite's parallel CPU load — React commits drift past the deadline
+// and healthy assertions flake in whichever file happens to be slowest that
+// run (observed rotating across ResultGrid/DiagramPanel/NodeDetail/History).
+// Give every waitFor/findBy a 5s budget; tests that need more set their own.
+// This MUST stay a dynamic import: a static one hoists above the shims and
+// react-dom would feature-detect AnimationEvent before the shim installs it
+// (see the header note).
+const { configure } = await import("@testing-library/react");
+configure({ asyncUtilTimeout: 5000 });
+
+export {};

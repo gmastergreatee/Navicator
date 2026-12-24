@@ -136,36 +136,47 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const columnScope =
     cache === null ? "" : `res:${cache.columns.map((c) => c.name).join("\u0001")}`;
   const [colWidths, setColWidths] = useState<ColWidths>({});
-  const widthsDirty = useRef(false);
+  // Latest widths, updated synchronously by the resize/reset handlers — the
+  // save happens IN the handler, so no effect ordering can interleave a stale
+  // width (audit #14 follow-up: under full-suite load a deferred scope-load
+  // effect used to consume the dirty flag with the pre-drag width, and the
+  // drag's own commit was then skipped — the width never persisted).
+  const widthsRef = useRef<ColWidths>({});
+  // Scopes the user has edited since mount; the scope-load effect yields to
+  // them so a deferred load cannot stomp a pending edit.
+  const editedScopes = useRef<Set<string>>(new Set());
+  const scopeRef = useRef("");
+  scopeRef.current = columnScope;
+
   useEffect(() => {
-    setColWidths(loadColWidths(columnScope));
-    widthsDirty.current = false;
+    if (columnScope === "" || editedScopes.current.has(columnScope)) return;
+    const loaded = loadColWidths(columnScope);
+    widthsRef.current = loaded;
+    setColWidths(loaded);
   }, [columnScope]);
-  useEffect(() => {
-    if (!widthsDirty.current || columnScope === "") return;
-    saveColWidths(columnScope, colWidths);
-  }, [colWidths, columnScope]);
 
   /** Drag-resize one column (cumulative delta from pointer-down; the first
    *  delta anchors on the persisted or measured current width). */
   const resizeColumn = useCallback((ci: number, deltaPx: number, measuredPx: number): void => {
-    setColWidths((prev) => {
-      const base = prev[ci] ?? measuredPx;
-      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
-      return { ...prev, [ci]: w };
-    });
-    widthsDirty.current = true;
+    const prev = widthsRef.current;
+    const base = prev[ci] ?? measuredPx;
+    const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, base + deltaPx));
+    const next = { ...prev, [ci]: w };
+    widthsRef.current = next;
+    editedScopes.current.add(scopeRef.current);
+    saveColWidths(scopeRef.current, next);
+    setColWidths(next);
   }, []);
 
   /** Reset one column to the fluid default (double-click / Enter). */
   const resetColumn = useCallback((ci: number): void => {
-    setColWidths((prev) => {
-      if (!(ci in prev)) return prev;
-      const next = { ...prev };
-      delete next[ci];
-      return next;
-    });
-    widthsDirty.current = true;
+    if (!(ci in widthsRef.current)) return;
+    const next = { ...widthsRef.current };
+    delete next[ci];
+    widthsRef.current = next;
+    editedScopes.current.add(scopeRef.current);
+    saveColWidths(scopeRef.current, next);
+    setColWidths(next);
   }, []);
 
   /** Fetch every missing PAGE_SIZE window covering [start, end). */
