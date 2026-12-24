@@ -43,7 +43,14 @@ function page(rows: unknown[][], totalRows = rows.length): ResultPage {
   return { columns: COLS, rows, offset: 0, limit: PAGE_SIZE, total_rows: totalRows };
 }
 
-const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+/** Let pending promise chains + React effects settle. A single setTimeout(0)
+ *  was flaky (audit #13): React 19 batching can need more than one drain. */
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) {
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+};
 
 beforeEach(() => {
   queryPageMock.mockReset();
@@ -120,7 +127,9 @@ describe("ResultGrid rendering", () => {
     expect(view.container.textContent).toContain(t.editor.loadingResults);
 
     await waitFor(() => expect(queryPageMock).toHaveBeenCalledWith("r1", 0, PAGE_SIZE));
-    await flush();
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
 
     const ths = view.container.querySelectorAll(".nv-grid-th");
     expect(ths).toHaveLength(2);
@@ -185,7 +194,9 @@ describe("ResultGrid rendering", () => {
     queryPageMock.mockResolvedValue(page([[1, "a"]]));
     const view = render(<ResultGrid resultId="r1" />);
     await waitFor(() => expect(queryPageMock).toHaveBeenCalledWith("r1", 0, PAGE_SIZE));
-    await flush();
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(1),
+    );
 
     queryPageMock.mockClear();
     view.rerender(<ResultGrid resultId="r2" />);
@@ -228,7 +239,9 @@ describe("ResultGrid paging", () => {
     const scroller = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
     scroller.scrollTop = 600 * ROW_HEIGHT; // rows in the pending page-500 window
     fireEvent.scroll(scroller);
-    await flush();
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-td").length).toBeGreaterThan(0),
+    );
 
     // Rows are windowed but their data has not arrived: empty cells only.
     expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
@@ -239,8 +252,7 @@ describe("ResultGrid paging", () => {
     // Resolving the window fills real values in.
     const full = Array.from({ length: PAGE_SIZE }, (_, i) => [PAGE_SIZE + i, `row${PAGE_SIZE + i}`]);
     resolveSecond(page(full, 1000));
-    await flush();
-    expect(view.container.textContent).toContain("row600");
+    await waitFor(() => expect(view.container.textContent).toContain("row600"));
     expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
   });
 });
