@@ -4,10 +4,18 @@
  * without `navigator.clipboard` (older webviews, jsdom tests). Never throws.
  */
 
+/** Read timeout (ms). A pending permission prompt must not block the caller
+ * forever — after this window readText resolves null (observed hanging in
+ * CDP-driven tests when the webview never answers the prompt). */
+export const READ_TIMEOUT_MS = 2000;
+
 export async function readText(): Promise<string | null> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
-      return await navigator.clipboard.readText();
+      return await Promise.race([
+        navigator.clipboard.readText(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), READ_TIMEOUT_MS)),
+      ]);
     }
   } catch {
     // Denied or unsupported — nothing readable; the caller no-ops.

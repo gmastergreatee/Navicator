@@ -8,13 +8,13 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyText } from "./clipboard";
+import { copyText, readText, READ_TIMEOUT_MS } from "./clipboard";
 
 /** Replace navigator.clipboard with a stub (or remove it entirely). */
-function setClipboard(writeText: ((text: string) => Promise<void>) | undefined): void {
+function setClipboard(stub: { writeText?: (text: string) => Promise<void>; readText?: () => Promise<string> } | undefined): void {
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
-    value: writeText === undefined ? undefined : { writeText },
+    value: stub,
   });
 }
 
@@ -35,7 +35,7 @@ describe("copyText", () => {
 
   it("uses the Clipboard API when it is available", async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
-    setClipboard(writeText);
+    setClipboard({ writeText });
     setExecCommand(() => {
       throw new Error("execCommand must not be reached");
     });
@@ -45,8 +45,10 @@ describe("copyText", () => {
   });
 
   it("falls back to execCommand when the Clipboard API rejects", async () => {
-    setClipboard(async () => {
-      throw new Error("denied");
+    setClipboard({
+      writeText: async () => {
+        throw new Error("denied");
+      },
     });
     const exec = vi.fn(() => true);
     setExecCommand(exec);
@@ -92,7 +94,7 @@ describe("copyText", () => {
 
   it("handles the empty string without special-casing it", async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
-    setClipboard(writeText);
+    setClipboard({ writeText });
 
     expect(await copyText("")).toBe(true);
     expect(writeText).toHaveBeenCalledWith("");
@@ -106,5 +108,46 @@ describe("copyText", () => {
     expect(await copyText("")).toBe(true);
     expect(exec).toHaveBeenCalledWith("copy");
     expect(document.body.querySelectorAll("textarea")).toHaveLength(0);
+  });
+});
+
+describe("readText", () => {
+  afterEach(() => {
+    setClipboard(undefined);
+    vi.useRealTimers();
+  });
+
+  it("returns the clipboard text when the API resolves", async () => {
+    const readText = vi.fn(async () => "pasted");
+    setClipboard({ readText });
+
+    expect(await readText()).toBe("pasted");
+  });
+
+  it("resolves null when the read hangs past the timeout", async () => {
+    // A pending permission prompt never settles; the race timer must win.
+    vi.useFakeTimers();
+    const read = vi.fn(() => new Promise<string>(() => undefined));
+    setClipboard({ readText: read });
+
+    const pending = readText();
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    expect(await pending).toBeNull();
+  });
+
+  it("resolves null when the read rejects", async () => {
+    setClipboard({
+      readText: async () => {
+        throw new Error("denied");
+      },
+    });
+
+    expect(await readText()).toBeNull();
+  });
+
+  it("resolves null when navigator.clipboard is absent", async () => {
+    setClipboard(undefined);
+
+    expect(await readText()).toBeNull();
   });
 });
