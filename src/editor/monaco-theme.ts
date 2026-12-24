@@ -53,7 +53,11 @@ export interface MonacoThemeHost {
 }
 
 function readOrFallback(readVar: (name: string) => string | null, name: string): string {
-  return readVar(name) ?? FALLBACKS[name] ?? "#808080";
+  // Empty/whitespace-only values count as missing (an injected reader may
+  // return "" where domTokenReader returns null).
+  const value = readVar(name);
+  if (value !== null && value.trim().length > 0) return value.trim();
+  return FALLBACKS[name] ?? "#808080";
 }
 
 /** Build the theme data. `dark` picks the inherited base theme; every color

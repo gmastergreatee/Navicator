@@ -69,6 +69,14 @@ describe("signatureAt — pure detection", () => {
     expect(sig?.activeParameter).toBe(1);
   });
 
+  it("commas inside closed nested parens do not inflate the count", () => {
+    // STUFF takes 4 parameters. The comma inside G(a, b) sits at depth 1;
+    // only the two real separators count -> caret is on parameter 2.
+    const sig = signatureAt("STUFF(G(a, b), c, ");
+    expect(sig?.label).toContain("STUFF");
+    expect(sig?.activeParameter).toBe(2);
+  });
+
   it("an unknown innermost call yields null — no fallback to the outer one", () => {
     // Documented v1 limit: detection stops at the innermost enclosing paren.
     expect(signatureAt("SELECT ABS(MY_FUNC(x")).toBeNull();

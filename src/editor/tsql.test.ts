@@ -141,6 +141,7 @@ describe("monarch structure", () => {
     expect(firstRootRule("@param")?.[1]).toBe("variable.predefined");
     expect(firstRootRule("#tmp")?.[1]).toBe("variable.name");
     expect(firstRootRule("##glob")?.[1]).toBe("variable.name");
+    expect(firstRootRule("#1")?.[1]).toBe("variable.name");
   });
 
   it("hex numbers win over the int rule (0xFF must not split at the 0)", () => {
@@ -148,6 +149,9 @@ describe("monarch structure", () => {
     expect(firstRootRule("1.5e3")?.[1]).toBe("number.number.float");
     expect(firstRootRule(".5")?.[1]).toBe("number.number.float");
     expect(firstRootRule("42")?.[1]).toBe("number.number.int");
+    // Exponent-only floats must not split into int + identifier.
+    expect(firstRootRule("1e5")?.[1]).toBe("number.number.float");
+    expect(firstRootRule("2E-3")?.[1]).toBe("number.number.float");
   });
 
   it("the identifier rule checks functions before types before keywords", () => {

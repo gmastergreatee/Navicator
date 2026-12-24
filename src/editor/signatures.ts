@@ -99,9 +99,16 @@ export function signatureAt(textBeforeCursor: string): SignatureInfo | null {
         const name = text.slice(j + 1, end).toUpperCase();
         const sig = SIGNATURES[name];
         if (sig === undefined) return null;
+        // Commas at depth 0 only: commas inside nested parens/brackets belong
+        // to the inner call, not to this signature's parameter list
+        // (`STUFF(G(a, b), c, ` -> parameter 2, not 3).
         let commas = 0;
+        let depth = 0;
         for (let k = i + 1; k < text.length; k += 1) {
-          if (text[k] === ",") commas += 1;
+          const c = text[k];
+          if (c === "(" || c === "[") depth += 1;
+          else if (c === ")" || c === "]") depth -= 1;
+          else if (c === "," && depth === 0) commas += 1;
         }
         const activeParameter = Math.min(commas, Math.max(sig.parameters.length - 1, 0));
         return { label: sig.label, parameters: [...sig.parameters], activeParameter };

@@ -91,6 +91,22 @@ describe("buildMonacoTheme", () => {
     expect(theme.rules.find((r) => r.token === "keyword")?.foreground).toBe("#111111");
     expect(theme.colors["editor.background"]).toMatch(/^#[0-9a-f]{6}$/i);
   });
+
+  it("empty and whitespace-only values fall back like missing ones", () => {
+    // An injected reader may hand back "" / "   " where domTokenReader
+    // returns null — both must take the deterministic fallback.
+    const blank = (name: string): string | null =>
+      name === "--nv-syntax-keyword" ? "" : name === "--nv-editor-bg" ? "   " : null;
+    const theme = buildMonacoTheme(blank, true);
+    expect(theme.rules.find((r) => r.token === "keyword")?.foreground).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme.colors["editor.background"]).toMatch(/^#[0-9a-f]{6}$/i);
+    // Surrounding whitespace is trimmed off real values.
+    const padded = (name: string): string | null =>
+      name === "--nv-syntax-keyword" ? " #222222 " : null;
+    expect(
+      buildMonacoTheme(padded, true).rules.find((r) => r.token === "keyword")?.foreground,
+    ).toBe("#222222");
+  });
 });
 
 describe("syncMonacoTheme", () => {

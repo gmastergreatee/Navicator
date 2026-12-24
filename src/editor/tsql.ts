@@ -99,11 +99,14 @@ export function tsqlLanguage(): languages.IMonarchLanguage {
         [/\b(?:sys|information_schema)\.\w+/, "support.type"],
         // System variables (@@VERSION) and user variables (@param).
         [/@@?\w+/, "variable.predefined"],
-        // Temp tables (#t, ##t).
-        [/##?[a-z_]\w*/, "variable.name"],
-        // Numbers: hex first (else 0xFF splits at the 0), then floats.
+        // Temp tables (#t, ##t, #1 — digits are valid first characters).
+        [/##?\w+/, "variable.name"],
+        // Numbers: hex first (else 0xFF splits at the 0), dotted floats, then
+        // exponent-only floats (1e5 — else it splits into int + identifier),
+        // then plain ints.
         [/0[xX][0-9a-fA-F]+/, "number.number.hex"],
         [/\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?/, "number.number.float"],
+        [/\d+[eE][+-]?\d+/, "number.number.float"],
         [/\d+/, "number.number.int"],
         // Identifiers vs keywords/types/functions — functions FIRST so a word
         // that is both (CONVERT, COALESCE, NULLIF) never double-lists.
