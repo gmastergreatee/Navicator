@@ -66,7 +66,7 @@ have an explicit decision about it.
 | Query builder (visual drag-and-drop) | ❌ | High effort, low daily value for us |
 | Code snippets | ✅ v1 | Local library, user-editable |
 | Query history | ✅ v1 | Stored locally, searchable; plus a live query log of every statement Navicator sends, with capped result snapshots (beyond Navicat) |
-| Formatting SQL | 🔜 v1.x | `sqlformat-rs` or similar |
+| Formatting SQL | ✅ v1 | `sql-formatter` T-SQL dialect; Format selection / Format document |
 | Auto-reconnect / session keepalive | ✅ v1 | Simple retry with user consent |
 
 ## 4. Data manipulation
@@ -189,6 +189,20 @@ have an explicit decision about it.
 | Portable mode (no install) | 🔜 v1.x | Zip distribution |
 | Auto-update | 🔜 v1.x | Tauri updater |
 | Telemetry | ❌ | Privacy-first; none at all in v1 |
+
+## 16. SSMS parity addendum
+
+Beyond the Navicat-shaped scope above, we track a short list of SSMS muscle-memory
+features. Dispositions below are decided; anything not listed here is out of scope.
+
+| SSMS feature | Disposition | Notes |
+|---|---|---|
+| F5 = Execute (alias of Execute / Ctrl+Enter) | ✅ v1 | Binds Monaco key code 63 (unbound by default in 0.58) to smart-run: selection → statement → caret statement |
+| Open .sql file (File > Open, Ctrl+O) | ✅ v1 | Native dialog → `read_text_file` → clean editor tab named after the file; path remembered for later saves |
+| Save active tab to .sql (File > Save, Ctrl+Shift+S) | ✅ v1 | `write_text_file` to the remembered path, else Save-As dialog; failures surface as `saveError` on the tab |
+| Execution plan visualization | 🔜 v1.x | Tracked in §3 (`SET STATISTICS XML` → render) |
+| Rename object (F2-style from the tree) | 🔜 v1.x | `sp_rename`-based; catalog browsing/DDL already shipped, rename dialog is the gap |
+| New Query / Editor with Current Connection pane | ❌ | Covered by the palette's "New query" + the connection manager |
 
 ---
 
