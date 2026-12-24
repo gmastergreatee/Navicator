@@ -22,8 +22,6 @@ export default function Welcome() {
         <p>{t.app.tagline}</p>
       </div>
 
-      {!state.loaded && <p className="nv-muted">{t.errors.loadFailed}</p>}
-
       <div className="nv-welcome-actions">
         <button className="nv-btn primary" onClick={() => openManager(null)}>
           <Icon name="plus" /> {t.connections.add}
