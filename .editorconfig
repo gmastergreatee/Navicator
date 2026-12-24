@@ -1,0 +1,22 @@
+# Audit #12: editor-agnostic formatting baseline (EditorConfig spec).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Rust tooling convention.
+[*.rs]
+indent_size = 4
+
+# Markdown: trailing double-space is a hard line break — keep it.
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows PowerShell scripts stay CRLF (matches .gitattributes).
+[*.ps1]
+end_of_line = crlf
