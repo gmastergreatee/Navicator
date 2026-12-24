@@ -68,6 +68,9 @@ screenshot in the same commit.
 | F-09 | 2026-12-23 | Updater (area 17) | Post-rebuild runtime check: Help → Check for updates now shows the native Tauri alert ("error sending request for url …/latest.json" — expected offline / feed not yet published). F-07 fix confirmed working end-to-end | — | verified |
 | F-10 | 2026-12-23 | Geometry (area 18) | Window position persists across restarts: ui_settings `window.geometry` = {x:608,y:16,w:1312,h:818}; after kill+relaunch the window restored to 608,16. Top-right first-launch default is unit-covered in geometry.rs | — | verified |
 | F-11 | 2026-12-23 | Tree/dock (areas 8/10) | Double-clicking a table opens its grid tab but does NOT switch the dock panel's active tab — when the dock shows e.g. Query History, the grid is invisible until the user manually clicks the Query Editor dock tab. Fix: `openGridTab` now calls new `dockActivateType("queryEditor")` (pure `findPanelOfType` in layout.ts) so the workspace panel is surfaced on every grid-tab open (tree dblclick, diagram dblclick, import wizard). Covering tests: layout.test findPanelOfType ×5 (composite first-segment, floating, tree-order precedence, empty/unknown), dockStore.test dockActivateType, workspace.test openGridTab ×2 (fresh + existing paths) | major | fixed + runtime verified (post-rebuild: with Query History tab active, tree dblclick on AcademicSession switched the center panel to Query Editor and opened the grid tab with columns/rows) |
+| F-12 | 2026-12-24 | Import wizard (area 11) | The Mapping step never warned about unmapped NOT NULL columns with no DEFAULT — the import only fails at the first batch with a generic engine error, forcing the user back to fix the mapping. Fix: the wizard derives `unmappedNotNull` (NOT NULL ∧ ¬identity ∧ ¬computed ∧ no DEFAULT ∧ unmapped) from the driver's column meta and renders a warning listing the columns above the first-insert preview; it clears live as the user maps them. Covering tests: ImportWizard.test ×3 (warning with identity/computed/defaulted/nullable exclusions; clears on mapping; absent engine meta → no warning) | medium | fixed (runtime verify pending rebuild) |
+| F-13 | 2026-12-24 | ER diagram (area 13) | AutoFit `fitView({ padding: 0.15 })` carried no zoom floor — a 188-table schema fits down to the store's minZoom 0.05 and every card becomes an indistinguishable blob. Fix: AutoFit clamps to `FIT_MIN_ZOOM` 0.2 (readability floor); the 0.05 store floor remains for manual zoom-out. Covering tests: DiagramPanel.test auto-fit argument assertion + store-floor regression | medium | fixed (runtime verify pending rebuild) |
+| F-14 | 2026-12-24 | Query log (area 14) | Internal `browse:` entries flood the log while the tree expands — by design: the backend `log_internal` records every catalog call; the category dropdown filters them. No code change | low | documented (by design) |
 
 ## Session log
 
@@ -113,3 +116,12 @@ screenshot in the same commit.
   snippets.png, m6-er-diagram.png, m6-diagram-to-grid.png (F-02 placeholder +
   un-truncated headers everywhere). Commits: fdf9c21, b943708, ceaf353 (+ this
   round). Push still blocked offline (retry log #10).
+- **2026-12-24** — Fresh comprehensive audit round. Backend code fixes: import
+  loop abort sentinel (usize::MAX overflow) → bool flag; geometry clamp range
+  inversion on degenerate monitor rects → origin anchor; export CSV creating
+  the file before the first page fetch → fetch first; snippet_save preserving
+  created_at. Refactors: import_execute_inner / export_result_csv (plain refs,
+  no AppHandle) + 8 new backend tests. GUI: F-12 (unmapped NOT NULL warning)
+  and F-13 (AutoFit zoom floor) fixed with covering tests; F-14 documented.
+  Gates: cargo test 303/303, clippy clean, vitest 1273/1273, tsc clean.
+  Committing locally; push queued offline.

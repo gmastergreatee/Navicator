@@ -369,6 +369,8 @@ export const en = {
     firstInsertPreview: "Preview first mapped insert",
     firstInsert: "First mapped insert",
     noMappedCells: "Map at least one column to preview an insert.",
+    unmappedNotNull:
+      "Unmapped NOT NULL column(s) — no default, rows without a value for them fail the batch:",
     back: "Back",
     next: "Next",
     cancel: "Cancel",

@@ -74,12 +74,21 @@ pub fn sanitize(saved: Option<SavedGeometry>, monitor: Rect, def_w: f64, def_h: 
         _ => (def_x, def_y, def_w, def_h),
     };
     // Clamp so at least MIN_VISIBLE px of the window stay inside the monitor.
-    let min_x = monitor.x - w + MIN_VISIBLE;
-    let max_x = monitor.x + monitor.w - MIN_VISIBLE;
-    let min_y = monitor.y - h + MIN_VISIBLE;
-    let max_y = monitor.y + monitor.h - MIN_VISIBLE;
-    x = x.clamp(min_x, max_x);
-    y = y.clamp(min_y, max_y);
+    // The range [monitor.x - w + MIN, monitor.x + monitor.w - MIN] inverts
+    // (lo > hi, which `f64::clamp` panics on) whenever monitor.w + w <
+    // 2*MIN_VISIBLE — a degenerate/zero-size monitor rect (monitor not ready
+    // yet) against any small window. Anchor the axis to the monitor origin in
+    // that case: the window hangs off the far edge, matching the
+    // top_right_default convention.
+    let clamp_axis = |v: f64, lo: f64, hi: f64, origin: f64| -> f64 {
+        if lo > hi {
+            origin
+        } else {
+            v.clamp(lo, hi)
+        }
+    };
+    x = clamp_axis(x, monitor.x - w + MIN_VISIBLE, monitor.x + monitor.w - MIN_VISIBLE, monitor.x);
+    y = clamp_axis(y, monitor.y - h + MIN_VISIBLE, monitor.y + monitor.h - MIN_VISIBLE, monitor.y);
     (x, y, w, h)
 }
 
@@ -164,5 +173,42 @@ mod tests {
         let (x, y, _, _) = sanitize(Some(g), mon, 1280.0, 800.0);
         // Contained: passes through unchanged.
         assert_eq!((x, y), (-1900.0, -150.0));
+    }
+
+    #[test]
+    fn sanitize_degenerate_monitor_anchors_to_origin_without_panicking() {
+        // Zero-size monitor rect: monitor.w + w < 2*MIN_VISIBLE inverts the
+        // clamp range on both axes; f64::clamp would panic. Both axes anchor
+        // to the monitor origin instead.
+        let mon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        let g = SavedGeometry { x: 500.0, y: 400.0, w: 100.0, h: 100.0 };
+        let (x, y, w, h) = sanitize(Some(g), mon, 1280.0, 800.0);
+        assert_eq!((w, h), (100.0, 100.0), "size is preserved");
+        assert_eq!((x, y), (mon.x, mon.y), "anchored to the monitor origin");
+    }
+
+    #[test]
+    fn sanitize_single_degenerate_axis_anchors_only_that_axis() {
+        // Zero-width monitor inverts x only; the healthy y axis passes
+        // through the ordinary clamp untouched.
+        let mon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 1000.0 };
+        let g = SavedGeometry { x: 500.0, y: 400.0, w: 100.0, h: 100.0 };
+        let (x, y, _, _) = sanitize(Some(g), mon, 1280.0, 800.0);
+        assert_eq!(x, mon.x, "inverted axis anchors to origin");
+        assert_eq!(y, 400.0, "normal axis passes through untouched");
+    }
+
+    #[test]
+    fn sanitize_oversized_window_on_normal_monitor_is_clamped_not_anchored() {
+        // The inversion needs monitor.w + w < 2*MIN_VISIBLE; a 3000px window
+        // on a 1920px monitor does NOT invert — the ordinary clamp applies
+        // (x is inside the range, so it passes through unchanged).
+        let g = SavedGeometry { x: 500.0, y: 400.0, w: 3000.0, h: 2000.0 };
+        let (x, y, w, h) = sanitize(Some(g), MON, 1280.0, 800.0);
+        assert_eq!((x, y, w, h), (500.0, 400.0, 3000.0, 2000.0));
+        // Far-off position is pulled back to the MIN_VISIBLE edge as usual.
+        let g2 = SavedGeometry { x: 5000.0, y: 0.0, w: 3000.0, h: 800.0 };
+        let (x2, _, _, _) = sanitize(Some(g2), MON, 1280.0, 800.0);
+        assert!((x2 - (MON.x + MON.w - MIN_VISIBLE)).abs() < 1e-9);
     }
 }

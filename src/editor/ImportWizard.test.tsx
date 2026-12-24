@@ -7,7 +7,9 @@
  * gate (no mapped columns -> Next disabled), execute with the mapping array,
  * progress filtered by connection id, cancel via the first event's import_id
  * (rejection = already done), report + open-table, preview/run error surfacing
- * with retry, scrim close, and unmount cancelling an in-flight import.
+ * with retry, unmapped NOT NULL warning (excludes identity/computed/defaulted,
+ * clears on mapping, silent when engine meta is absent), scrim close, and
+ * unmount cancelling an in-flight import.
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -384,6 +386,84 @@ describe("step 2: mapping", () => {
     await waitFor(() =>
       expect(overlay(view).querySelector(".import-preview-grid")).not.toBeNull(),
     );
+  });
+
+  it("warns on unmapped NOT NULL columns with no default, excluding identity/computed/defaulted", async () => {
+    // Only AttendanceID qualifies: NOT NULL, not identity, not computed, no
+    // DEFAULT, and left unmapped (auto-map only covers id/NAME headers).
+    const META_COLS = [
+      { id: "c:Id", kind: "column", label: "Id", has_children: false, meta: { type: "Int", nullable: false, identity: true, default: null } },
+      { id: "c:Name", kind: "column", label: "Name", has_children: false, meta: { type: "Nvarchar", nullable: false, identity: false, computed: false, default: "N/A" } },
+      { id: "c:Salary", kind: "column", label: "Salary", has_children: false, meta: { type: "Int", nullable: false, identity: false, computed: true, default: null } },
+      { id: "c:AttendanceID", kind: "column", label: "AttendanceID", has_children: false, meta: { type: "Int", nullable: false, identity: false, computed: false, default: null } },
+      { id: "c:Notes", kind: "column", label: "Notes", has_children: false, meta: { type: "Nvarchar", nullable: true, default: null } },
+    ];
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB];
+      if (parent === DB.id) return [SCH];
+      if (parent === SCH.id) return [TBL];
+      if (parent === TBL.id) return META_COLS;
+      return [];
+    });
+    const view = mount();
+    await toMapping(view);
+    await waitFor(() => {
+      const warn = overlay(view).querySelector('[data-testid="unmapped-notnull"]');
+      expect(warn).not.toBeNull();
+      expect(warn!.textContent).toContain(t.import.unmappedNotNull);
+      expect(warn!.textContent).toContain("AttendanceID");
+      expect(warn!.textContent).not.toContain("Id,");
+      expect(warn!.textContent).not.toContain("Salary");
+      expect(warn!.textContent).not.toContain("Notes");
+      expect(warn!.textContent).not.toContain("Name");
+    });
+  });
+
+  it("no warning when the mapping covers the NOT NULL column", async () => {
+    // CSV header "attid" does NOT case-insensitively match the table column
+    // "AttendanceID", so the auto-map leaves it unmapped and the warning shows;
+    // mapping it manually must clear the warning.
+    const META_COLS = [
+      { id: "c:id", kind: "column", label: "id", has_children: false, meta: { type: "Int", nullable: true, default: null } },
+      { id: "c:AttendanceID", kind: "column", label: "AttendanceID", has_children: false, meta: { type: "Int", nullable: false, default: null } },
+    ];
+    mocks.browseCatalog.mockImplementation(async (_id: string, parent: string) => {
+      if (parent === "") return [DB];
+      if (parent === DB.id) return [SCH];
+      if (parent === SCH.id) return [TBL];
+      if (parent === TBL.id) return META_COLS;
+      return [];
+    });
+    mocks.importPreview.mockResolvedValue({
+      delimiter: ",",
+      header: ["id", "attid"],
+      columns: [
+        { index: 0, name: "id", guess: "int" },
+        { index: 1, name: "attid", guess: "int" },
+      ],
+      rows: [[1, 7]],
+      data_rows: 1,
+    });
+    const view = mount();
+    await toMapping(view);
+    // Warning shown first (AttendanceID unmapped)...
+    await waitFor(() =>
+      expect(overlay(view).querySelector('[data-testid="unmapped-notnull"]')).not.toBeNull(),
+    );
+    // ...and gone once the user maps it.
+    const selects = [...overlay(view).querySelectorAll<HTMLSelectElement>(".import-mapping-table select")];
+    fireEvent.change(selects[1]!, { target: { value: "AttendanceID" } });
+    await waitFor(() =>
+      expect(overlay(view).querySelector('[data-testid="unmapped-notnull"]')).toBeNull(),
+    );
+  });
+
+  it("no warning when engine column meta is absent", async () => {
+    // Bare COLS (no nullable keys): unknown nullability must not warn.
+    const view = mount();
+    await toMapping(view);
+    await waitFor(() => expect(overlay(view).querySelector(".import-mapping-table")).not.toBeNull());
+    expect(overlay(view).querySelector('[data-testid="unmapped-notnull"]')).toBeNull();
   });
 });
 

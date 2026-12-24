@@ -27,6 +27,7 @@ import DiagramPanel, {
   decodeDbNodeId,
   edgeLabel,
   encodeSeg,
+  FIT_MIN_ZOOM,
   focusSubgraph,
   highlightEndpoints,
   matchesQuery,
@@ -483,7 +484,9 @@ describe("DiagramPanel", () => {
     render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
     await screen.findByText("customers");
     await waitFor(() => expect(fitView).toHaveBeenCalled());
-    expect(fitView).toHaveBeenCalledWith({ padding: 0.15 });
+    // The auto-fit carries the readability floor: a 188-table schema must not
+    // fit down to the store's 0.05 minZoom (cards become blobs).
+    expect(fitView).toHaveBeenCalledWith({ padding: 0.15, minZoom: FIT_MIN_ZOOM });
     const callsAfterLoad = fitView.mock.calls.length;
     // Search dimming keeps the node ids stable — the fit token must not change.
     fireEvent.change(screen.getByLabelText(t.diagram.search), {
@@ -492,12 +495,14 @@ describe("DiagramPanel", () => {
     expect(fitView.mock.calls.length).toBe(callsAfterLoad);
   });
 
-  it("ReactFlow gets a low minZoom so fitView can zoom out for big schemas (regression)", async () => {
+  it("ReactFlow keeps a low store minZoom for manual zoom-out (regression)", async () => {
     render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
     await screen.findByText("customers");
-    // Default minZoom 0.5 clamps the fit of a 188-table layout to a corner.
+    // The store floor stays at 0.05 so the user can always zoom out to see a
+    // 188-table layout whole; the auto-fit floor (FIT_MIN_ZOOM) is separate.
     const last = flowProps[flowProps.length - 1];
     expect(last?.minZoom).toBeLessThanOrEqual(0.1);
+    expect(last?.minZoom).toBeLessThan(FIT_MIN_ZOOM);
   });
 
   it("the Fit button re-fits the view on demand (I-7)", async () => {

@@ -425,22 +425,34 @@ pub fn result_export_csv(
     path: String,
     opts: Option<CsvOptions>,
 ) -> Result<usize, String> {
+    export_result_csv(&results, &result_id, &path, opts)
+}
+
+/// The export body, split from the command wrapper so tests can drive it with
+/// a plain `&ResultStore` (the truncate-before-validate ordering matters).
+pub fn export_result_csv(
+    results: &ResultStore,
+    result_id: &str,
+    path: &str,
+    opts: Option<CsvOptions>,
+) -> Result<usize, String> {
     let id =
-        Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+        Uuid::parse_str(result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
     let opts = opts.unwrap_or_default();
-    let file = std::fs::File::create(&path).map_err(|e| format!("cannot create '{path}': {e}"))?;
-    let mut writer = std::io::BufWriter::new(file);
 
     // Stream in chunks: each query_page clones at most CHUNK rows, writes them,
     // and the clone is dropped before the next page. Stops when a page comes
-    // back empty (offset at/after the end).
+    // back empty (offset at/after the end). The FIRST page is fetched before
+    // the target file is created: an invalid or evicted result id (the store
+    // evicts whole connections at MAX_RUNS_PER_CONNECTION) must not truncate
+    // an existing export — the error returns before the file is touched.
     const CHUNK: i64 = 20_000;
     let mut offset: i64 = 0;
     let mut written = 0usize;
+    let mut page = results.query_page(id, offset, CHUNK).map_err(crate::editor::err)?;
+    let file = std::fs::File::create(path).map_err(|e| format!("cannot create '{path}': {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
     loop {
-        let page = results
-            .query_page(id, offset, CHUNK)
-            .map_err(crate::editor::err)?;
         if page.rows.is_empty() {
             break;
         }
@@ -448,6 +460,7 @@ pub fn result_export_csv(
             .map_err(|e| format!("CSV write failed: {e}"))?;
         written += page.rows.len();
         offset += page.rows.len() as i64;
+        page = results.query_page(id, offset, CHUNK).map_err(crate::editor::err)?;
     }
 
     writer
@@ -555,6 +568,42 @@ pub async fn import_execute(
     opts: Option<ImportOptions>,
     mapping: Vec<ImportColumnMap>,
 ) -> Result<ImportReport, String> {
+    import_execute_inner(
+        &storage,
+        &registry,
+        &pool,
+        &runs,
+        &id,
+        &node,
+        &path,
+        opts,
+        mapping,
+        &|progress: &ImportProgress| {
+            let _ = app.emit("import-progress", progress);
+        },
+    )
+    .await
+}
+
+/// The import body, split from the command wrapper so tests can drive it with
+/// plain references and a recording progress closure (no AppHandle required).
+// The allow is a macro false positive: the `aborted` write happens inside the
+// flush_batch expansion and the read inside another expansion, which the
+// unused-assignment pass cannot connect.
+#[allow(unused_assignments)]
+#[allow(clippy::too_many_arguments)]
+async fn import_execute_inner(
+    storage: &Storage,
+    registry: &DriverRegistry,
+    pool: &SessionPool,
+    runs: &RunRegistry,
+    id: &str,
+    node: &str,
+    path: &str,
+    opts: Option<ImportOptions>,
+    mapping: Vec<ImportColumnMap>,
+    on_progress: &(dyn Fn(&ImportProgress) + Send + Sync),
+) -> Result<ImportReport, String> {
     let opts = opts.unwrap_or_default();
     if mapping.is_empty() {
         return Err("no columns mapped — nothing to import".into());
@@ -570,17 +619,17 @@ pub async fn import_execute(
     }
     let mapped_cols = target_by_index.iter().filter(|c| c.is_some()).count();
 
-    let config = storage.connection_config(&id).map_err(err)?;
+    let config = storage.connection_config(id).map_err(err)?;
     config.validate().map_err(|errs| errs.join("; "))?;
     let driver = registry
         .get(config.engine())
         .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
     let session = pool
-        .open(driver, &id, &config)
+        .open(driver, id, &config)
         .await
         .map_err(crate::editor::err)?;
 
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
     let text = decode_input(&bytes, opts.encoding);
     let quote = opts.quote.chars().next().unwrap_or('"');
     let delim = match opts.delimiter.as_deref().and_then(|d| d.chars().next()) {
@@ -609,6 +658,12 @@ pub async fn import_execute(
     let mut chunk: Vec<GridChange> = Vec::new();
     let mut batch = 0usize;
     let mut done = 0usize;
+    // Set when the engine times out: the session is desynced, so the run ends
+    // after the current batch. A bool instead of a numeric sentinel — an
+    // earlier `usize::MAX` marker overflowed on the unconditional `batch += 1`
+    // that follows every flush (debug panic, release wrap-around defeating the
+    // loop guard and letting batches stream through the closed session).
+    let mut aborted = false;
 
     // One batch: grid_save in its own transaction; fold the outcome into the
     // report. A Timeout discards the pooled session (M0 policy) and ends the
@@ -618,7 +673,7 @@ pub async fn import_execute(
             if !chunk.is_empty() {
                 let rows_in_batch = chunk.len();
                 let changes = std::mem::take(&mut chunk);
-                match session.grid_save(NodeId::new(node.clone()), changes, false).await {
+                match session.grid_save(NodeId::new(node.to_owned()), changes, false).await {
                     Ok(res) if res.committed => {
                         report.inserted += rows_in_batch;
                         report.batches_committed += 1;
@@ -637,29 +692,27 @@ pub async fn import_execute(
                         push_error(&mut report, &crate::editor::err(e));
                         if timed_out {
                             pool.close(&id).await;
-                            batch = usize::MAX; // sentinel: abort the loop
+                            aborted = true;
+                            report.cancelled = true;
                         }
                     }
                 }
                 chunk.clear();
                 batch += 1;
                 done += rows_in_batch;
-                let _ = app.emit(
-                    "import-progress",
-                    &ImportProgress {
-                        import_id,
-                        connection_id: id.clone(),
-                        rows_done: done,
-                        total_rows,
-                        batch: batch - 1,
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                        eta_ms: eta_ms(
-                            done,
-                            total_rows.saturating_sub(done),
-                            started.elapsed().as_millis() as u64,
-                        ),
-                    },
-                );
+                on_progress(&ImportProgress {
+                    import_id,
+                    connection_id: id.to_owned(),
+                    rows_done: done,
+                    total_rows,
+                    batch: batch - 1,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    eta_ms: eta_ms(
+                        done,
+                        total_rows.saturating_sub(done),
+                        started.elapsed().as_millis() as u64,
+                    ),
+                });
             }
         };
     }
@@ -667,7 +720,7 @@ pub async fn import_execute(
     for record in
         crate::editor::importcsv::records_iter(&text, delim, quote).skip(opts.header_rows as usize)
     {
-        if batch == usize::MAX || *cancel_rx.borrow() {
+        if aborted || *cancel_rx.borrow() {
             report.cancelled = true;
             break;
         }
@@ -692,7 +745,7 @@ pub async fn import_execute(
             }
         }
     }
-    if batch != usize::MAX {
+    if !aborted {
         flush_batch!();
     }
 
@@ -1054,6 +1107,7 @@ pub fn snippets_import(storage: State<'_, Storage>, path: String) -> Result<u64,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::{MssqlTls, RowSet, Transport};
     use crate::editor::runner::BatchOutcome;
     use serde_json::json;
     use std::path::PathBuf;
@@ -1249,5 +1303,282 @@ mod tests {
         let obj = dir.0.join("obj.json");
         std::fs::write(&obj, r#"{"title":"x"}"#).expect("write");
         assert!(import_snippets_from(&storage, obj.to_str().expect("path")).is_err());
+    }
+
+    // ------------------------------------------------------------------
+    // result_export_csv — validate-before-truncate ordering
+    // ------------------------------------------------------------------
+
+    fn rowset(values: &[&str]) -> RowSet {
+        RowSet {
+            columns: vec![crate::driver::ColumnMeta {
+                name: "c".into(),
+                type_tag: "Intn".into(),
+            }],
+            rows: values
+                .iter()
+                .map(|v| vec![serde_json::Value::from(*v)])
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn export_csv_unknown_result_id_leaves_existing_file_untouched() {
+        let dir = TempDir::new("export-unknown");
+        let store = ResultStore::new();
+        let path = dir.0.join("out.csv");
+        std::fs::write(&path, b"OLD CONTENT").expect("seed file");
+        let p = path.to_str().expect("path");
+
+        // Well-formed uuid, not in the store (query_page errors).
+        let err = export_result_csv(&store, "00000000-0000-0000-0000-000000000001", p, None)
+            .expect_err("unknown id must fail");
+        assert!(err.contains("no result set"), "driver error surfaces: {err}");
+        assert_eq!(std::fs::read(&path).expect("read"), b"OLD CONTENT");
+
+        // Malformed id fails the same way, file untouched.
+        assert!(export_result_csv(&store, "not-a-uuid", p, None).is_err());
+        assert_eq!(std::fs::read(&path).expect("read"), b"OLD CONTENT");
+    }
+
+    #[test]
+    fn export_csv_writes_every_row_for_a_stored_result() {
+        let dir = TempDir::new("export-known");
+        let store = ResultStore::new();
+        let ids = store.insert_run(
+            "conn",
+            Uuid::new_v4(),
+            vec![rowset(&["1", "2", "3"])],
+        );
+        let path = dir.0.join("out.csv");
+        let p = path.to_str().expect("path");
+        assert_eq!(export_result_csv(&store, &ids[0].to_string(), p, None).expect("export"), 3);
+        let text = std::fs::read_to_string(path).expect("read");
+        assert!(text.lines().next() == Some("c"), "header written first: {text}");
+        for v in ["1", "2", "3"] {
+            assert!(text.contains(v), "row {v} missing: {text}");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // import_execute — timeout aborts the run (no batch streaming)
+    // ------------------------------------------------------------------
+
+    /// Driver/session stub for import tests: `grid_save` answers from a
+    /// script (`fail_n` first calls fail with `err`, everything after
+    /// succeeds committed), so the abort/skip paths are driven offline.
+    /// Driver/session stub for import tests: `grid_save` answers from a
+    /// script (`fail_n` first calls fail with `err`, everything after
+    /// succeeds committed), so the abort/skip paths are driven offline.
+    struct ImportStub {
+        fail_n: std::sync::atomic::AtomicU32,
+        err: DriverError,
+        calls: std::sync::atomic::AtomicU32,
+    }
+
+    impl Clone for ImportStub {
+        fn clone(&self) -> Self {
+            Self {
+                fail_n: std::sync::atomic::AtomicU32::new(self.fail_n.load(Ordering::SeqCst)),
+                err: self.err.clone(),
+                calls: std::sync::atomic::AtomicU32::new(self.calls.load(Ordering::SeqCst)),
+            }
+        }
+    }
+
+    impl ImportStub {
+        fn new(fail_n: u32, err: DriverError) -> Self {
+            Self {
+                fail_n: std::sync::atomic::AtomicU32::new(fail_n),
+                err,
+                calls: std::sync::atomic::AtomicU32::new(0),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::driver::Session for ImportStub {
+        async fn query(&self, _q: &QueryRequest) -> crate::driver::DriverResult<Vec<RowSet>> {
+            Ok(Vec::new())
+        }
+        async fn browse(
+            &self,
+            _parent: NodeId,
+            _opts: &BrowseOptions,
+        ) -> crate::driver::DriverResult<Vec<TreeNode>> {
+            Ok(Vec::new())
+        }
+        async fn ddl(&self, _node: NodeId) -> crate::driver::DriverResult<String> {
+            Ok(String::new())
+        }
+        async fn completion_context(
+            &self,
+            _database: Option<&str>,
+        ) -> crate::driver::DriverResult<Vec<CompletionItem>> {
+            Ok(Vec::new())
+        }
+        async fn grid_save(
+            &self,
+            _node: NodeId,
+            _changes: Vec<GridChange>,
+            _force: bool,
+        ) -> crate::driver::DriverResult<GridSaveResult> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n < self.fail_n.load(Ordering::SeqCst) {
+                Err(match &self.err {
+                    DriverError::Timeout { secs } => DriverError::Timeout { secs: *secs },
+                    other => DriverError::Config(other.to_string()),
+                })
+            } else {
+                Ok(GridSaveResult {
+                    committed: true,
+                    conflict_indices: Vec::new(),
+                    inserted_ids: Vec::new(),
+                })
+            }
+        }
+        async fn close(&self) -> crate::driver::DriverResult<()> {
+            Ok(())
+        }
+    }
+
+    struct ImportDriver {
+        session: ImportStub,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::driver::Driver for ImportDriver {
+        fn id(&self) -> &'static str {
+            "mssql"
+        }
+        fn display_name(&self) -> &'static str {
+            "Stub"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                sql_editor: true,
+                catalog_browser: true,
+                crud_grid: true,
+                er_diagrams: true,
+                transactions: true,
+                bulk_import: true,
+                batch_execution: true,
+            }
+        }
+        async fn connect(&self, _cfg: &ConnectionConfig) -> crate::driver::DriverResult<Box<dyn crate::driver::Session>> {
+            Ok(Box::new(self.session.clone()))
+        }
+    }
+
+    fn timeout_cfg() -> ConnectionConfig {
+        ConnectionConfig::Mssql {
+            version: crate::driver::CONFIG_SCHEMA_VERSION,
+            host: "localhost".into(),
+            port: Some(1433),
+            instance: None,
+            database: None,
+            auth: MssqlAuth::Windows,
+            tls: MssqlTls::default(),
+            transport: Transport::Tcp,
+            query_timeout_secs: None,
+            application_name: "navicator-test".into(),
+        }
+    }
+
+    /// One import scenario end-to-end against the stub, returns the report.
+    async fn run_import(
+        stub: ImportStub,
+        rows: usize,
+        batch_size: usize,
+    ) -> (ImportReport, SessionPool, Vec<ImportProgress>) {
+        let dir = TempDir::new("import-run");
+        let storage = Storage::open(&dir.0).expect("open");
+        storage
+            .save_connection(&SaveConnectionRequest {
+                id: Some("imp".into()),
+                name: "Stub".into(),
+                config: timeout_cfg(),
+                password: None,
+                color: None,
+                note: None,
+            })
+            .expect("save conn");
+
+        // header + rows
+        let mut csv = String::from("c\n");
+        for i in 0..rows {
+            csv.push_str(&format!("{i}\n"));
+        }
+        let path = dir.0.join("in.csv");
+        std::fs::write(&path, csv).expect("write csv");
+
+        let mut registry = DriverRegistry::new();
+        registry.register(Box::new(ImportDriver { session: stub }));
+        let pool = SessionPool::new();
+        let runs = RunRegistry::new();
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let p2 = progress.clone();
+        let report = import_execute_inner(
+            &storage,
+            &registry,
+            &pool,
+            &runs,
+            "imp",
+            "dbo.tbl",
+            path.to_str().expect("path"),
+            Some(ImportOptions {
+                batch_size,
+                rollback_on_error: false,
+                ..ImportOptions::default()
+            }),
+            vec![ImportColumnMap {
+                csv_index: 0,
+                column: "c".into(),
+            }],
+            &|pr| p2.lock().unwrap().push(pr.clone()),
+        )
+        .await
+        .expect("import ok");
+        (report, pool, progress.lock().unwrap().clone())
+    }
+
+    #[tokio::test]
+    async fn import_timeout_aborts_run_and_closes_session() {
+        // 10 rows, batch_size 2 -> first batch times out: the run must end
+        // with ONE failed batch, cancelled=true, and the pooled session gone
+        // (a sentinel bug streamed every batch through the closed session).
+        let (report, pool, progress) = run_import(
+            ImportStub::new(u32::MAX, DriverError::Timeout { secs: 1 }),
+            10,
+            2,
+        )
+        .await;
+        assert!(report.cancelled, "timeout marks the run cancelled");
+        assert_eq!(report.batches_failed, 1, "exactly one batch attempted");
+        assert_eq!(report.batches_committed, 0);
+        assert_eq!(report.inserted, 0);
+        assert_eq!(report.failed, 2, "the in-flight batch counts as failed");
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(progress.len(), 1, "one progress event, then silence");
+        assert!(!pool.contains("imp"), "desynced session discarded");
+    }
+
+    #[tokio::test]
+    async fn import_skipped_batch_continues_when_rollback_is_off() {
+        // First batch fails with a non-timeout error; rollback_on_error=false
+        // must skip it and stream the remaining batches to completion.
+        let (report, pool, progress) = run_import(
+            ImportStub::new(1, DriverError::Config("boom".into())),
+            6,
+            2,
+        )
+        .await;
+        assert!(!report.cancelled);
+        assert_eq!(report.batches_failed, 1);
+        assert_eq!(report.batches_committed, 2);
+        assert_eq!(report.inserted, 4);
+        assert_eq!(report.failed, 2);
+        assert_eq!(progress.len(), 3, "all three batches report progress");
+        assert!(pool.contains("imp"), "non-timeout error keeps the session");
     }
 }

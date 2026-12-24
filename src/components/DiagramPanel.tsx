@@ -217,6 +217,14 @@ function TableCardNode({ data }: NodeProps) {
  *  every render — identity must be stable). */
 const nodeTypes = { tableCard: TableCardNode };
 
+/** Zoom floor for auto-fits. React Flow's fitView clamps the computed zoom
+ *  into [minZoom, maxZoom]; without an explicit floor a 188-table schema fits
+ *  down to the store's 0.05 and every card becomes an indistinguishable blob.
+ *  Clipping huge schemas at a readable floor beats an illegible full view —
+ *  the user can still zoom out manually to 0.05. Exported for the contract
+ *  test. */
+export const FIT_MIN_ZOOM = 0.2;
+
 /** Fits the viewport whenever the node set changes. The `fitView` prop only
  *  runs once at mount — before the async graph command resolves — and ELK
  *  coordinates sit far from the origin, so without this the canvas shows an
@@ -225,7 +233,7 @@ const nodeTypes = { tableCard: TableCardNode };
 function AutoFit({ token }: { token: string }) {
   const { fitView } = useReactFlow();
   useEffect(() => {
-    void fitView({ padding: 0.15 });
+    void fitView({ padding: 0.15, minZoom: FIT_MIN_ZOOM });
   }, [token, fitView]);
   return null;
 }
@@ -591,7 +599,9 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
           nodeTypes={nodeTypes}
           fitView
           /* 188-table schemas lay out thousands of px wide; the default
-             minZoom 0.5 clamps fitView and shows only a corner of the graph. */
+             minZoom 0.5 clamps fitView and shows only a corner of the graph.
+             0.05 is the manual zoom-out floor — the auto-fit carries its own
+             readability floor (FIT_MIN_ZOOM, see AutoFit). */
           minZoom={0.05}
           proOptions={{ hideAttribution: true }}
           nodesConnectable={false}

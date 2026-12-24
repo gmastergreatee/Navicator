@@ -49,6 +49,12 @@ type Step = "file" | "mapping" | "run";
 interface TableColumn {
   name: string;
   type: string;
+  /** `false` only when the engine reported NOT NULL; `true` when unknown. */
+  notNullable: boolean;
+  identity: boolean;
+  computed: boolean;
+  /** Engine reported a DEFAULT clause (any non-null default expression). */
+  hasDefault: boolean;
 }
 
 function errText(e: unknown): string {
@@ -164,6 +170,12 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
             .map((n) => ({
               name: n.label,
               type: typeof n.meta.type === "string" ? n.meta.type : "",
+              // Only a definitive `false` counts as NOT NULL: engines that
+              // omit the meta keys leave the column un-warned.
+              notNullable: n.meta.nullable === false,
+              identity: n.meta.identity === true,
+              computed: n.meta.computed === true,
+              hasDefault: n.meta.default !== null && n.meta.default !== undefined,
             })),
         );
       })
@@ -291,6 +303,16 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   }, [connection.id, onClose, targetId, targetNode]);
 
   const mappedCount = Object.keys(mapping).length;
+  /** Table columns the import never feeds AND that the engine will reject a
+   *  missing value on: NOT NULL, not identity/computed, no DEFAULT. Every
+   *  unmapped one fails each batch — surfaced before the run so the user can
+   *  fix the mapping instead of discovering it in the error list. */
+  const unmappedNotNull = useMemo(() => {
+    const mapped = new Set(Object.values(mapping));
+    return columns
+      .filter((c) => c.notNullable && !c.identity && !c.computed && !c.hasDefault && !mapped.has(c.name))
+      .map((c) => c.name);
+  }, [columns, mapping]);
   const firstInsert = useMemo(() => {
     if (preview === null || preview.rows.length === 0 || mappedCount === 0) return null;
     const row = preview.rows[0];
@@ -536,6 +558,11 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
               <strong>{t.import.firstInsert}</strong>{" "}
               {firstInsert ?? t.import.noMappedCells}
             </p>
+            {unmappedNotNull.length > 0 && (
+              <p className="import-error" data-testid="unmapped-notnull">
+                {t.import.unmappedNotNull} {unmappedNotNull.join(", ")}
+              </p>
+            )}
           </fieldset>
         )}
 

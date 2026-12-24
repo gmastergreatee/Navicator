@@ -861,23 +861,33 @@ impl Storage {
         let tags: Vec<String> = req.tags.clone().unwrap_or_default();
         let tags_json = serde_json::to_string(&tags)?;
         let now = now_secs();
-        let conn = self.lock();
-        conn.execute(
-            r#"INSERT INTO snippets (id, title, sql, tags, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5)
-               ON CONFLICT(id) DO UPDATE SET
-                   title = excluded.title,
-                   sql   = excluded.sql,
-                   tags  = excluded.tags"#,
-            params![id, title, req.sql, tags_json, now],
-        )?;
-        Ok(Snippet {
-            id,
-            title: title.to_string(),
-            sql: req.sql.clone(),
-            tags,
-            created_at: now,
-        })
+        {
+            let conn = self.lock();
+            conn.execute(
+                r#"INSERT INTO snippets (id, title, sql, tags, created_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5)
+                   ON CONFLICT(id) DO UPDATE SET
+                       title = excluded.title,
+                       sql   = excluded.sql,
+                       tags  = excluded.tags"#,
+                params![id, title, req.sql, tags_json, now],
+            )?;
+            // Read back the PRESERVED created_at (same pattern as mode_save):
+            // on update the row keeps its original timestamp, so returning
+            // `now` would lie whenever the clock ticks between save and update.
+            let created_at: i64 = conn.query_row(
+                "SELECT created_at FROM snippets WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?;
+            Ok(Snippet {
+                id,
+                title: title.to_string(),
+                sql: req.sql.clone(),
+                tags,
+                created_at,
+            })
+        }
     }
 
     /// All snippets, newest first.
@@ -1820,5 +1830,40 @@ mod tests {
         storage.snippet_delete(&created.id).expect("delete");
         storage.snippet_delete("nope").expect("delete unknown");
         assert_eq!(storage.snippets_list().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn snippet_update_returns_preserved_created_at_not_now() {
+        let (storage, _dir) = store("snippets-created-at");
+        let created = storage
+            .snippet_save(&SaveSnippetRequest {
+                id: None,
+                title: "Old".into(),
+                sql: "SELECT 1".into(),
+                tags: None,
+            })
+            .expect("create");
+        // Backdate the row so "now" is unambiguously different — the same-second
+        // timing of the roundtrip test above cannot distinguish the bug.
+        storage
+            .lock()
+            .execute(
+                "UPDATE snippets SET created_at = 1000 WHERE id = ?1",
+                params![created.id],
+            )
+            .expect("backdate");
+        let updated = storage
+            .snippet_save(&SaveSnippetRequest {
+                id: Some(created.id.clone()),
+                title: "New".into(),
+                sql: "SELECT 2".into(),
+                tags: None,
+            })
+            .expect("update");
+        assert_eq!(updated.created_at, 1000, "update must report the preserved timestamp");
+        assert_ne!(updated.created_at, now_secs());
+        // The stored row agrees with the returned value.
+        let listed = storage.snippets_list().expect("list");
+        assert_eq!(listed.iter().find(|s| s.id == created.id).expect("row").created_at, 1000);
     }
 }
