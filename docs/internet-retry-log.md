@@ -130,13 +130,7 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
 
 ## 2026-12-24T11:25Z - audit-round pushes still offline (PENDING)
 
-- `git push Github master` retried twice after `02e32f4` (CDP verification
-  log): `Could not resolve host: github.com` both times.
-- Full queue to push when online (oldest first): `999c3fe` (import wizard +
-  diagram db fixes), `62e600d` (backend audit round + F-12/F-13), `e514e70`
-  (SSMS parity F5 + file open/save), `755a29e` (inventory §16), `64eafaa`
-  (intellisense audit fixes), `02e32f4` (gui-audit CDP verification log),
-  plus the commit carrying this log update.
-- All other internet work already done locally: websearch/webfetch deferred
-  (entry #13); no doc lookups blocked the audits.
+- DONE 2026-12-24: connectivity restored; watcher pushed all queued commits
+  (`999c3fe..f8ebc24`) to `Github master`; queue verified empty (0 ahead).
+  Watcher automation removed.
 
