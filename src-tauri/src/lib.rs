@@ -32,7 +32,16 @@ pub fn run() {
         .on_window_event({
             let last = last_geom_save.clone();
             move |window, event| {
-                use tauri::{Manager, WindowEvent};
+                use tauri::{Emitter, Manager, WindowEvent};
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    // Audit #10: beforeunload is not reliable on the Tauri
+                    // close path — defer the close, let the frontend flush
+                    // pending persists, then destroy (destroy bypasses
+                    // CloseRequested, so this cannot loop).
+                    api.prevent_close();
+                    let _ = window.emit("nv-flush-and-close", ());
+                    return;
+                }
                 let force = matches!(event, WindowEvent::Destroyed);
                 if !force {
                     // Audit #4: a poisoned lock (a thread panicked while

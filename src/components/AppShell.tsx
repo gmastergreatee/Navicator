@@ -39,6 +39,7 @@ import {
   closeWindow,
   isWindowMaximized,
   minimizeWindow,
+  onCloseRequested,
   onWindowResized,
   toggleMaximizeWindow,
 } from "../util/window";
@@ -69,6 +70,7 @@ import {
   useDockStore,
 } from "../dock/dockStore";
 import { findPanelSlot, PANEL_ID } from "../dock/layout";
+import { flushAll } from "../editor/workspace";
 
 /** Caption-button cluster for the borderless titlebar (Windows/Linux
  *  convention: right-aligned, flush, full-height; close hover fills danger).
@@ -149,11 +151,20 @@ export default function AppShell() {
     syncEdge(selectSidebarCollapsed(store.getState()));
   }, [modeId]); // mode.layout is stable per mode id; modeId is the reactive input.
 
-  // Exit safety net: flush any pending session persist on unload.
+  // Exit safety net (audit #10): the Tauri close path defers CloseRequested
+  // until this handler flushes the dock session AND the editor tab autosaves,
+  // then destroys. beforeunload stays as the fallback for plain-browser dev.
   useEffect(() => {
     const flush = () => flushDockSession();
     window.addEventListener("beforeunload", flush);
-    return () => window.removeEventListener("beforeunload", flush);
+    const off = onCloseRequested(async () => {
+      flush();
+      await flushAll();
+    });
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      off();
+    };
   }, []);
 
   // The edge toggle exists only while the connections panel is docked —

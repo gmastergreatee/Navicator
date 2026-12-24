@@ -12,6 +12,7 @@ import {
   closeWindow,
   isWindowMaximized,
   minimizeWindow,
+  onCloseRequested,
   onWindowResized,
   reloadWebview,
   toggleMaximizeWindow,
@@ -109,5 +110,86 @@ describe("window controls with the Tauri runtime present", () => {
     const unsubscribe = onWindowResized(() => {});
     await vi.waitFor(() => expect(onResized).toHaveBeenCalledTimes(1));
     expect(() => unsubscribe()).not.toThrow();
+  });
+
+  describe("onCloseRequested", () => {
+    it("flushes then destroys, in that order", async () => {
+      const order: string[] = [];
+      const destroy = vi.fn(async () => {
+        order.push("destroy");
+      });
+      let fire: (() => Promise<void>) | null = null;
+      const listen = vi.fn(
+        async (_ev: string, handler: () => Promise<void>) => {
+          fire = handler;
+          return () => {};
+        },
+      );
+      stubTauri({ listen, destroy });
+
+      const off = onCloseRequested(async () => {
+        order.push("flush");
+      });
+      await vi.waitFor(() => expect(listen).toHaveBeenCalledTimes(1));
+      expect(listen).toHaveBeenCalledWith("nv-flush-and-close", expect.any(Function));
+      await fire!();
+      expect(order).toEqual(["flush", "destroy"]);
+      off();
+    });
+
+    it("ignores a second request while the first is still flushing", async () => {
+      const handler = vi.fn(async () => {});
+      const destroy = vi.fn(async () => {});
+      const fires: Array<() => Promise<void>> = [];
+      stubTauri({
+        listen: async (_ev: string, h: () => Promise<void>) => {
+          fires.push(h);
+          return () => {};
+        },
+        destroy,
+      });
+
+      const off = onCloseRequested(handler);
+      await vi.waitFor(() => expect(fires).toHaveLength(1));
+      await fires[0]();
+      await fires[0](); // duplicate close request — must not flush twice
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(destroy).toHaveBeenCalledTimes(1);
+      off();
+    });
+
+    it("destroys even when the flush handler rejects", async () => {
+      const destroy = vi.fn(async () => {});
+      let fire: (() => Promise<void>) | null = null;
+      stubTauri({
+        listen: async (_ev: string, handler: () => Promise<void>) => {
+          fire = handler;
+          return () => {};
+        },
+        destroy,
+      });
+
+      const off = onCloseRequested(async () => {
+        throw new Error("flush failed");
+      });
+      await vi.waitFor(() => expect(fire).not.toBeNull());
+      await expect(fire!()).rejects.toThrow("flush failed");
+      expect(destroy).toHaveBeenCalledTimes(1);
+      off();
+    });
+
+    it("stays inert when the subscribe itself fails", async () => {
+      stubTauri({ listen: () => Promise.reject(new Error("no event channel")) });
+      const off = onCloseRequested(() => {});
+      await vi.waitFor(() => expect(getCurrentWindow).toHaveBeenCalled());
+      expect(() => off()).not.toThrow();
+    });
+
+    it("is a no-op outside Tauri", () => {
+      const handler = vi.fn();
+      const off = onCloseRequested(handler);
+      expect(() => off()).not.toThrow();
+      expect(handler).not.toHaveBeenCalled();
+    });
   });
 });

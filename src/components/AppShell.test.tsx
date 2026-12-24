@@ -39,6 +39,7 @@ import {
   closeWindow,
   isWindowMaximized,
   minimizeWindow,
+  onCloseRequested,
   onWindowResized,
   toggleMaximizeWindow,
 } from "../util/window";
@@ -50,6 +51,7 @@ vi.mock("../util/window", () => ({
   closeWindow: vi.fn(),
   isWindowMaximized: vi.fn(async () => false),
   minimizeWindow: vi.fn(),
+  onCloseRequested: vi.fn(() => () => {}),
   reloadWebview: vi.fn(),
   toggleMaximizeWindow: vi.fn(),
   onWindowResized: vi.fn(() => () => {}),
@@ -507,6 +509,22 @@ describe("AppShell titlebar (borderless window)", () => {
     expect(vi.mocked(onWindowResized)).toHaveBeenCalled();
     view.unmount();
     expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it("subscribes the close-flush handler once and detaches on unmount", async () => {
+    const off = vi.fn();
+    vi.mocked(onCloseRequested).mockImplementation(() => off);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    expect(vi.mocked(onCloseRequested)).toHaveBeenCalledTimes(1);
+    // The handler must be the flush-then-close one (audit #10): it flushes
+    // the dock session and awaits the editor autosave flush.
+    const handler = vi.mocked(onCloseRequested).mock.calls[0][0] as () => Promise<void>;
+    expect(typeof handler).toBe("function");
+    view.unmount();
+    expect(off).toHaveBeenCalledTimes(1);
   });
 });
 

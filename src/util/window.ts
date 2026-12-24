@@ -63,6 +63,46 @@ export function reloadWebview(): void {
   }
 }
 
+/** Subscribe to the backend's "flush and close" request (audit #10). Tauri's
+ *  close path does not reliably fire beforeunload, so the backend defers
+ *  CloseRequested and emits this event; the handler must flush pending
+ *  persists and then destroy the window (destroy bypasses
+ *  CloseRequested, so there is no loop). Degrades to a no-op outside Tauri.
+ *  A second request while the first is still flushing is ignored. */
+export function onCloseRequested(handler: () => Promise<void> | void): () => void {
+  const w = windowOrNull();
+  if (!w) return () => {};
+  let unsubscribe: (() => void) | null = null;
+  let fired = false;
+  w.listen("nv-flush-and-close", async () => {
+    if (fired) return;
+    fired = true;
+    try {
+      await handler();
+    } finally {
+      try {
+        await w.destroy();
+      } catch {
+        // Window already gone — nothing to do.
+      }
+    }
+  })
+    .then((u) => {
+      unsubscribe = u;
+    })
+    .catch(() => {
+      // Subscribe failed — nothing to detach later.
+    });
+  return () => {
+    // Idempotent: nulling first means a double cleanup detaches exactly once.
+    if (unsubscribe) {
+      const u = unsubscribe;
+      unsubscribe = null;
+      void u();
+    }
+  };
+}
+
 /** Subscribe to window resize/maximize events; returns an unsubscribe
  *  function. Degrades to a no-op outside Tauri (returns a no-op unsubscriber)
  *  so the titlebar's live Maximize/Restore state never throws in tests. A
