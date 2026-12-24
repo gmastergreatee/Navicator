@@ -222,8 +222,8 @@ export default function SnippetsPanel() {
           onChange={(e) => setTitle(e.target.value)}
         />
         <textarea
-          aria-label="SQL"
-          placeholder="SQL"
+          aria-label={t.snippets.sqlPlaceholder}
+          placeholder={t.snippets.sqlPlaceholder}
           value={sql}
           onChange={(e) => setSql(e.target.value)}
           rows={4}

@@ -181,6 +181,7 @@ export const en = {
     export: "Export…",
     import: "Import…",
     titlePlaceholder: "Title",
+    sqlPlaceholder: "SQL",
     tagsPlaceholder: "tags, comma, separated",
     saved: "Saved.",
     saveError: "Could not save snippet.",
