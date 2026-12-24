@@ -30,6 +30,21 @@ Start here. Everything is split into small, focused files.
 - [UI design](ui-design.md) — design language, theming, customization,
   accessibility, and how it differentiates from Navicat
 
+## Audits & research
+
+- [GUI audit](gui-audit.md) — visual verification log for the v1.0 release
+  build (the consolidated issue list this pass is working through)
+- [Visual audit](visual-audit.md) — CDP-driven screenshot pass over the
+  v1.0.0 build (2026-12-23)
+- [M0 spike results](spike-results.md) — tiberius 0.13 driver spike verdict
+  (PASS, 12 checks)
+- [OSS DB client research](research/oss-db-clients.md) — how real clients
+  handle multi-statement scripts, result tabs, messages, shortcuts (grounds
+  the M3 editor design)
+- [Screenshot gallery](gallery.md) — every captured screenshot with captions
+- [Internet retry log](internet-retry-log.md) — failed network operations and
+  their resolution status
+
 ## User docs & releases
 
 - [User guide](user-guide.md) — getting started, connections, editor, grid,
