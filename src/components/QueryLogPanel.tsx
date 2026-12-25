@@ -162,9 +162,9 @@ export default function QueryLogPanel() {
           }}
         >
           <option value="">{t.queryLog.allCategories}</option>
-          <option value="editor">editor</option>
-          <option value="grid">grid</option>
-          <option value="internal">internal</option>
+          <option value="editor">{t.queryLog.catEditor}</option>
+          <option value="grid">{t.queryLog.catGrid}</option>
+          <option value="internal">{t.queryLog.catInternal}</option>
         </select>
         <select
           aria-label={t.queryLog.allConnections}

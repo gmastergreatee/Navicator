@@ -176,6 +176,23 @@ describe("QueryLogPanel", () => {
     expect(screen.getByText(t.queryLog.persistedNote)).toBeTruthy();
   });
 
+  it("category options are translated labels over wire-tag values (audit #63)", async () => {
+    invokeMock.mockResolvedValue([]);
+    render(<QueryLogPanel />);
+    await screen.findByText(t.queryLog.empty);
+
+    const sel = screen.getByLabelText(t.queryLog.allCategories);
+    const opts = [...sel.querySelectorAll("option")];
+    expect(opts.map((o) => o.textContent)).toEqual([
+      t.queryLog.allCategories,
+      t.queryLog.catEditor,
+      t.queryLog.catGrid,
+      t.queryLog.catInternal,
+    ]);
+    // The wire tags are unchanged — only the display text is translated.
+    expect(opts.map((o) => o.value)).toEqual(["", "editor", "grid", "internal"]);
+  });
+
   it("search re-queries only on Enter, with the trimmed term", async () => {
     invokeMock.mockResolvedValue([]);
     render(<QueryLogPanel />);
