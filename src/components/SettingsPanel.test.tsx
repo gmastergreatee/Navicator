@@ -101,6 +101,13 @@ describe("modal semantics (audit #76)", () => {
     expect(card.getAttribute("aria-modal")).toBe("true");
     expect(card.getAttribute("aria-label")).toBe(t.settings.title);
   });
+
+  // Audit #81: every dialog autoFocuses on open; settings focused nothing.
+  it("the dialog focuses its first control on open (audit #81)", () => {
+    const { view } = mount();
+    const close = view.container.querySelector(".nv-slide-head .nv-icon-btn");
+    expect(document.activeElement).toBe(close);
+  });
 });
 
 describe("theme card selection (audit #79)", () => {

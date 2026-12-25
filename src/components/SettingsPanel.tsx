@@ -4,7 +4,7 @@
  * UI modes. Everything persists through the store into SQLite.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
 import {
   applyScheme,
@@ -69,6 +69,14 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   // committed clamp (1..5000) never fights typing; sanitised on blur/Enter.
   const [capDraft, setCapDraft] = useState<string | null>(null);
 
+  // Audit #81: focus the dialog on open — every other dialog autoFocuses
+  // (Manager name, Palette input, Export first field). The close button is
+  // the first interactive element, so it takes the initial focus.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, []);
+
   function commitCap(): void {
     if (capDraft === null) return;
     const clamped = sanitizeCapInput(capDraft);
@@ -100,7 +108,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
       >
         <header className="nv-slide-head">
           <h2>{t.settings.title}</h2>
-          <button className="nv-icon-btn" onClick={requestClose} aria-label={t.settings.close}>
+          <button ref={closeRef} className="nv-icon-btn" onClick={requestClose} aria-label={t.settings.close}>
             <Icon name="x" />
           </button>
         </header>
