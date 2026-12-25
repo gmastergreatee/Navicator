@@ -12,6 +12,7 @@ import {
   deleteCustomMode,
   deleteScheme,
   previewThemeBase,
+  resetSettings,
   saveCustomMode,
   saveScheme,
   selectActiveMode,
@@ -49,6 +50,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
 
   const [schemeName, setSchemeName] = useState("");
   const [modeName, setModeName] = useState("");
+  // Fix #35: two-step reset confirm (destructive: schemes + overrides go too).
+  const [confirmReset, setConfirmReset] = useState(false);
 
   // Resolved theme for inherited-source badges.
   const base = getBuiltinTheme(s.theme.base);
@@ -385,6 +388,19 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         </div>
 
         <footer className="nv-slide-foot">
+          <button
+            className="nv-btn danger"
+            onClick={() => {
+              if (!confirmReset) {
+                setConfirmReset(true);
+                return;
+              }
+              setConfirmReset(false);
+              void resetSettings();
+            }}
+          >
+            {confirmReset ? t.settings.resetConfirm : t.settings.reset}
+          </button>
           <button className="nv-btn primary" onClick={requestClose}>
             {t.settings.close}
           </button>

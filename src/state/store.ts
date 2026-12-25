@@ -231,6 +231,21 @@ async function persistSettings(settings: UiSettings): Promise<void> {
   }
 }
 
+/** Fix #35: wipe the settings document back to factory defaults (theme,
+ *  variant, density, motion, schemes, per-window overrides, fonts, per-mode
+ *  prefs, session snapshots). Connections and custom modes live in their own
+ *  tables and stay untouched; the history mirror keys re-sync to defaults. */
+export async function resetSettings(): Promise<void> {
+  const next = structuredClone(DEFAULT_SETTINGS);
+  await persistSettings(next);
+  try {
+    await api.settingsSet("history.enabled", next.historyEnabled);
+    await api.settingsSet("history.cap", next.historyCap);
+  } catch {
+    // Best-effort mirror, same posture as persistSettings.
+  }
+}
+
 export async function saveConnection(req: SaveConnectionRequest): Promise<ConnectionSummary> {
   store.set({ busy: true });
   try {

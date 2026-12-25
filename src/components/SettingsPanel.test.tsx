@@ -167,3 +167,48 @@ describe("preview edge cases (I-8)", () => {
     expect(bgVar()).toBe(resolvedBg("slate"));
   });
 });
+
+describe("reset to defaults (fix #35)", () => {
+  /** The footer's danger button ("Reset to defaults" / confirm text). */
+  function resetBtn(): HTMLElement {
+    return screen.getByRole("button", { name: /Reset to defaults|Click again to confirm/ });
+  }
+
+  it("first click arms, second click persists the factory defaults", async () => {
+    const custom = { id: "m1", name: "My mode", flags: {} } as never;
+    resetStore({ customs: [custom] });
+    // Diverge from defaults so the reset is observable.
+    mount();
+    fireEvent.click(themeCard("obsidian"));
+    await waitFor(() => expect(store.getState().settings.theme.base).toBe("obsidian"));
+    expect(store.getState().settings.theme.variant).toBe("dark");
+
+    fireEvent.click(resetBtn());
+    expect(store.getState().settings.theme.variant).toBe("dark"); // armed only
+    expect(screen.getByText("Click again to confirm")).toBeTruthy();
+
+    fireEvent.click(resetBtn());
+    await waitFor(() => expect(store.getState().settings.theme.variant).toBe("system"));
+    expect(store.getState().settings).toEqual(DEFAULT_SETTINGS);
+    // The history mirror keys re-sync to defaults too.
+    const mirrors = invokeMock.mock.calls.filter(
+      (c) => c[0] === "settings_set" && (c[1]?.key === "history.enabled" || c[1]?.key === "history.cap"),
+    );
+    expect(mirrors).toHaveLength(2);
+    // Custom modes live in their own table and survive the reset.
+    expect(store.getState().customs).toHaveLength(1);
+  });
+
+  it("the armed confirm resets on the next click without touching the theme preview", async () => {
+    resetStore();
+    mount();
+    fireEvent.click(resetBtn());
+    fireEvent.click(resetBtn());
+    await waitFor(() =>
+      expect(
+        settingsSetCalls().some((c) => JSON.stringify(c[1]).includes('"ui.settings"')),
+      ).toBe(true),
+    );
+    expect(store.getState().themePreview).toBeNull();
+  });
+});

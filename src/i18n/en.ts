@@ -161,6 +161,7 @@ export const en = {
       "Store every executed statement locally so it can be searched and re-run. Turning this off records nothing new.",
     historyCap: "Keep at most",
     reset: "Reset to defaults",
+    resetConfirm: "Click again to confirm",
     close: "Close",
   },
   history: {
