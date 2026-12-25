@@ -1104,6 +1104,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         className="nv-result-grid"
         ref={scrollRef}
         tabIndex={0}
+        // Audit #48: ResultGrid parity — the editable grid is a role=grid
+        // with an accessible name, not an anonymous scroll box.
+        role="grid"
+        aria-label={t.grid.gridAria}
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}

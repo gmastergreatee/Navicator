@@ -11,7 +11,7 @@ delete this file when all 60 are done.
 | 45 | Tools menu | Tools ▸ Delete connection deletes with NO confirm; sidebar + manager use two-step inline confirm | fixed |
 | 46 | CrudGrid | Sort tooltip maps direction → current-state label while ResultGrid maps to next action — inconsistent, CrudGrid wrong | fixed |
 | 47 | Keyboard | Ctrl+W closes a tab only while Monaco has focus (Monaco-scoped binding); no global binding | fixed |
-| 48 | CrudGrid | Root lacks `role="grid"` + aria-label (ResultGrid has both) | open |
+| 48 | CrudGrid | Root lacks `role="grid"` + aria-label (ResultGrid has both) | fixed |
 | 49 | Editor tabs | Tab strip has role=tab/tablist but no ArrowLeft/Right keyboard navigation | open |
 | 50 | Dock tabs | Dock tab strip has role=tab/tablist but no arrow-key navigation | open |
 | 51 | Keyboard | Ctrl+S saves only while Monaco has focus; no global binding | open |

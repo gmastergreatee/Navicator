@@ -214,6 +214,15 @@ describe("render states", () => {
     const banner = view.container.querySelector(".nv-crud-banner.warn");
     expect(banner?.textContent).toBe("heap table — no key");
   });
+
+  // Audit #48: the editable grid is an accessible grid, not an anonymous box.
+  it("fix #48: the grid root is role=grid with an accessible name", async () => {
+    const view = await renderLoaded();
+    const root = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    expect(root.getAttribute("role")).toBe("grid");
+    expect(root.getAttribute("aria-label")).toBe(t.grid.gridAria);
+    expect(root.tabIndex).toBe(0);
+  });
 });
 
 // --- selection and editing ---------------------------------------------------------
