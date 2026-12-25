@@ -72,6 +72,12 @@ function firstRunnable(commands: MenuCommand[]): number {
   return commands.findIndex((c) => c.role !== "separator" && c.enabled !== false && c.run);
 }
 
+/** Audit #64: stable DOM id for the menuitem at `idx` in section `sectionId`
+ *  (used for aria-activedescendant on the open role=menu list). */
+function menuItemId(sectionId: string, idx: number): string {
+  return `nv-menuitem-${sectionId}-${idx}`;
+}
+
 /** Index of the last runnable item, or -1 when the list has none. */
 function lastRunnable(commands: MenuCommand[]): number {
   for (let i = commands.length - 1; i >= 0; i--) {
@@ -413,13 +419,24 @@ export default function MenuBar() {
           </button>
 
           {openId === sec.id ? (
-            <div className="nv-menu-dropdown" role="menu" aria-label={sec.label}>
+            <div
+              className="nv-menu-dropdown"
+              role="menu"
+              aria-label={sec.label}
+              // Audit #64: the keyboard cursor is published to screen readers
+              // via aria-activedescendant (mouse-opened menus park the cursor,
+              // so nothing is announced until a key/hover moves it).
+              aria-activedescendant={
+                activeIdx >= 0 ? menuItemId(sec.id, activeIdx) : undefined
+              }
+            >
               {sec.commands.map((c, i) =>
                 c.role === "separator" ? (
                   <div key={c.id} className="nv-menu-sep" role="separator" />
                 ) : (
                   <button
                     key={c.id}
+                    id={menuItemId(sec.id, i)}
                     className="nv-menu-item"
                     role="menuitem"
                     data-active={i === activeIdx ? "" : undefined}

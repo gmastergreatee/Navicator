@@ -27,7 +27,7 @@ delete this file when all 60 are done.
 | 61 | Updates | Help ▸ Check for updates stacks native alerts — re-triggering while the "up to date" modal is open queues another dialog ("stuck") | fixed |
 | 62 | Query log | ⟳ refresh button is a bare glyph — no aria-label/title (export/clear/search all labelled) | fixed |
 | 63 | Query log | Category filter options are hardcoded lowercase English (`editor`/`grid`/`internal`) — i18n gap + inconsistent casing | fixed |
-| 64 | Menu bar | Dropdown items highlight via `data-active` only — no focus/aria-activedescendant on the open list | open |
+| 64 | Menu bar | Dropdown items highlight via `data-active` only — no focus/aria-activedescendant on the open list | fixed |
 | 65 | i18n | ResultsPane export summaries and SnippetsPanel export/import status strings are hardcoded English | open |
 | 66 | Settings | Segmented controls (theme variant/density/motion) are role=group with plain buttons — no aria-pressed | open |
 | 67 | ResultGrid | Data column headers lack role="columnheader"/aria-sort (only the gutter cell has them) | open |

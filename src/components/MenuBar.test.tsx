@@ -315,6 +315,24 @@ describe("MenuBar keyboard interaction", () => {
     expect(document.activeElement).toBe(helpBtn);
   });
 
+  it("the open list publishes the keyboard cursor via aria-activedescendant (audit #64)", () => {
+    const { bar, container } = renderBar();
+    // Mouse-open parks the cursor: no activedescendant published.
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const menu = container.querySelector('[role="menu"]')!;
+    expect(menu.hasAttribute("aria-activedescendant")).toBe(false);
+
+    // Keyboard cursor on the first runnable item → it is announced.
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    expect(menu.getAttribute("aria-activedescendant")).toBe("nv-menuitem-file-0");
+    const described = container.querySelector(`#${CSS.escape("nv-menuitem-file-0")}`);
+    expect(described?.getAttribute("role")).toBe("menuitem");
+
+    // Cursor moves → the announcement follows.
+    fireEvent.keyDown(bar, { key: "ArrowDown" });
+    expect(menu.getAttribute("aria-activedescendant")).toBe("nv-menuitem-file-1");
+  });
+
   it("Enter / ArrowDown / Space open the focused section (or the first one)", () => {
     const { bar, container } = renderBar();
     const viewBtn = sectionButton(bar, en.menu.view);
