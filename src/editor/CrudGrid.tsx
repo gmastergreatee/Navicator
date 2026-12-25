@@ -39,6 +39,8 @@ import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
 import { Icon } from "../components/icons";
+import { columnLabel } from "../util/columnLabel";
+import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
 import {
@@ -1037,7 +1039,8 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         {doc.lastResult !== null && !doc.lastResult.committed && (
           <span className="nv-crud-conflict">
             <span className="nv-crud-banner warn">
-              {t.grid.conflicts.replace("{n}", String(doc.lastResult.conflict_indices.length))}
+              {/* Fix #2: proper English pluralization. */}
+              {pluralCount(doc.lastResult.conflict_indices.length, "conflicting change")} — nothing was saved
             </span>
             <button type="button" className="nv-btn sm" title={t.grid.retryTitle} onClick={onRetry}>
               {t.grid.retry}
@@ -1090,8 +1093,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
           {meta.columns.map((col, ci) => {
             const dir = doc.sort !== null && doc.sort.column === col.name ? doc.sort.direction : null;
+            // Fix #10: unnamed engine columns render as "column N".
+            const label = columnLabel(col.name, ci);
             return (
-              <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
+              <div key={`${ci}:${col.name}`} className="nv-grid-th" title={`${label} (${col.type_tag})`}>
                 {keySet.has(ci) && (
                   <span className="nv-grid-th-key">
                     <Icon name="key" size={12} />
@@ -1106,17 +1111,17 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                   type="button"
                   className="nv-grid-th-sort"
                   title={dir === "asc" ? t.grid.sortAsc : dir === "desc" ? t.grid.sortDesc : t.grid.sortNone}
-                  aria-label={`${col.name}: ${dir ?? t.grid.sortNone}`}
+                  aria-label={`${label}: ${dir ?? t.grid.sortNone}`}
                   onClick={() => onSortClick(ci)}
                 >
-                  {col.name}
+                  {label}
                   <span className="nv-grid-sort-ind" aria-hidden>
                     {dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}
                   </span>
                 </button>
                 <ColResizeHandle
                   colIndex={ci}
-                  label={`${t.grid.resizeColumn} — ${col.name}`}
+                  label={`${t.grid.resizeColumn} — ${label}`}
                   onResize={resizeColumn}
                   onReset={resetColumn}
                 />

@@ -1056,7 +1056,7 @@ describe("save flow", () => {
       const banners = Array.from(view.container.querySelectorAll(".nv-crud-toolbar .nv-crud-banner")).map(
         (b) => b.textContent,
       );
-      expect(banners).toContain("1 conflicting change(s) — nothing was saved");
+      expect(banners).toContain("1 conflicting change — nothing was saved");
     });
     // Stage E: the conflict banner carries Retry and Force follow-up actions.
     const conflict = view.container.querySelector(".nv-crud-conflict");
