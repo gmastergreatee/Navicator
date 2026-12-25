@@ -93,6 +93,8 @@ export interface MenuActions {
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
+  // Audit #80 — File > Save: persist the active editor tab now (Ctrl+S).
+  saveTab: () => void;
 }
 
 /** Build the full menu model for the current state. Sections render in
@@ -140,6 +142,16 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           shortcut: modKey("O"),
           enabled: hasSelection,
           run: actions.openFile,
+        },
+        {
+          id: "file.save",
+          // Audit #80: File > Save — persist the active tab (SSMS parity;
+          // Ctrl+S is Monaco-scoped, this is the menu-bar path). Editor-gated
+          // exactly like Save file….
+          label: t.menu.save,
+          shortcut: modKey("S"),
+          enabled: editorAvailable,
+          run: actions.saveTab,
         },
         {
           id: "file.saveAs",

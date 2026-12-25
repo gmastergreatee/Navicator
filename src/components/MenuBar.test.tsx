@@ -23,7 +23,7 @@ import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
-import { resetWorkspace, workspace } from "../editor/workspace";
+import { newTab, resetWorkspace, workspace } from "../editor/workspace";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -151,6 +151,7 @@ describe("MenuBar mouse interaction", () => {
       en.menu.connectionManager,
       en.menu.newQuery,
       en.menu.openFile,
+      en.menu.save,
       en.menu.saveFile,
       en.menu.exit,
     ]);
@@ -370,17 +371,17 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
-    // new(0) manager(1) newQuery(2) open(3) saveAs(4) exit(5) — newQuery/
-    // open/saveAs are disabled without a selected connection / mounted editor
-    // in this test state.
+    // new(0) manager(1) newQuery(2) open(3) save(4) saveAs(5) exit(6) —
+    // newQuery/open/save/saveAs are disabled without a selected connection /
+    // mounted editor in this test state.
     fireEvent.keyDown(bar, { key: "ArrowDown" }); // parked -> first runnable
     expect(activeItemIndex(container)).toBe(0);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
     expect(activeItemIndex(container)).toBe(1);
 
-    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + 3 disabled
-    expect(activeItemIndex(container)).toBe(5);
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + 4 disabled
+    expect(activeItemIndex(container)).toBe(6);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over them
     expect(activeItemIndex(container)).toBe(1);
@@ -390,7 +391,7 @@ describe("MenuBar keyboard interaction", () => {
 
     // Wrap: up from the first item lands on the last runnable.
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(5);
+    expect(activeItemIndex(container)).toBe(6);
   });
 
   it("ArrowUp from a parked cursor lands on the last runnable item", () => {
@@ -399,7 +400,7 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(5); // Exit is the last runnable
+    expect(activeItemIndex(container)).toBe(6); // Exit is the last runnable
   });
 
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {
@@ -784,6 +785,27 @@ describe("MenuBar editor enablement (M3 Stage F)", () => {
     // Platform-aware labels (win/linux "Ctrl+Enter", mac "⌘Enter").
     expect(shortcuts).toContain(modCombo(["ctrl", "enter"]));
     expect(shortcuts).toContain(modCombo(["ctrl", "alt", "enter"]));
+  });
+
+  // Audit #80: File > Save — editor-gated like Save file…, persists the tab.
+  it("File > Save is disabled while no query tab is mounted", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(itemByLabel(container, en.menu.save).disabled).toBe(true);
+  });
+
+  it("File > Save persists the active tab (audit #80)", async () => {
+    resetWorkspace();
+    const tab = newTab("c1");
+    setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", tab.id);
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const save = itemByLabel(container, en.menu.save);
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("editor_tab_save", expect.anything()),
+    );
   });
 });
 

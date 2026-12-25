@@ -102,6 +102,8 @@ function spyActions(): MenuActions {
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
+    // Audit #80: File > Save.
+    saveTab: vi.fn(),
   };
 }
 
@@ -192,6 +194,7 @@ describe("File menu", () => {
       "file.newQuery",
       "file.sep1",
       "file.open",
+      "file.save",
       "file.saveAs",
       "file.sep2",
       "file.exit",
@@ -250,6 +253,21 @@ describe("File menu", () => {
     expect(save.enabled).toBe(true);
     save.run!();
     expect(actions.saveFileAs).toHaveBeenCalledTimes(1);
+    resetActiveEditor();
+  });
+
+  // Audit #80: File > Save — editor-gated, runs saveTab.
+  it("Save is gated on the active editor registry and runs saveTab", () => {
+    resetActiveEditor();
+    const off = buildMenu(baseState(), actions, en);
+    expect(find(off, "file.save").enabled).toBe(false);
+    setActiveEditor(fakeInstance(), "c1", "t1");
+    const on = buildMenu(baseState(), actions, en);
+    const save = find(on, "file.save");
+    expect(save.label).toBe(en.menu.save);
+    expect(save.enabled).toBe(true);
+    save.run!();
+    expect(actions.saveTab).toHaveBeenCalledTimes(1);
     resetActiveEditor();
   });
 });

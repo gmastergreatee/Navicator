@@ -514,6 +514,9 @@ export const en = {
     newQuery: "New query",
     connectionManager: "Connection manager…",
     openFile: "Open file…",
+    // Audit #80: File > Save (SSMS parity — saves the active tab; the
+    // palette keeps its own "Save tab" key).
+    save: "Save",
     saveFile: "Save file…",
     // Fix #34: overwrite confirmation message (native confirm dialog).
     overwriteConfirm: "This file already exists. Overwrite it?",

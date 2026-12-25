@@ -50,6 +50,7 @@ import {
   redoActive,
   runAll,
   runQuery,
+  saveActiveTab,
   selectAllActive,
   toggleCommentActive,
   undoActive,
@@ -196,6 +197,8 @@ export default function MenuBar() {
       // selection from the store at click time so the closure can't go stale.
       openFile: () => void openSqlFile(store.getState().selectedConnectionId),
       saveFileAs: () => void saveSqlFile(),
+      // Audit #80: File > Save — persist the active editor tab now.
+      saveTab: saveActiveTab,
       // M8 Stage B — opt-in dock panels (View menu + palette).
       openHistory: () => {
         dockEnsure(PANEL_ID.history, "history", "Query History");
