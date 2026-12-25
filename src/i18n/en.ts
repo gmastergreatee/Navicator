@@ -478,6 +478,8 @@ export const en = {
     connectionManager: "Connection manager…",
     openFile: "Open file…",
     saveFile: "Save file…",
+    // Fix #34: overwrite confirmation message (native confirm dialog).
+    overwriteConfirm: "This file already exists. Overwrite it?",
     exit: "Exit",
     undo: "Undo",
     redo: "Redo",

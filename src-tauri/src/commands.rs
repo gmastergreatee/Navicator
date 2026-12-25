@@ -1150,6 +1150,13 @@ pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
 }
 
+/// Fix #34: whether a path exists on disk (files and directories). Backs the
+/// overwrite confirmation before File > Save file clobbers a remembered path.
+#[tauri::command]
+pub fn file_exists(path: String) -> bool {
+    std::path::Path::new(&path).exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1658,6 +1665,18 @@ mod tests {
         assert_eq!(read_text_file(path.to_string()).expect("read"), "");
         write_text_file(path.to_string(), "new".to_string()).expect("rewrite");
         assert_eq!(read_text_file(path.to_string()).expect("read"), "new");
+    }
+
+    #[test]
+    fn file_exists_reports_presence() {
+        let dir = TempDir::new("file-exists");
+        let file = dir.0.join("probe.sql");
+        let path = file.to_str().expect("utf-8 path");
+        assert!(!file_exists(path.to_string()), "missing file");
+        write_text_file(path.to_string(), "x".to_string()).expect("write");
+        assert!(file_exists(path.to_string()), "written file");
+        // A directory counts as existing too.
+        assert!(file_exists(dir.0.to_str().expect("utf-8 path").to_string()));
     }
 
     #[test]

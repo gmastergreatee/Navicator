@@ -786,6 +786,11 @@ export async function writeTextFile(path: string, contents: string): Promise<voi
   await invoke<void>("write_text_file", { path, contents });
 }
 
+/** Fix #34: whether a path exists on disk — backs the overwrite confirm. */
+export async function fileExists(path: string): Promise<boolean> {
+  return invoke<boolean>("file_exists", { path });
+}
+
 // --- M8 Stage C: in-memory query log ------------------------------------------
 
 /** Column metadata for a snapshot's first result set (mirrors ColumnMeta). */

@@ -5,14 +5,18 @@
  * through the backend, and opens it in a new editor tab named after the file.
  * `saveSqlFile` writes the active editor tab's text to disk: to the tab's
  * remembered `filePath` when it has one, otherwise via a Save As dialog.
+ * Fix #34: saving over a remembered path that already exists asks first via
+ * the native confirm dialog (Save As never needs it — the OS dialog itself
+ * warns about clobbering).
  * Failures land in the tab's `saveError` (surfaced on the tab bar) instead of
  * an unhandled rejection — the menu/palette callers are fire-and-forget.
  */
 
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "../api";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import { fileExists, readTextFile, writeTextFile } from "../api";
 import { getActiveEditor } from "./activeEditor";
 import { isEditorTab, openFileTab, workspace } from "./workspace";
+import { en as t } from "../i18n/en";
 
 const SQL_FILTER = [{ name: "SQL", extensions: ["sql"] }];
 
@@ -38,7 +42,9 @@ export async function openSqlFile(connectionId: string | null): Promise<void> {
 
 /** Save the active editor tab to a .sql file. Writes to the tab's remembered
  *  filePath when set; otherwise asks for a path via the Save dialog. The
- *  dialog's chosen path becomes the tab's filePath for next time. */
+ *  dialog's chosen path becomes the tab's filePath for next time. When the
+ *  remembered path already exists, an overwrite confirm runs first (fix #34);
+ *  declining leaves the file and tab untouched. */
 export async function saveSqlFile(): Promise<void> {
   const reg = getActiveEditor();
   if (reg === null) return;
@@ -56,6 +62,15 @@ export async function saveSqlFile(): Promise<void> {
     }
     if (typeof chosen !== "string") return; // dismissed
     path = chosen;
+  } else {
+    // Fix #34: remembered path — confirm before clobbering an existing file.
+    // A failed existence check is not fatal: fall through and save (the OS
+    // write itself will surface real errors via saveError).
+    try {
+      if (await fileExists(path) && !(await confirm(t.menu.overwriteConfirm))) return;
+    } catch (e) {
+      console.warn("overwrite check failed", e);
+    }
   }
   try {
     await writeTextFile(path, tab.sqlText);

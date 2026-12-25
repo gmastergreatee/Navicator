@@ -3,29 +3,37 @@
  * Covers the SSMS-parity round trip: dialog gating (no connection / dismissed
  * dialogs), read failures creating no tab, direct writes to a remembered path,
  * Save-As fallback for pathless tabs, and error surfacing through saveError.
+ * Fix #34: overwriting a remembered path that exists asks via the native
+ * confirm first; declining writes nothing; a failed existence check still
+ * saves; Save As never confirms (the OS dialog handles that).
  * The dialog plugin and api module are mocked; stores are real.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockOpen, mockSave, mockRead, mockWrite } = vi.hoisted(() => ({
+const { mockOpen, mockSave, mockConfirm, mockRead, mockWrite, mockExists } = vi.hoisted(() => ({
   mockOpen: vi.fn(),
   mockSave: vi.fn(),
+  mockConfirm: vi.fn(),
   mockRead: vi.fn(),
   mockWrite: vi.fn(),
+  mockExists: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: (...args: unknown[]) => mockOpen(...args),
   save: (...args: unknown[]) => mockSave(...args),
+  confirm: (...args: unknown[]) => mockConfirm(...args),
 }));
 
 vi.mock("../api", () => ({
   readTextFile: (...args: unknown[]) => mockRead(...args),
   writeTextFile: (...args: unknown[]) => mockWrite(...args),
+  fileExists: (...args: unknown[]) => mockExists(...args),
 }));
 
 import type { editor } from "monaco-editor";
+import { en as t } from "../i18n/en";
 import { resetActiveEditor, setActiveEditor } from "./activeEditor";
 import { openSqlFile, saveSqlFile } from "./fileActions";
 import { newTab, openFileTab, resetWorkspace, workspace, type SqlTabState } from "./workspace";
@@ -43,8 +51,10 @@ beforeEach(() => {
   resetActiveEditor();
   mockOpen.mockReset();
   mockSave.mockReset();
+  mockConfirm.mockReset().mockResolvedValue(true);
   mockRead.mockReset().mockResolvedValue("");
   mockWrite.mockReset().mockResolvedValue(undefined);
+  mockExists.mockReset().mockResolvedValue(false);
 });
 
 describe("openSqlFile", () => {
@@ -170,5 +180,59 @@ describe("saveSqlFile", () => {
     workspace.patchTab(tab.id, { kind: "grid", nodeId: "n1" } as never);
     await saveSqlFile();
     expect(mockWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveSqlFile overwrite confirm (fix #34)", () => {
+  it("asks before clobbering an existing remembered file and writes on accept", async () => {
+    const tab = openFileTab("conn-1", "/x/keep.sql", "SELECT 1");
+    registerActive(tab.id);
+    mockExists.mockResolvedValue(true);
+    mockConfirm.mockResolvedValue(true);
+    await saveSqlFile();
+    expect(mockConfirm).toHaveBeenCalledWith(t.menu.overwriteConfirm);
+    expect(mockWrite).toHaveBeenCalledWith("/x/keep.sql", "SELECT 1");
+  });
+
+  it("declining the confirm writes nothing and leaves the tab untouched", async () => {
+    const tab = openFileTab("conn-1", "/x/keep.sql", "SELECT 1");
+    workspace.patchTab(tab.id, { sqlText: "SELECT 2", dirty: true });
+    registerActive(tab.id);
+    mockExists.mockResolvedValue(true);
+    mockConfirm.mockResolvedValue(false);
+    await saveSqlFile();
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(mockWrite).not.toHaveBeenCalled();
+    expect(editorTab(tab.id).dirty).toBe(true);
+    expect(editorTab(tab.id).saveError).toBeNull();
+  });
+
+  it("skips the confirm when the remembered file does not exist", async () => {
+    const tab = openFileTab("conn-1", "/x/new.sql", "SELECT 1");
+    registerActive(tab.id);
+    mockExists.mockResolvedValue(false);
+    await saveSqlFile();
+    expect(mockExists).toHaveBeenCalledWith("/x/new.sql");
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockWrite).toHaveBeenCalledWith("/x/new.sql", "SELECT 1");
+  });
+
+  it("a failed existence check still saves (no confirm, write attempted)", async () => {
+    const tab = openFileTab("conn-1", "/x/keep.sql", "SELECT 1");
+    registerActive(tab.id);
+    mockExists.mockRejectedValue(new Error("stat failed"));
+    await expect(saveSqlFile()).resolves.toBeUndefined();
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockWrite).toHaveBeenCalledWith("/x/keep.sql", "SELECT 1");
+  });
+
+  it("Save As never confirms, even when the chosen path exists", async () => {
+    const tab = newTab("conn-1");
+    registerActive(tab.id);
+    mockSave.mockResolvedValue("/x/over.sql");
+    mockExists.mockResolvedValue(true);
+    await saveSqlFile();
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockWrite).toHaveBeenCalledWith("/x/over.sql", tab.sqlText);
   });
 });

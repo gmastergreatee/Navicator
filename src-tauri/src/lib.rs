@@ -182,6 +182,7 @@ pub fn run() {
             commands::snippets_import,
             commands::read_text_file,
             commands::write_text_file,
+            commands::file_exists,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
