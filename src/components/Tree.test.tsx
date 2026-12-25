@@ -1080,3 +1080,43 @@ describe("tree context menu (fix #12)", () => {
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
   });
 });
+
+// --- audit #54: Ctrl+C copies the focused row -------------------------------
+
+describe("tree Ctrl+C copy (audit #54)", () => {
+  it("Ctrl+C on a focused row copies its label without moving focus", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[1].focus(); // Beta
+
+    fireEvent.keyDown(items[1], { key: "c", ctrlKey: true });
+
+    expect(copyTextMock).toHaveBeenCalledWith("Beta");
+    expect(document.activeElement).toBe(items[1]);
+  });
+
+  it("uppercase C and Cmd+C copy the same way", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[0].focus();
+
+    fireEvent.keyDown(items[0], { key: "C", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("Alpha");
+
+    fireEvent.keyDown(items[2], { key: "c", metaKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("Gamma");
+  });
+
+  it("Ctrl+C is not swallowed by type-ahead: the next plain key still jumps", () => {
+    seedRoot([ALPHA, BETA, GAMMA]);
+    const view = render(<Tree connId="c1" />);
+    const items = treeitems(view.container);
+    items[0].focus();
+
+    fireEvent.keyDown(items[0], { key: "c", ctrlKey: true }); // copy Alpha
+    fireEvent.keyDown(items[0], { key: "g" }); // fresh type-ahead buffer
+    expect(document.activeElement).toBe(rowByLabel(view.container, "Gamma"));
+  });
+});

@@ -138,6 +138,13 @@ export default function Tree({ connId }: { connId: string }) {
 
   const onRowKeyDown = (e: KeyboardEvent<HTMLLIElement>, row: FlatRow, index: number): void => {
     const { node } = row;
+    // Audit #54: Ctrl/Cmd+C copies the focused row's label (same payload as
+    // the context menu's "Copy name") — no selection needed.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C")) {
+      e.preventDefault();
+      void copyText(node.label);
+      return;
+    }
     switch (e.key) {
       case "ArrowDown": {
         e.preventDefault();
