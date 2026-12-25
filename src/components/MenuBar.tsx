@@ -257,6 +257,28 @@ export default function MenuBar() {
     return () => document.removeEventListener("mousedown", onDown);
   }, [openId]);
 
+  // Audit #42: Alt/F10 must reach the menu bar from ANY focus position —
+  // Monaco, the tree and the grids consume keys before the bar's own
+  // onKeyDown ever sees them. This window-level capture listener mirrors the
+  // in-bar branch (focus the first section button); events originating inside
+  // the bar are left to onBarKeyDown, and Alt+modifier chords (AltGr, Ctrl+Alt)
+  // plus auto-repeats are ignored so held keys never steal focus back.
+  useEffect(() => {
+    function onGlobalKey(e: KeyboardEvent): void {
+      const k = e.key;
+      if (k !== "F10" && !(k === "Alt" && !e.ctrlKey && !e.metaKey)) return;
+      if (e.repeat) return;
+      const bar = barRef.current;
+      if (bar !== null && e.target instanceof Node && bar.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const firstId = sections[0]?.id;
+      if (firstId !== undefined) sectionBtns.current.get(firstId)?.focus();
+    }
+    window.addEventListener("keydown", onGlobalKey, true);
+    return () => window.removeEventListener("keydown", onGlobalKey, true);
+  }, [sections]);
+
   function onBarKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
     const k = e.key;
 

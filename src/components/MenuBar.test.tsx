@@ -419,6 +419,65 @@ describe("MenuBar keyboard interaction", () => {
   });
 });
 
+describe("MenuBar global Alt/F10 (audit #42)", () => {
+  beforeEach(resetStore);
+  afterEach(cleanup);
+
+  /** Focus an element OUTSIDE the bar (stands in for Monaco/tree/grid focus). */
+  function focusOutside(): HTMLInputElement {
+    const el = document.createElement("input");
+    document.body.appendChild(el);
+    el.focus();
+    return el;
+  }
+
+  it("Alt from OUTSIDE the bar focuses the first section button", () => {
+    const { bar } = renderBar();
+    focusOutside();
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
+  });
+
+  it("F10 from outside the bar focuses the first section button", () => {
+    const { bar } = renderBar();
+    focusOutside();
+    fireEvent.keyDown(window, { key: "F10" });
+    expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
+  });
+
+  it("Alt with ctrl/meta (AltGr-style chord) is ignored", () => {
+    const outside = focusOutside();
+    fireEvent.keyDown(window, { key: "Alt", ctrlKey: true });
+    expect(document.activeElement).toBe(outside);
+    fireEvent.keyDown(window, { key: "Alt", metaKey: true });
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("auto-repeat is ignored so held keys never steal focus back", () => {
+    const outside = focusOutside();
+    fireEvent.keyDown(window, { key: "Alt", repeat: true });
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("keys originating inside the bar are left to the bar's own handler", () => {
+    const { bar } = renderBar();
+    const fileBtn = sectionButton(bar, en.menu.file);
+    fileBtn.focus();
+    // The global listener must skip (target inside the bar); the bar-level
+    // Alt handling still runs and keeps focus on the first section.
+    fireEvent.keyDown(fileBtn, { key: "Alt" });
+    expect(document.activeElement).toBe(fileBtn);
+  });
+
+  it("unmounting removes the global listener (no focus steal afterwards)", () => {
+    renderBar();
+    cleanup();
+    const outside = focusOutside();
+    expect(() => fireEvent.keyDown(window, { key: "Alt" })).not.toThrow();
+    expect(document.activeElement).toBe(outside);
+  });
+});
+
 describe("MenuBar rendered content", () => {
   beforeEach(resetStore);
   afterEach(cleanup);

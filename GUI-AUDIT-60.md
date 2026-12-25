@@ -5,7 +5,7 @@ delete this file when all 60 are done.
 
 | # | Area | Issue | Status |
 |---|------|-------|--------|
-| 42 | Menu bar | Global Alt/F10 does not focus the menu bar — `onBarKeyDown` only fires when focus is already inside the bar; outside (Monaco/tree/grid) Alt does nothing | open |
+| 42 | Menu bar | Global Alt/F10 does not focus the menu bar — `onBarKeyDown` only fires when focus is already inside the bar; outside (Monaco/tree/grid) Alt does nothing | fixed |
 | 43 | File menu | No "New query" item — palette-only (`t.palette.newQuery`); SSMS parity gap | open |
 | 44 | Editor tabs | F2 on a focused tab does not start rename — only double-click does | open |
 | 45 | Tools menu | Tools ▸ Delete connection deletes with NO confirm; sidebar + manager use two-step inline confirm | open |
