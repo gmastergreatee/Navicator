@@ -41,7 +41,7 @@ delete this file when all 60 are done.
 | 75 | Dock | Floating panel re-dock unreachable: `dockBack` (dockStore 183) exported + tested but never used in UI; the floating panel's "Float panel" button is a no-op | fixed |
 | 76 | A11y | Settings/ConnectionManager/CommandPalette/About dialogs have role="dialog" but NO aria-modal (ImportWizard/ExportDialog have it) | fixed |
 | 77 | Results | ResultsPane tab strip (123–138) has role=tab/tablist but no ArrowLeft/Right keyboard navigation | fixed |
-| 78 | Query log | Row meta hardcodes `${r.snapshot.total_rows} rows` (line 220) and renders raw `r.status` — i18n gap | open |
+| 78 | Query log | Row meta hardcodes `${r.snapshot.total_rows} rows` (line 220) and renders raw `r.status` — i18n gap | fixed |
 | 79 | Settings | Theme cards have a "selected" class but no aria-pressed (same gap as segmented #66) | open |
 | 80 | File menu | No "Save" item — only Save As (file.saveAs); SSMS parity gap (Ctrl+S is Monaco-scoped, #51) | open |
 | 81 | Settings | Settings dialog gets no initial focus on open — every other dialog autoFocuses (Manager name, Palette input, Export first field) | open |

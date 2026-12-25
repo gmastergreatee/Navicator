@@ -228,6 +228,12 @@ export const en = {
     // GUI fix #29: save the log (CSV) through the backend path commands.
     export: "Export…",
     exportDone: (n: number) => `Exported ${n} ${n === 1 ? "entry" : "entries"}.`,
+    // Audit #78: translated row-meta labels (status + snapshot counts).
+    statusOk: "OK",
+    statusError: "Error",
+    statusCancelled: "Cancelled",
+    snapshotShown: (total: number, shown: number) =>
+      `${total} total ${total === 1 ? "row" : "rows"} — first ${shown} shown.`,
   },
   status: {
     noConnection: "No connection",

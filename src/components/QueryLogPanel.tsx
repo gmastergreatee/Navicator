@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import { queryLogClear, queryLogList, writeTextFile } from "../api";
 import type { QueryLogEntry } from "../api";
 import { copyText } from "../util/clipboard";
@@ -48,6 +49,14 @@ function fmtDuration(ms: number): string {
 /** Cell value for display: null renders as SQL NULL. */
 function cellText(v: string | number | null): string {
   return v === null ? "NULL" : String(v);
+}
+
+/** Audit #78: translated status label (unknown statuses fall through raw). */
+function statusLabel(status: string): string {
+  if (status === "ok") return t.queryLog.statusOk;
+  if (status === "error") return t.queryLog.statusError;
+  if (status === "cancelled") return t.queryLog.statusCancelled;
+  return status;
 }
 
 export default function QueryLogPanel() {
@@ -223,7 +232,7 @@ export default function QueryLogPanel() {
               <span className="nv-history-meta">
                 <span className={`nv-querylog-cat nv-querylog-cat-${r.category}`}>{r.category}</span>
                 {r.database ? ` ${r.database}` : ""} · {fmtDuration(r.duration_ms)} ·{" "}
-                {r.snapshot ? `${r.snapshot.total_rows} rows` : r.status}
+                {r.snapshot ? pluralCount(r.snapshot.total_rows, "row") : statusLabel(r.status)}
                 {r.error ? ` · ${r.error}` : ""}
               </span>
             </div>
@@ -273,7 +282,7 @@ export default function QueryLogPanel() {
                 </table>
                 {r.snapshot.total_rows > r.snapshot.rows.length && (
                   <p className="nv-muted">
-                    {r.snapshot.total_rows} total rows — first {r.snapshot.rows.length} shown.
+                    {t.queryLog.snapshotShown(r.snapshot.total_rows, r.snapshot.rows.length)}
                   </p>
                 )}
               </details>

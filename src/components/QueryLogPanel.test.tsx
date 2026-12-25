@@ -169,6 +169,36 @@ describe("QueryLogPanel", () => {
     expect(screen.getByText(/boom/)).toBeTruthy();
   });
 
+  it("row meta renders translated status labels (audit #78)", async () => {
+    invokeMock.mockResolvedValue([
+      makeEntry(1, { snapshot: null }),
+      makeEntry(2, { status: "error", error: "boom", snapshot: null }),
+      makeEntry(3, { status: "weird", snapshot: null }), // unknown falls through raw
+    ]);
+    render(<QueryLogPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+    expect(screen.getByText(/· OK/)).toBeTruthy();
+    expect(screen.getByText(/· Error/)).toBeTruthy();
+    expect(screen.getByText(/· weird/)).toBeTruthy();
+    // The raw lowercase literals are gone from the meta line.
+    expect(screen.queryByText(/· ok\b/)).toBeNull();
+  });
+
+  it("snapshot row counts pluralize (audit #78)", async () => {
+    const one = makeEntry(1, {
+      snapshot: {
+        columns: [{ name: "a", type_tag: "int" }],
+        rows: [["x"]],
+        total_rows: 1,
+        truncated: false,
+      },
+    });
+    invokeMock.mockResolvedValue([one]);
+    render(<QueryLogPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+    expect(screen.getByText(/· 1 row/)).toBeTruthy();
+  });
+
   it("empty log shows the empty hint and the persistence note", async () => {
     invokeMock.mockResolvedValue([]);
     render(<QueryLogPanel />);
