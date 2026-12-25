@@ -13,7 +13,7 @@ delete this file when all 60 are done.
 | 47 | Keyboard | Ctrl+W closes a tab only while Monaco has focus (Monaco-scoped binding); no global binding | fixed |
 | 48 | CrudGrid | Root lacks `role="grid"` + aria-label (ResultGrid has both) | fixed |
 | 49 | Editor tabs | Tab strip has role=tab/tablist but no ArrowLeft/Right keyboard navigation | fixed |
-| 50 | Dock tabs | Dock tab strip has role=tab/tablist but no arrow-key navigation | open |
+| 50 | Dock tabs | Dock tab strip has role=tab/tablist but no arrow-key navigation | fixed |
 | 51 | Keyboard | Ctrl+S saves only while Monaco has focus; no global binding | open |
 | 52 | Palette | No Home/End keys to jump to first/last result | open |
 | 53 | A11y | No `aria-live` anywhere: status-bar copy flash, connection status changes, import progress are silent to screen readers | open |

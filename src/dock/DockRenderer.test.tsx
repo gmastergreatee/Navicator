@@ -135,6 +135,52 @@ describe("DockRenderer structure", () => {
     expect(view.container.querySelectorAll(".nv-tab")[1].getAttribute("aria-selected")).toBe("true");
   });
 
+  // Audit #50: arrow-key navigation on the dock tab strip.
+  it("fix #50: ArrowRight activates the next tab and moves focus (wraps)", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["a", "b", "c"]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b"), c: panel("c") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock(layout);
+    const tabs = Array.from(view.container.querySelectorAll<HTMLElement>(".nv-tab"));
+    // Active is "a" (first); walk right past the end to wrap.
+    fireEvent.keyDown(tabs[2], { key: "ArrowRight" });
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "group" && root.active).toBe("a");
+    expect(document.activeElement).toBe(tabs[0]);
+  });
+
+  it("fix #50: ArrowLeft activates the previous tab and moves focus", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["a", "b", "c"]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b"), c: panel("c") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock(layout);
+    const tabs = Array.from(view.container.querySelectorAll<HTMLElement>(".nv-tab"));
+    fireEvent.keyDown(tabs[1], { key: "ArrowLeft" });
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "group" && root.active).toBe("a");
+    expect(document.activeElement).toBe(tabs[0]);
+  });
+
+  it("fix #50: arrow keys are a no-op on a single-panel group", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["solo"]),
+      floating: [],
+      panels: { solo: panel("solo") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock(layout);
+    const tab = view.container.querySelector<HTMLElement>(".nv-tab")!;
+    expect(() => fireEvent.keyDown(tab, { key: "ArrowRight" })).not.toThrow();
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "group" && root.active).toBe("solo");
+  });
+
   it("renders a zero-size child as display:none", () => {
     const layout: DockLayout = {
       root: split("s1", [group("g1", ["a"]), group("g2", ["b"])], [0, 1]),

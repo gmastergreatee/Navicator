@@ -122,6 +122,22 @@ function renderGroup(
               data-panel-id={panelId}
               className={active ? "nv-tab active" : "nv-tab"}
               onClick={() => dockActivate(panelId)}
+              onKeyDown={(e) => {
+                // Audit #50: ARIA tablist pattern — ArrowLeft/Right move focus
+                // to the neighbouring tab and activate it (wrap at both ends).
+                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+                e.preventDefault();
+                if (node.panels.length < 2) return;
+                const idx = node.panels.indexOf(panelId);
+                const dir = e.key === "ArrowRight" ? 1 : -1;
+                const next = node.panels[(idx + dir + node.panels.length) % node.panels.length];
+                dockActivate(next);
+                // Scoped to the tab strip: the panel host also carries
+                // data-panel-id, so a document-wide query would be ambiguous.
+                e.currentTarget.parentElement
+                  ?.querySelector<HTMLElement>(`[data-panel-id="${next}"]`)
+                  ?.focus();
+              }}
               draggable
               onDragStart={(e) => {
                 e.dataTransfer?.setData("text/plain", panelId);
