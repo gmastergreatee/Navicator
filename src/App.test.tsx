@@ -332,6 +332,45 @@ describe("global keyboard shortcuts", () => {
     expect(() => fireEvent.keyDown(window, { key: "W", ctrlKey: true })).not.toThrow();
     expect(workspace.getState().tabs[tab.id]).toBeDefined();
   });
+
+  // Audit #51: Ctrl+S saves the active tab globally (not just in Monaco).
+  it("Ctrl+S saves the active tab from outside the editor", async () => {
+    // Delegate to the default implementation so boot calls keep working.
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "editor_tab_save" ? { id: "srv-1" } : base(cmd, args),
+    );
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const tab = newTab("c1");
+    act(() => {
+      workspace.set({
+        activeByConnection: { c1: tab.id },
+        tabs: { ...workspace.getState().tabs, [tab.id]: { ...tab, dirty: true } },
+      });
+      setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", tab.id);
+    });
+
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await flush();
+
+    expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(true);
+    expect(workspace.getState().tabs[tab.id]?.dirty).toBe(false);
+  });
+
+  it("Ctrl+S with no editor registered is a harmless no-op", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const tab = newTab("c1");
+    act(() => {
+      workspace.set({ activeByConnection: { c1: tab.id } });
+    });
+
+    expect(() => fireEvent.keyDown(window, { key: "S", ctrlKey: true })).not.toThrow();
+    expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(false);
+  });
 });
 
 describe("boot screen", () => {

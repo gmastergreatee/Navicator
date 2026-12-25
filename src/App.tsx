@@ -2,7 +2,8 @@
  * Navicator app root: boots the store (settings + connections + modes),
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
  * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection, Ctrl+O / Ctrl+Shift+S
- * file open/save, Ctrl+R reload, Ctrl+, preferences; Escape closes overlays).
+ * file open/save, Ctrl+W close tab, Ctrl+S save tab, Ctrl+R reload,
+ * Ctrl+, preferences; Escape closes overlays).
  * Layout itself lives in AppShell and is driven by the active UI mode.
  */
 
@@ -23,7 +24,7 @@ import {
   useApp,
 } from "./state/store";
 import { openSqlFile, saveSqlFile } from "./editor/fileActions";
-import { closeActiveTab } from "./editor/actions";
+import { closeActiveTab, saveActiveTab } from "./editor/actions";
 import { selectTab, tabsFor, workspace } from "./editor/workspace";
 import { cycleTabId } from "./editor/tabCycle";
 import { reloadWebview } from "./util/window";
@@ -123,6 +124,15 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         closeActiveTab();
+        return;
+      }
+      // Audit #51: Ctrl+S saves the active tab from anywhere — previously the
+      // binding existed only inside Monaco. Save-As (Ctrl+Shift+S) is matched
+      // above, so the Shift guard here keeps the two chords distinct.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        saveActiveTab();
         return;
       }
       if (e.key === "Escape") {
