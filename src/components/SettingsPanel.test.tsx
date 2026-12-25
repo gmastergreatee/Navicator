@@ -12,7 +12,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import SettingsPanel from "./SettingsPanel";
+import SettingsPanel, { sanitizeCapInput } from "./SettingsPanel";
 import { applyTheme, closeSettings, previewThemeBase, store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { BUILTIN_THEMES, getBuiltinTheme } from "../theme/builtin";
@@ -210,5 +210,64 @@ describe("reset to defaults (fix #35)", () => {
       ).toBe(true),
     );
     expect(store.getState().themePreview).toBeNull();
+  });
+});
+
+describe("history cap input clamping (audit #59)", () => {
+  function capInput(): HTMLInputElement {
+    return document.querySelector<HTMLInputElement>('input[type="number"]')!;
+  }
+
+  it("sanitizeCapInput rounds, clamps, and rejects junk", () => {
+    expect(sanitizeCapInput("251")).toBe(251);
+    expect(sanitizeCapInput("  251  ")).toBe(251);
+    expect(sanitizeCapInput("0")).toBe(1);
+    expect(sanitizeCapInput("-5")).toBe(1);
+    expect(sanitizeCapInput("5001")).toBe(5000);
+    expect(sanitizeCapInput("250.6")).toBe(251);
+    expect(sanitizeCapInput("")).toBeNull();
+    expect(sanitizeCapInput("   ")).toBeNull();
+    expect(sanitizeCapInput("abc")).toBeNull();
+  });
+
+  it("typing does not persist; blur commits the clamped value", async () => {
+    mount();
+    expect(store.getState().settings.historyCap).toBe(500);
+    fireEvent.change(capInput(), { target: { value: "251" } });
+    // Still editing — nothing committed yet.
+    expect(store.getState().settings.historyCap).toBe(500);
+    fireEvent.blur(capInput());
+    await waitFor(() => expect(store.getState().settings.historyCap).toBe(251));
+  });
+
+  it("Enter commits the same way", async () => {
+    mount();
+    fireEvent.change(capInput(), { target: { value: "42" } });
+    fireEvent.keyDown(capInput(), { key: "Enter" });
+    await waitFor(() => expect(store.getState().settings.historyCap).toBe(42));
+  });
+
+  it("out-of-range values clamp to the declared bounds", async () => {
+    mount();
+    fireEvent.change(capInput(), { target: { value: "99999" } });
+    fireEvent.blur(capInput());
+    await waitFor(() => expect(store.getState().settings.historyCap).toBe(5000));
+
+    fireEvent.change(capInput(), { target: { value: "0" } });
+    fireEvent.blur(capInput());
+    await waitFor(() => expect(store.getState().settings.historyCap).toBe(1));
+  });
+
+  it("clearing the box reverts to the stored value without persisting", async () => {
+    mount();
+    fireEvent.change(capInput(), { target: { value: "" } });
+    expect(capInput().value).toBe("");
+    fireEvent.blur(capInput());
+    await waitFor(() => expect(capInput().value).toBe("500"));
+    expect(store.getState().settings.historyCap).toBe(500);
+    const mirrors = invokeMock.mock.calls.filter(
+      (c) => c[0] === "settings_set" && c[1]?.key === "history.cap",
+    );
+    expect(mirrors).toHaveLength(0);
   });
 });

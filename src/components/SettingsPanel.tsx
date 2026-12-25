@@ -37,6 +37,17 @@ import { toColorInput } from "../util/color";
 import { Icon } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
 
+/**
+ * Fix #59: turn raw input into a committed cap. Returns the rounded value
+ * clamped to 1..5000, or `null` when the text carries no usable number
+ * (empty / NaN) so the caller can revert to the stored value.
+ */
+export function sanitizeCapInput(raw: string): number | null {
+  const n = Number(raw.trim());
+  if (raw.trim() === "" || !Number.isFinite(n)) return null;
+  return Math.min(5000, Math.max(1, Math.round(n)));
+}
+
 export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const state = useApp();
   const s = state.settings;
@@ -52,6 +63,16 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [modeName, setModeName] = useState("");
   // Fix #35: two-step reset confirm (destructive: schemes + overrides go too).
   const [confirmReset, setConfirmReset] = useState(false);
+  // Fix #59: the history-cap number input keeps a local draft string so the
+  // committed clamp (1..5000) never fights typing; sanitised on blur/Enter.
+  const [capDraft, setCapDraft] = useState<string | null>(null);
+
+  function commitCap(): void {
+    if (capDraft === null) return;
+    const clamped = sanitizeCapInput(capDraft);
+    setCapDraft(null);
+    if (clamped !== null && clamped !== s.historyCap) void setHistoryCap(clamped);
+  }
 
   // Resolved theme for inherited-source badges.
   const base = getBuiltinTheme(s.theme.base);
@@ -220,8 +241,12 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 min={1}
                 max={5000}
                 disabled={!s.historyEnabled}
-                value={s.historyCap}
-                onChange={(e) => void setHistoryCap(Number(e.currentTarget.value))}
+                value={capDraft ?? String(s.historyCap)}
+                onChange={(e) => setCapDraft(e.currentTarget.value)}
+                onBlur={commitCap}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitCap();
+                }}
               />
             </label>
           </section>

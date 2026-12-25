@@ -868,9 +868,11 @@ export async function setHistoryEnabled(enabled: boolean): Promise<void> {
 }
 
 /** M8: persist the history keep-count. Mirrored into the flat `history.cap`
- *  key the backend prunes to (Stage A policy). */
+ *  key the backend prunes to (Stage A policy). Fix #59: NaN (e.g. from a
+ *  cleared number input) keeps the current value instead of persisting NaN. */
 export async function setHistoryCap(cap: number): Promise<void> {
-  const clamped = Math.min(5000, Math.max(1, Math.round(cap)));
+  const current = store.getState().settings.historyCap;
+  const clamped = Number.isFinite(cap) ? Math.min(5000, Math.max(1, Math.round(cap))) : current;
   const s = store.getState();
   await persistSettings({ ...s.settings, historyCap: clamped });
   try {

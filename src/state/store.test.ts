@@ -1496,6 +1496,21 @@ describe("M8 history privacy settings", () => {
     expect(store.getState().settings.historyCap).toBe(251);
   });
 
+  it("fix #59: setHistoryCap(NaN) keeps the current cap instead of persisting NaN", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    await setHistoryCap(300);
+    expect(store.getState().settings.historyCap).toBe(300);
+
+    await setHistoryCap(NaN);
+    expect(store.getState().settings.historyCap).toBe(300);
+    // The last mirror call still carries the valid cap, never NaN.
+    const mirrors = invokeMock.mock.calls.filter(
+      (c) => c[0] === "settings_set" && c[1]?.key === "history.cap",
+    );
+    expect(mirrors.length).toBeGreaterThan(0);
+    expect(mirrors[mirrors.length - 1][1]).toEqual({ key: "history.cap", value: 300 });
+  });
+
   it("a failing cap mirror does not lose the local setting", async () => {
     invokeMock.mockImplementation(async (_cmd: string, args?: { key?: string }) => {
       if (args?.key === "history.cap") throw new Error("mirror boom");
