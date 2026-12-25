@@ -25,6 +25,46 @@ delete this file when all 60 are done.
 | 59 | Settings | History cap number input accepts 0/NaN on every keystroke (min=1/max=5000 declared, never enforced on change) | open |
 | 60 | Settings | Scheme delete is a single click with no confirm — every other destructive action is two-step | open |
 | 61 | Updates | Help ▸ Check for updates stacks native alerts — re-triggering while the "up to date" modal is open queues another dialog ("stuck") | fixed |
+| 62 | Query log | ⟳ refresh button is a bare glyph — no aria-label/title (export/clear/search all labelled) | open |
+| 63 | Query log | Category filter options are hardcoded lowercase English (`editor`/`grid`/`internal`) — i18n gap + inconsistent casing | open |
+| 64 | Menu bar | Dropdown items highlight via `data-active` only — no focus/aria-activedescendant on the open list | open |
+| 65 | i18n | ResultsPane export summaries and SnippetsPanel export/import status strings are hardcoded English | open |
+| 66 | Settings | Segmented controls (theme variant/density/motion) are role=group with plain buttons — no aria-pressed | open |
+| 67 | ResultGrid | Data column headers lack role="columnheader"/aria-sort (only the gutter cell has them) | open |
+| 68 | CrudGrid | Context menu bypasses shared ContextMenu — raw left/top, no viewport edge clamp | open |
+| 69 | Tree | No expand-all/collapse-all affordance anywhere | open |
+| 70 | Node inspector | "Open in editor" still missing — comment says M3, M3 shipped | open |
+| 71 | Import wizard | Live progress readout has no aria-live/role=status — silent to screen readers | open |
+| 72 | Palette | Result list is plain buttons — no role=listbox/option + aria-activedescendant | open |
+| 73 | Sidebar | Connection reorder is drag-only — no keyboard alternative | open |
+| 74 | Dock | Split bar (DockRenderer ~252) is role=separator + aria-orientation but has NO tabIndex/aria-label/keyboard resize — unlike SplitHandle/ColResizeHandle which are fully keyboard-accessible | open |
+| 75 | Dock | Floating panel re-dock unreachable: `dockBack` (dockStore 183) exported + tested but never used in UI; the floating panel's "Float panel" button is a no-op | open |
+| 76 | A11y | Settings/ConnectionManager/CommandPalette/About dialogs have role="dialog" but NO aria-modal (ImportWizard/ExportDialog have it) | open |
+| 77 | Results | ResultsPane tab strip (123–138) has role=tab/tablist but no ArrowLeft/Right keyboard navigation | open |
+| 78 | Query log | Row meta hardcodes `${r.snapshot.total_rows} rows` (line 220) and renders raw `r.status` — i18n gap | open |
+| 79 | Settings | Theme cards have a "selected" class but no aria-pressed (same gap as segmented #66) | open |
+| 80 | File menu | No "Save" item — only Save As (file.saveAs); SSMS parity gap (Ctrl+S is Monaco-scoped, #51) | open |
+| 81 | Settings | Settings dialog gets no initial focus on open — every other dialog autoFocuses (Manager name, Palette input, Export first field) | open |
+| 82 | A11y | No dialog restores focus to its trigger element on close (no restoreFocus/previouslyFocused anywhere) | open |
+| 83 | A11y | Focus trap missing in Settings/ConnectionManager/CommandPalette/About — Tab escapes to background; ExportDialog traps correctly (reference) | open |
+| 84 | Import wizard | Step indicator is data-active/data-done only (ImportWizard 344–356) — no aria-current for screen readers | open |
+| 85 | Manager | No "Duplicate connection" action — manager has new/edit/delete/test only (Navicat parity) | open |
+| 86 | CrudGrid | No Ctrl+A select-all — Ctrl+C copy exists, no select chord | open |
+| 87 | Menu bar | Dropdown type-ahead missing — typing a letter in an open menu does not jump to the matching item | open |
+| 88 | Menu bar | No Home/End keys in an open dropdown to jump to first/last runnable item | open |
+| 89 | History | Single-row delete is one click with no confirm — clear-all is two-step (inconsistent) | open |
+| 90 | ER diagram | DiagramPanel nodes are mouse-only — no keyboard access, no ARIA roles anywhere in the panel | open |
+| 91 | CrudGrid | No Ctrl+D row duplicate (Navicat parity) | open |
+| 92 | ResultGrid | No row-count/truncation indicator — total_rows vs loaded count invisible; user cannot tell a truncated result is truncated | open |
+| 93 | Editor tabs | No "Close all tabs" command anywhere — tab context menu offers only Rename/Close | open |
+| 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | open |
+| 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | open |
+| 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | open |
+| 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | open |
+| 98 | Grids | ResultGrid/CrudGrid data rows lack role=row/gridcell + aria-rowcount/aria-rowindex — only header divs have role=row; virtualized rows are unstructured divs | open |
+| 99 | Status bar | StatusBar shows static "Ready" while a run is in flight — no busy indicator (run summary is hidden during runs) | open |
+| 100 | Grids | Grid filter inputs (ResultGrid + CrudGrid) give no match count / zero-match feedback — empty grid after filtering is indistinguishable from "no matches" | open |
+| 101 | Keyboard | One Escape closes ALL open overlays at once (App.tsx 117–127 closes Manager+Palette+Settings+Import+About together) — should close only the topmost | open |
 
 ## Verified false positives (do not fix)
 - Tabs dropping after wizard/settings/palette/manager Escape — probe timing artifact; tabs survive.
