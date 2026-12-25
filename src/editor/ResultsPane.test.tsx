@@ -257,6 +257,56 @@ describe("result tabs", () => {
   });
 });
 
+describe("tab keyboard navigation (audit #77)", () => {
+  it("ArrowRight/Left activate the neighbouring tab and move focus", async () => {
+    seed({
+      generation: 1,
+      outcomes: [outcome(0, { result_ids: ["r1"] }), outcome(1, { result_ids: ["r2"] })],
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(3),
+    );
+
+    const tabs = (): HTMLElement[] =>
+      [...view.container.querySelectorAll<HTMLElement>(".nv-results-tab")];
+    // Auto-select landed on Result 1 (index 1). ArrowRight → Result 2.
+    fireEvent.keyDown(tabs()[1], { key: "ArrowRight" });
+    expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs()[2]);
+
+    // ArrowLeft → back to Result 1.
+    fireEvent.keyDown(tabs()[2], { key: "ArrowLeft" });
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs()[1]);
+  });
+
+  it("wraps at both ends", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { result_ids: ["r1"] })] });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(2),
+    );
+
+    const tabs = (): HTMLElement[] =>
+      [...view.container.querySelectorAll<HTMLElement>(".nv-results-tab")];
+    // On Result 1 (index 1); ArrowRight wraps to Messages (index 0).
+    fireEvent.keyDown(tabs()[1], { key: "ArrowRight" });
+    expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+    // ArrowLeft wraps back to Result 1.
+    fireEvent.keyDown(tabs()[0], { key: "ArrowLeft" });
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("a single (Messages-only) tab is a no-op", () => {
+    seed({ generation: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    const tab = view.container.querySelector<HTMLElement>(".nv-results-tab")!;
+    fireEvent.keyDown(tab, { key: "ArrowRight" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
 describe("CSV export", () => {
   async function mountWithResults(count: number) {
     seed({

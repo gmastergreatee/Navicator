@@ -115,6 +115,22 @@ export default function ResultsPane({
 
   const messages = buildMessages(st.outcomes);
 
+  // Audit #77: ARIA tablist keyboard pattern — ArrowLeft/Right activate the
+  // neighbour tab and move focus to it (wrap at both ends).
+  const tabKeys = ["messages", ...tabs.map((x) => x.key)];
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, key: string): void => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    if (tabKeys.length < 2) return;
+    const idx = tabKeys.indexOf(key);
+    const dir = e.key === "ArrowRight" ? 1 : -1;
+    const next = tabKeys[(idx + dir + tabKeys.length) % tabKeys.length];
+    setActive(next);
+    e.currentTarget.parentElement
+      ?.querySelector<HTMLElement>(`[data-tab-key="${next}"]`)
+      ?.focus();
+  };
+
   return (
     <div
       className="nv-results-pane"
@@ -125,8 +141,10 @@ export default function ResultsPane({
           type="button"
           role="tab"
           aria-selected={active === "messages"}
+          data-tab-key="messages"
           className={`nv-results-tab${active === "messages" ? " active" : ""}`}
           onClick={() => setActive("messages")}
+          onKeyDown={(e) => onTabKeyDown(e, "messages")}
         >
           {t.editor.messagesTab}
         </button>
@@ -136,8 +154,10 @@ export default function ResultsPane({
             type="button"
             role="tab"
             aria-selected={active === tab.key}
+            data-tab-key={tab.key}
             className={`nv-results-tab${active === tab.key ? " active" : ""}`}
             onClick={() => setActive(tab.key)}
+            onKeyDown={(e) => onTabKeyDown(e, tab.key)}
           >
             {`${t.editor.resultTab} ${tab.number}`}
           </button>
