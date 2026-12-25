@@ -27,6 +27,8 @@ export const en = {
     failed: "Connection failed",
     delete: "Delete",
     deleteConfirm: "Delete this connection? The stored password is removed too.",
+    // Fix #12: right-click context menu on connection rows.
+    connect: "Connect",
     save: "Save connection",
     saved: "Saved",
     color: "Color tag",
@@ -34,7 +36,7 @@ export const en = {
     lastTest: "Last test",
     hasPassword: "Password stored",
     noPassword: "No password",
-    countHint: "saved connection(s) — pick one from the sidebar or press {shortcut}.",
+    countHint: "saved connection — pick one from the sidebar or press {shortcut}.",
   },
   form: {
     name: "Name",
@@ -52,6 +54,9 @@ export const en = {
     user: "User name",
     password: "Password",
     passwordPlaceholder: "•••••• (leave empty to keep stored)",
+    // GUI fix #27: reveal toggle for the password field.
+    showPassword: "Show password",
+    hidePassword: "Hide password",
     tls: "Encryption",
     encrypt: "Encrypt connections",
     trustCert: "Trust server certificate",
@@ -190,6 +195,10 @@ export const en = {
     loadError: "Could not load snippets.",
     noTitle: "Give the snippet a title.",
     importError: "Could not import snippets.",
+    // GUI fixes #21/#26: client-side search + two-step delete confirm.
+    search: "Search snippets…",
+    confirmDelete: "Delete?",
+    noMatches: "No snippets match the search.",
   },
   queryLog: {
     title: "Query Log",
@@ -200,17 +209,23 @@ export const en = {
     clearConfirm: "Clear the whole log?",
     keep: "Keep",
     empty: "Nothing logged yet — run a query.",
-    memoryOnly: "In-memory only — the log resets when the app restarts.",
+    // GUI fix #13: the log persists to the app's SQLite store.
+    persistedNote: "Saved locally — the log survives restarts.",
     snapshot: "Result snapshot",
     truncated: "truncated",
     loadError: "Could not load the query log.",
+    // GUI fix #29: save the log (CSV) through the backend path commands.
+    export: "Export…",
+    exportDone: (n: number) => `Exported ${n} ${n === 1 ? "entry" : "entries"}.`,
   },
   status: {
     noConnection: "No connection",
     mode: "Mode",
     ready: "Ready",
-    // Shown after a finished run (M3 Stage F); placeholders substituted in code.
-    runSummary: "{batches} batch(es) · {rows} row(s) · {time}",
+    // Shown after a finished run (M3 Stage F). Fix #2: the summary is built
+    // in StatusBar with pluralCount ("2 batches · 5 rows · 1.2s") — no
+    // template placeholders anymore.
+    runSummary: "{batches} · {rows} · {time}",
     // I-6: click-to-copy of the connection string.
     copyConnectionString: "Copy connection string",
     copied: "Copied",
@@ -254,6 +269,8 @@ export const en = {
     copySelectTop: "Copy SELECT TOP 100",
     expand: "Expand",
     collapse: "Collapse",
+    // Fix #12: right-click context menu on tree rows.
+    openInGrid: "Open in grid",
     // I-2: accessible label for the selected node's path breadcrumb.
     path: "Selected path",
   },
@@ -302,6 +319,8 @@ export const en = {
   editor: {
     newTab: "New query",
     closeTab: "Close tab",
+    closeConfirm: "Discard edits?",
+    closeKeep: "Keep",
     unsaved: "Unsaved changes",
     saveError: "Autosave failed — edits will retry on the next change",
     loadingTabs: "Loading tabs…",
@@ -315,9 +334,11 @@ export const en = {
     messagesTab: "Messages",
     resultTab: "Result",
     exportCsv: "Export CSV…",
-    exportedRows: "Exported {n} row(s)",
+    // Fix #2: these two summaries are built in ResultsPane with pluralCount
+    // ("Exported 3 rows"); kept here as the canonical wording reference.
+    exportedRows: "Exported {n} rows",
     exportAll: "Export all result sets…",
-    exportAllDone: "Exported {n} result set(s), {r} row(s) total",
+    exportAllDone: "Exported {n} result sets, {r} rows total",
     exportDialogTitle: "Export CSV options",
     exportFormatGroup: "Format",
     exportContentGroup: "Content",
@@ -340,6 +361,12 @@ export const en = {
     resizeResults: "Resize results area",
     copyRowSql: "Copy row as SQL",
     copyRowCsv: "Copy row as CSV",
+    // GUI fixes #20/#23/#37/#38: copy-all, row filter, gutter, keyboard nav.
+    copyAllRows: "Copy all rows as CSV",
+    filterRowsPlaceholder: "Filter rows…",
+    filterLoading: "Loading all rows…",
+    noFilterMatches: "No rows match the filter.",
+    gridAria: "Query results",
   },
   import: {
     title: "Import CSV",
@@ -360,7 +387,7 @@ export const en = {
     encoding: "Encoding",
     nullRepr: "NULL representation",
     headerRows: "Header rows",
-    dataRows: "{n} data row(s)",
+    dataRows: "{n} data rows",
     detectedDelimiter: "Detected delimiter",
     csvColumn: "CSV column",
     guessedType: "Type (guessed)",
@@ -372,7 +399,7 @@ export const en = {
     firstInsert: "First mapped insert",
     noMappedCells: "Map at least one column to preview an insert.",
     unmappedNotNull:
-      "Unmapped NOT NULL column(s) — no default, rows without a value for them fail the batch:",
+      "Unmapped NOT NULL columns — no default, rows without a value for them fail the batch:",
     back: "Back",
     next: "Next",
     cancel: "Cancel",
@@ -383,8 +410,8 @@ export const en = {
     progress: "{done} / {total} rows · batch {batch} · ETA {eta}",
     cancelImport: "Cancel import",
     reportTitle: "Import finished",
-    reportLine: "{i} inserted · {f} failed · {bc} batch(es) committed · {bf} failed · {ms} ms",
-    cancelledNote: "Cancelled after {done} row(s).",
+    reportLine: "{i} inserted · {f} failed · {bc} batches committed · {bf} failed · {ms} ms",
+    cancelledNote: "Cancelled after {done} rows.",
     openTable: "Open table",
     close: "Close",
     retry: "Retry",
@@ -403,7 +430,7 @@ export const en = {
     // I-1: header resize handle (tooltip + accessible label).
     resizeColumn: "Drag to resize · double-click to reset",
     readOnly: "Read-only — {reason}",
-    conflicts: "{n} conflicting change(s) — nothing was saved",
+    conflicts: "{n} conflicting changes — nothing was saved",
     retryTitle: "Re-save the same changes",
     forceTitle: "Retry with key-only conditions — overwrites conflicting rows",
     reviewTitle: "Review changes",
@@ -424,6 +451,8 @@ export const en = {
     sortAsc: "Sort ascending",
     sortDesc: "Sort descending",
     sortNone: "Not sorted — click to sort ascending",
+    // Fix #10: header label for a column the engine named "" (computed cols).
+    unnamedColumn: "column",
     gotoRow: "Go to row",
     gotoRowTitle: "Jump to a row number",
     goto: "Go",

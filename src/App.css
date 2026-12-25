@@ -355,6 +355,8 @@ html[data-motion="off"] *::after {
   border-radius: var(--nv-radius);
   border: 1px solid var(--nv-border-strong);
   background: var(--nv-bg-raised);
+  /* Fix #14: button labels never wrap mid-phrase at narrow widths. */
+  white-space: nowrap;
   transition: background var(--nv-transition), border-color var(--nv-transition),
     transform var(--nv-transition);
 }
@@ -432,6 +434,12 @@ html[data-motion="off"] *::after {
 
 .nv-icon-btn.danger:hover {
   color: var(--nv-danger);
+}
+
+/* GUI fix #26: armed two-step delete stays visibly dangerous until resolved. */
+.nv-icon-btn.danger.armed {
+  color: var(--nv-danger);
+  background: color-mix(in srgb, var(--nv-danger) 14%, transparent);
 }
 
 /* --- boot screen -------------------------------------------------------- */
@@ -640,6 +648,9 @@ html[data-motion="off"] *::after {
 .nv-menu-label {
   flex: 1 1 auto;
   min-width: 0;
+  /* G-xx: labels never wrap to two lines ("Format document" + shortcut fit
+   * on one row); the dropdown grows past its min-width instead. */
+  white-space: nowrap;
 }
 
 .nv-menu-shortcut {
@@ -647,6 +658,8 @@ html[data-motion="off"] *::after {
   padding-left: 16px;
   color: var(--nv-text-faint);
   font-size: 11px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .nv-menu-item:hover:not(:disabled) .nv-menu-shortcut,
@@ -767,6 +780,25 @@ html[data-motion="off"] *::after {
 .nv-panel-actions {
   display: flex;
   gap: 2px;
+}
+
+/* Fix #3: in a narrow dock slot the type select + actions squeezed the panel
+ * title to a few px ("Conn…"). Below 380px of panel width the header wraps:
+ * the title claims the first line in full, the select + actions drop below.
+ * (Container query scoped to .nv-panel so wide panels are untouched.) */
+.nv-panel {
+  container-type: inline-size;
+}
+
+@container (max-width: 380px) {
+  .nv-panel-head {
+    flex-wrap: wrap;
+  }
+
+  .nv-panel-title {
+    order: -1;
+    flex: 1 1 100%;
+  }
 }
 
 /* Stage D: Blender-converter type dropdown (top-left of every panel). */
@@ -1020,8 +1052,12 @@ html[data-motion="off"] *::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  /* Fix #6: 16px was a pin-prick target; 22px with a negative margin keeps
+     the dense tab strip layout while giving the close button real area. */
+  width: 22px;
+  height: 22px;
+  margin: -3px -4px -3px 0;
+  flex: 0 0 auto;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -1399,6 +1435,56 @@ html[data-motion="off"] *::after {
   background: var(--nv-editor-bg);
 }
 
+/* GUI fixes #23/#37: filter overlay wrapper + row-number gutter + cell
+   selection highlight. The wrapper keeps the grid a flex child of the
+   results pane while the filter bar sits above the scroll container. */
+.nv-result-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nv-grid-filter-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  background: var(--nv-bg-raised);
+  border-bottom: 1px solid var(--nv-border);
+}
+
+.nv-grid-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nv-grid-filter-note {
+  font-size: 11px;
+  color: var(--nv-text-dim);
+  white-space: nowrap;
+}
+
+.nv-grid-th-gutter,
+.nv-grid-gutter {
+  width: 48px;
+  min-width: 0;
+  justify-content: flex-end;
+  padding: 0 8px;
+  color: var(--nv-text-dim);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+  background: var(--nv-bg-raised);
+}
+
+.nv-grid-cell-sel {
+  outline: 2px solid var(--nv-accent);
+  outline-offset: -2px;
+  background: var(--nv-accent-soft, rgba(88, 166, 255, 0.12));
+}
+
 .nv-grid-header {
   display: grid;
   position: sticky;
@@ -1569,8 +1655,10 @@ html[data-motion="off"] *::after {
   left: var(--nv-sidebar-w);
   transform: translateY(-50%);
   z-index: 6;
-  width: 14px;
-  height: 48px;
+  /* Fix #6: 14×48 was a sliver; 20×64 gives a real grab target while
+     staying unobtrusive against the sidebar edge. */
+  width: 20px;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2105,6 +2193,19 @@ html[data-motion="off"] *::after {
   display: flex;
   gap: 10px;
   align-items: flex-start;
+}
+
+/* GUI fix #27: password input + reveal toggle share one row. */
+.nv-password-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--nv-text);
+}
+
+.nv-password-row input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .nv-fieldset {
@@ -2659,8 +2760,12 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  /* Fix #6: 16px caret was below comfortable click size; 22px with a
+     negative margin keeps the tree's row rhythm and 16px layout footprint
+     (label alignment with .nv-tree-caret-spacer unchanged). */
+  width: 22px;
+  height: 22px;
+  margin: -3px 0 -3px -6px;
   flex: 0 0 auto;
   padding: 0;
   border: none;
@@ -2835,11 +2940,14 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 }
 
 /* M4 Stage F — header sort button: inherits the header's typography, the
-   arrow indicator is accent-coloured when a sort is active. */
+   arrow indicator is accent-coloured when a sort is active. Fix #15: the
+   button fills the whole header cell (not a tiny caret) so the click target
+   is the entire column header. */
 .nv-grid-th-sort {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 0;
   border: none;
@@ -2847,6 +2955,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   font: inherit;
   font-weight: inherit;
   color: inherit;
+  text-align: left;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3273,6 +3382,8 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   border-bottom: 1px solid var(--nv-border);
   background: var(--nv-bg-raised);
   flex: none;
+  /* Fix #14: toolbar wraps as whole controls at narrow widths. */
+  flex-wrap: wrap;
 }
 
 .nv-diagram-db-label {
@@ -3294,6 +3405,8 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-diagram-counts {
   margin-left: auto;
   font-size: 12px;
+  /* Fix #14: counts stay whole ("12 tables · 3 relations"). */
+  white-space: nowrap;
 }
 
 .nv-diagram-error {
@@ -3400,7 +3513,10 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   border-radius: 4px;
   padding: 3px 8px;
   font: inherit;
+  /* Fix #14: shrinkable (never below a usable floor) instead of fixed. */
   width: 180px;
+  flex: 0 1 180px;
+  min-width: 96px;
 }
 
 .nv-diagram-focus-bar {
@@ -3703,6 +3819,13 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   overflow: hidden;
 }
 
+/* GUI fix #21: snippet search box — full panel width above the list. */
+.nv-snippet-search {
+  flex: 0 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .nv-snippet-list {
   list-style: none;
   margin: 0;
@@ -3759,6 +3882,8 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   display: flex;
   gap: 6px;
   flex: none;
+  /* Fix #14: wrap instead of squeezing/clipping at narrow widths. */
+  flex-wrap: wrap;
 }
 
 .nv-snippet-form {
@@ -3787,4 +3912,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-snippet-form-actions {
   display: flex;
   gap: 6px;
+  /* Fix #14: "Insert into editor" wrapped mid-label at 760px; now the pair
+     wraps as whole buttons instead. */
+  flex-wrap: wrap;
 }

@@ -12,6 +12,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type { ConnectionSummary, CsvOptions } from "../api";
 import { resultExportCsv } from "../api";
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import ExportDialog from "./ExportDialog";
 import ResultGrid from "./ResultGrid";
 import {
@@ -104,11 +105,10 @@ export default function ResultsPane({
       return;
     }
     setExportStatus(
+      // Fix #2: proper English pluralization.
       targets.length === 1
-        ? t.editor.exportedRows.replace("{n}", String(rows))
-        : t.editor.exportAllDone
-            .replace("{n}", String(targets.length))
-            .replace("{r}", String(rows)),
+        ? `Exported ${pluralCount(rows, "row")}`
+        : `Exported ${pluralCount(targets.length, "result set")}, ${pluralCount(rows, "row")} total`,
     );
   };
 

@@ -10,12 +10,14 @@
  * overscan; cellDisplay classifies null/number/boolean/string/structure.
  */
 
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const queryPageMock = vi.hoisted(() => vi.fn());
 vi.mock("../api", () => ({
   queryPage: (...a: unknown[]) => queryPageMock(...a),
+  sortResult: vi.fn(async () => undefined),
+  unsortResult: vi.fn(async () => undefined),
 }));
 
 const copyTextMock = vi.hoisted(() => vi.fn(async (_text: string) => true));
@@ -27,6 +29,7 @@ vi.mock("../util/clipboard", () => ({
 import ResultGrid, {
   cellDisplay,
   visibleRange,
+  GUTTER_WIDTH,
   OVERSCAN_ROWS,
   PAGE_SIZE,
   ROW_HEIGHT,
@@ -132,9 +135,11 @@ describe("ResultGrid rendering", () => {
     );
 
     const ths = view.container.querySelectorAll(".nv-grid-th");
-    expect(ths).toHaveLength(2);
-    expect(ths[0].textContent).toBe("id");
-    expect(ths[1].getAttribute("title")).toBe("name (Nvarchar)");
+    // Fix #37: the first header cell is the row-number gutter.
+    expect(ths).toHaveLength(3);
+    expect(ths[0].className).toContain("nv-grid-th-gutter");
+    expect(ths[1].textContent).toBe("id");
+    expect(ths[2].getAttribute("title")).toBe("name (Nvarchar)");
 
     const rows = view.container.querySelectorAll(".nv-grid-row");
     expect(rows.length).toBeGreaterThanOrEqual(2);
@@ -152,13 +157,17 @@ describe("ResultGrid rendering", () => {
     expect(nulls[0].textContent).toBe(t.editor.nullValue);
 
     const tds = [...view.container.querySelectorAll(".nv-grid-td")];
+    // Each row starts with the fix #37 gutter cell, then its data cells:
+    // [gutter, 42, null, gutter, "7", "text"].
+    expect(tds[0].className).toContain("nv-grid-gutter");
+    expect(tds[0].textContent).toBe("1");
     // Row 0: numeric id right-aligned, NULL cell not marked num.
-    expect(tds[0].className).toContain("num");
-    expect(tds[1].className).not.toContain("num");
+    expect(tds[1].className).toContain("num");
+    expect(tds[2].className).not.toContain("num");
     // Row 1: "7" is a numeric string → right-aligned; "text" is not.
-    expect(tds[2].className).toContain("num");
-    expect(tds[3].className).not.toContain("num");
-    expect(tds[3].textContent).toBe("text");
+    expect(tds[4].className).toContain("num");
+    expect(tds[5].className).not.toContain("num");
+    expect(tds[5].textContent).toBe("text");
   });
 
   it("surfaces the error text for evicted or unknown result ids", async () => {
@@ -243,9 +252,12 @@ describe("ResultGrid paging", () => {
       expect(view.container.querySelectorAll(".nv-grid-td").length).toBeGreaterThan(0),
     );
 
-    // Rows are windowed but their data has not arrived: empty cells only.
+    // Rows are windowed but their data has not arrived: empty cells only
+    // (the gutter still shows the row number).
     expect(view.container.querySelectorAll(".nv-null")).toHaveLength(0);
-    const tds = [...view.container.querySelectorAll(".nv-grid-td")];
+    const tds = [...view.container.querySelectorAll(".nv-grid-td")].filter(
+      (td) => !td.className.includes("nv-grid-gutter"),
+    );
     expect(tds.length).toBeGreaterThan(0);
     for (const td of tds) expect(td.textContent).toBe("");
 
@@ -336,7 +348,7 @@ describe("column resize handles (I-1)", () => {
     const view = render(<ResultGrid resultId="r1" />);
     await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
     expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toBe(
-      "minmax(120px, 1fr) minmax(120px, 1fr)",
+      `${GUTTER_WIDTH}px minmax(120px, 1fr) minmax(120px, 1fr)`,
     );
   }, 20000);
 });
@@ -350,7 +362,7 @@ describe("row context menu (I-3)", () => {
     return view;
   }
 
-  it("right-click opens a menu with the two copy actions", async () => {
+  it("right-click opens a menu with the copy actions", async () => {
     const view = await loadedView();
     fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0], {
       clientX: 30,
@@ -359,14 +371,15 @@ describe("row context menu (I-3)", () => {
     const menu = view.container.querySelector(".nv-ctx-menu");
     expect(menu).not.toBeNull();
     const labels = [...view.container.querySelectorAll(".nv-ctx-item")].map((b) => b.textContent);
-    expect(labels).toEqual([t.editor.copyRowSql, t.editor.copyRowCsv]);
+    // Fix #20 adds "Copy all rows" ahead of the per-row actions.
+    expect(labels).toEqual([t.editor.copyAllRows, t.editor.copyRowSql, t.editor.copyRowCsv]);
     expect((menu as HTMLElement).style.left).toBe("30px");
   });
 
   it("copy as SQL puts a literal SELECT of the row on the clipboard", async () => {
     const view = await loadedView();
     fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
-    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[1]);
     expect(copyTextMock).toHaveBeenCalledWith(
       "SELECT 1 AS [id], N'O''Brien' AS [name]",
     );
@@ -377,8 +390,26 @@ describe("row context menu (I-3)", () => {
     const view = await loadedView();
     const rows = view.container.querySelectorAll(".nv-grid-row");
     fireEvent.contextMenu(rows[1]); // second row: [2, "x,y"]
-    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[1]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[2]);
     expect(copyTextMock).toHaveBeenCalledWith('2,"x,y"');
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("fix #20: copy all rows concatenates every row as CSV", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith(`1,O'Brien\n2,"x,y"`),
+    );
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("fix #19: Escape closes the menu from anywhere", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
   });
 
@@ -399,5 +430,82 @@ describe("row context menu (I-3)", () => {
     queryPageMock.mockResolvedValue(page([[9, "b"]]));
     view.rerender(<ResultGrid resultId="r2" />);
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+});
+
+// --- #23: row filter overlay / #38: keyboard cell selection ------------------
+
+describe("fix #23: row filter overlay", () => {
+  it("nv-grid-filter opens the overlay and filters rows in memory", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"], [2, "beta"], [3, "gamma"]], 3));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(3));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    const input = view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "BET" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    expect(view.container.textContent).toContain("beta");
+    expect(view.container.textContent).not.toContain("alpha");
+  });
+
+  it("shows the no-match note when nothing matches", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"]], 1));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    fireEvent.change(view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement, {
+      target: { value: "zzz" },
+    });
+    await waitFor(() => expect(view.container.textContent).toContain(t.editor.noFilterMatches));
+    expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(0);
+  });
+
+  it("Escape closes the overlay without clearing the filter", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"], [2, "beta"]], 2));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    const input = view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "alp" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.container.querySelector(".nv-grid-filter-bar")).toBeNull();
+  });
+});
+
+describe("fix #38: keyboard cell selection", () => {
+  it("arrow keys move the selection and highlight the cell", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"], [3, "c"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(3));
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    // No selection yet: ArrowDown starts at row 0 and moves to row 1.
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(view.container.querySelectorAll(".nv-grid-cell-sel")).toHaveLength(1);
+    // ArrowRight moves to the second column of row 1.
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    const sel = view.container.querySelector(".nv-grid-cell-sel") as HTMLElement;
+    expect(sel.textContent).toBe("b");
+    // ArrowUp/ArrowLeft walk back to row 0, column 0.
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
+    fireEvent.keyDown(grid, { key: "ArrowLeft" });
+    expect((view.container.querySelector(".nv-grid-cell-sel") as HTMLElement).textContent).toBe("1");
+  });
+
+  it("Ctrl+C copies the selected row as CSV", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    fireEvent.keyDown(grid, { key: "ArrowUp" }); // select row 0
+    fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("1,a");
   });
 });

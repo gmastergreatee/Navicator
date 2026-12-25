@@ -305,7 +305,7 @@ describe("CSV export", () => {
     );
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
-        t.editor.exportedRows.replace("{n}", "3"),
+        "Exported 3 rows",
       ),
     );
   });
@@ -398,7 +398,7 @@ describe("CSV export", () => {
     ]);
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
-        t.editor.exportAllDone.replace("{n}", "3").replace("{r}", "9"),
+        "Exported 3 result sets, 9 rows total",
       ),
     );
   });

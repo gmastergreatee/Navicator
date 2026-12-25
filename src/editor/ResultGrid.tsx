@@ -8,14 +8,24 @@
  * (the backend sends numerics as full-precision strings).
  */
 
-import { useCallback, useEffect, useRef, useState, type UIEvent } from "react";
-import type { ColumnMeta } from "../api";
-import { queryPage } from "../api";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type UIEvent,
+} from "react";
+import type { ColumnMeta, GridSort } from "../api";
+import { queryPage, sortResult, unsortResult } from "../api";
 import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
+import ContextMenu from "../components/ContextMenu";
 import { Icon } from "../components/icons";
 import { copyText } from "../util/clipboard";
-import { rowToCsv, rowToSql } from "../util/rowCopy";
+import { columnLabel } from "../util/columnLabel";
+import { csvField, rowToCsv, rowToSql } from "../util/rowCopy";
 import {
   MAX_COL_WIDTH,
   MIN_COL_WIDTH,
@@ -34,6 +44,20 @@ export const OVERSCAN_ROWS = 6;
 export const PAGE_SIZE = 500;
 /** Fallback viewport height when the container has not been measured. */
 const FALLBACK_VIEWPORT = 320;
+/** Fix #37: fixed-width row-number gutter column (first grid track). */
+export const GUTTER_WIDTH = 48;
+
+/** Fix #20/#23: fetch every page of a result set (sequential, PAGE_SIZE
+ *  windows) — backs "Copy all rows" and the in-memory filter mode. */
+export async function fetchAllRows(resultId: string, totalRows: number): Promise<unknown[][]> {
+  const all: unknown[][] = [];
+  for (let off = 0; off < Math.max(totalRows, PAGE_SIZE); off += PAGE_SIZE) {
+    const page = await queryPage(resultId, off, PAGE_SIZE);
+    all.push(...page.rows);
+    if (page.rows.length < PAGE_SIZE) break;
+  }
+  return all;
+}
 
 const NUMERIC_RE = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 
@@ -89,7 +113,19 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT);
   // I-3 row context menu: viewport position + the row's values.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; row: unknown[] } | null>(null);
+  // Fix #15: active header sort (null = engine order). The backend reorders
+  // the stored set in place; "none" restores the original order.
+  const [sort, setSort] = useState<GridSort | null>(null);
+  // Fix #23: row filter overlay (menu/palette "Filter Grid Rows" opens it).
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  // Fix #20/#23: every row, loaded once while filtering (invalidated on sort).
+  const [fullRows, setFullRows] = useState<unknown[][] | null>(null);
+  const [fullLoading, setFullLoading] = useState(false);
+  // Fix #38: keyboard cell selection (row/col are display-space indices).
+  const [sel, setSel] = useState<{ row: number; col: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const filterRef = useRef<HTMLInputElement | null>(null);
   const inflight = useRef<Set<number>>(new Set());
   const cacheRef = useRef<PageCache | null>(null);
   cacheRef.current = cache;
@@ -101,6 +137,11 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     setLoadError(null);
     setScrollTop(0);
     setCtxMenu(null);
+    setSort(null);
+    setFilterOpen(false);
+    setFilter("");
+    setFullRows(null);
+    setSel(null);
     inflight.current = new Set();
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
     queryPage(resultId, 0, PAGE_SIZE)
@@ -119,6 +160,38 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
       cancelled = true;
     };
   }, [resultId]);
+
+  // Fix #23: View ▸ Filter Grid Rows / palette "Filter Grid…" opens the
+  // overlay and focuses it (same nv-grid-filter event the CRUD grid uses).
+  useEffect(() => {
+    function onFilterRequest(): void {
+      setFilterOpen(true);
+      filterRef.current?.focus();
+    }
+    window.addEventListener("nv-grid-filter", onFilterRequest);
+    return () => window.removeEventListener("nv-grid-filter", onFilterRequest);
+  }, []);
+
+  /** Fix #23: while a filter is active, load every row once and filter in
+   *  memory (the paged cache only covers the visible window). */
+  useEffect(() => {
+    if (filter.trim() === "" || fullRows !== null || cache === null) return;
+    let cancelled = false;
+    setFullLoading(true);
+    fetchAllRows(resultId, cache.totalRows)
+      .then((rows) => {
+        if (!cancelled) setFullRows(rows);
+      })
+      .catch((e) => {
+        if (!cancelled) setLoadError(errText(e));
+      })
+      .finally(() => {
+        if (!cancelled) setFullLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, fullRows, cache, resultId]);
 
   // Measure the real viewport once the grid is on screen (jsdom keeps it at
   // 0; the fallback then stands in until the first scroll refines it).
@@ -214,17 +287,117 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     [],
   );
 
+  /** Fix #15: cycle header sort — unsorted → asc → desc → unsorted. The
+   *  backend reorders the stored set in place; every step refetches from the
+   *  top so the virtualized pages match the new order. */
+  const onSortClick = useCallback(
+    (colName: string): void => {
+      const next: GridSort | null =
+        sort !== null && sort.column === colName && sort.direction === "asc"
+          ? { column: colName, direction: "desc" }
+          : sort !== null && sort.column === colName
+            ? null
+            : { column: colName, direction: "asc" };
+      void (async () => {
+        try {
+          if (next === null) await unsortResult(resultId);
+          else await sortResult(resultId, next.column, next.direction);
+          setSort(next);
+          setLoadError(null);
+          inflight.current = new Set();
+          setScrollTop(0);
+          if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
+          setCache((prev) => (prev === null ? prev : { ...prev, pages: new Map() }));
+          // The in-memory filter cache is in the OLD order — drop it so the
+          // filter effect refetches in the new order.
+          setFullRows(null);
+          setSel(null);
+          const total = cacheRef.current?.totalRows ?? 0;
+          const { start, end } = visibleRange(0, viewportHeight, total);
+          void ensure(resultId, start, end);
+        } catch (e) {
+          setLoadError(errText(e));
+        }
+      })();
+    },
+    [sort, resultId, ensure, viewportHeight],
+  );
+
+  /** Fix #20: copy every row of the result set as CSV (fetches all pages). */
+  const copyAllRows = useCallback(async (): Promise<void> => {
+    const c = cacheRef.current;
+    if (c === null) return;
+    const all = await fetchAllRows(resultId, c.totalRows);
+    void copyText(all.map((r) => rowToCsv(r)).join("\n"));
+  }, [resultId]);
+
+  /** Fix #23: in-memory filtered rows (null when no filter is active). */
+  const displayRows = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (needle === "" || fullRows === null) return null;
+    return fullRows.filter((r) =>
+      r.some((v) => (v === null || v === undefined ? "" : String(v)).toLowerCase().includes(needle)),
+    );
+  }, [filter, fullRows]);
+  /** Live row count of whatever is displayed (filtered or paged) — read by
+   *  the scroll handler and the keyboard navigation. */
+  const totalRef = useRef(0);
+  totalRef.current = displayRows !== null ? displayRows.length : cache?.totalRows ?? 0;
+
+  /** Fix #38: keyboard cell navigation — arrows move the selection (scrolled
+   *  rows included), Ctrl+C copies the selected row as CSV. */
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>): void => {
+      if (totalRef.current === 0) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const maxCol = Math.max((cacheRef.current?.columns.length ?? 1) - 1, 0);
+        const cur = sel ?? { row: 0, col: 0 };
+        const next =
+          e.key === "ArrowDown"
+            ? { row: Math.min(cur.row + 1, totalRef.current - 1), col: cur.col }
+            : e.key === "ArrowUp"
+              ? { row: Math.max(cur.row - 1, 0), col: cur.col }
+              : e.key === "ArrowRight"
+                ? { row: cur.row, col: Math.min(cur.col + 1, maxCol) }
+                : { row: cur.row, col: Math.max(cur.col - 1, 0) };
+        setSel(next);
+        // Scroll the selection into view (header height accounted for).
+        const el = scrollRef.current;
+        if (el !== null) {
+          const top = HEADER_HEIGHT + next.row * ROW_HEIGHT;
+          const bottom = top + ROW_HEIGHT;
+          if (top < el.scrollTop) el.scrollTop = Math.max(0, top - HEADER_HEIGHT);
+          else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C") && sel !== null) {
+        const c = cacheRef.current;
+        const row =
+          displayRows !== null
+            ? displayRows[sel.row]
+            : c === null
+              ? undefined
+              : currentRow(c, sel.row);
+        if (row !== undefined && row !== null) void copyText(row.map(csvField).join(","));
+      }
+    },
+    [sel, displayRows],
+  );
+
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>): void => {
       const el = e.currentTarget;
       setScrollTop(el.scrollTop);
       const current = cacheRef.current;
-      if (current === null || current.totalRows === 0) return;
+      // Filter mode virtualizes the in-memory row list instead of pages.
+      if (current === null || totalRef.current === 0) return;
       // The sticky header occupies the first HEADER_HEIGHT px of scroll
       // content, so raw scrollTop already maps one-to-one onto canvas rows.
       const contentScroll = el.scrollTop;
       const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
-      const { start, end } = visibleRange(contentScroll, viewport, current.totalRows);
+      const { start, end } = visibleRange(contentScroll, viewport, totalRef.current);
       void ensure(resultId, start, end);
     },
     [ensure, resultId],
@@ -237,32 +410,83 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     return <div className="nv-grid-note">{t.editor.loadingResults}</div>;
   }
 
-  const { start, end } = visibleRange(scrollTop, viewportHeight, cache.totalRows);
+  const { start, end } = visibleRange(scrollTop, viewportHeight, totalRef.current);
   const columns = cache.columns;
-  const template = gridTemplate(columns.length, colWidths);
+  // Fix #37: the row-number gutter is the grid's first fixed track.
+  const template = `${GUTTER_WIDTH}px ${gridTemplate(columns.length, colWidths)}`;
+  // Fix #23: while filtering, the displayed set is the in-memory list.
+  const total = displayRows !== null ? displayRows.length : cache.totalRows;
+  const filtering = filter.trim() !== "";
 
   return (
-    <div className="nv-result-grid" ref={scrollRef} onScroll={onScroll}>
-      <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
-        {columns.map((col, ci) => (
-          <div key={col.name} className="nv-grid-th" title={`${col.name} (${col.type_tag})`}>
-            {col.name}
-            <ColResizeHandle
-              colIndex={ci}
-              label={`${t.grid.resizeColumn} — ${col.name}`}
-              onResize={resizeColumn}
-              onReset={resetColumn}
-            />
-          </div>
-        ))}
+    <div className="nv-result-wrap">
+      {filterOpen && (
+        <div className="nv-grid-filter-bar">
+          <input
+            ref={filterRef}
+            className="nv-grid-filter-input"
+            value={filter}
+            placeholder={t.editor.filterRowsPlaceholder}
+            aria-label={t.editor.filterRowsPlaceholder}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setFilterOpen(false);
+              }
+            }}
+          />
+          {fullLoading ? <span className="nv-grid-filter-note">{t.editor.filterLoading}</span> : null}
+        </div>
+      )}
+      <div
+        className="nv-result-grid"
+        ref={scrollRef}
+        onScroll={onScroll}
+        onKeyDown={onKeyDown}
+        tabIndex={0}
+        role="grid"
+        aria-label={t.editor.gridAria}
+      >
+        <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
+          <div className="nv-grid-th nv-grid-th-gutter" role="columnheader" aria-label="#" />
+          {columns.map((col, ci) => {
+          // Fix #10: unnamed engine columns render as "column N", never a
+          // dangling " (Type)" tooltip. Fix #15: the whole header cell is the
+          // sort button (cycle asc → desc → original order).
+          const label = columnLabel(col.name, ci);
+          const dir = sort !== null && sort.column === col.name ? sort.direction : null;
+          return (
+            <div key={`${ci}:${col.name}`} className="nv-grid-th" title={`${label} (${col.type_tag})`}>
+              <button
+                type="button"
+                className="nv-grid-th-sort"
+                title={dir === "asc" ? t.grid.sortDesc : dir === "desc" ? t.grid.sortNone : t.grid.sortAsc}
+                aria-label={`${label}: ${dir ?? t.grid.sortNone}`}
+                onClick={() => onSortClick(col.name)}
+              >
+                {label}
+                <span className="nv-grid-sort-ind" aria-hidden>
+                  {dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}
+                </span>
+              </button>
+              <ColResizeHandle
+                colIndex={ci}
+                label={`${t.grid.resizeColumn} — ${label}`}
+                onResize={resizeColumn}
+                onReset={resetColumn}
+              />
+            </div>
+          );
+        })}
       </div>
-      {cache.totalRows === 0 ? (
-        <div className="nv-grid-note">{t.editor.noRows}</div>
+      {total === 0 ? (
+        <div className="nv-grid-note">{filtering ? t.editor.noFilterMatches : t.editor.noRows}</div>
       ) : (
-        <div className="nv-grid-canvas" style={{ height: cache.totalRows * ROW_HEIGHT }}>
+        <div className="nv-grid-canvas" style={{ height: total * ROW_HEIGHT }}>
           {Array.from({ length: Math.max(0, end - start) }, (_, i) => {
             const rowIndex = start + i;
-            const row = currentRow(cache, rowIndex);
+            const row = displayRows !== null ? displayRows[rowIndex] : currentRow(cache, rowIndex);
             return (
               <div
                 key={rowIndex}
@@ -277,12 +501,20 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
                       }
                 }
               >
-                {columns.map((col, ci) => {
+                {/* Fix #37: row-number gutter (display-space numbering). */}
+                <div className="nv-grid-td nv-grid-gutter">{rowIndex + 1}</div>
+                {columns.map((_col, ci) => {
                   // Unfetched windows render empty cells — never fake NULLs.
-                  if (row === null) return <div key={col.name} className="nv-grid-td" />;
+                  // Keys are positional: engine columns can repeat or be "".
+                  if (row === null) return <div key={ci} className="nv-grid-td" />;
                   const display = cellDisplay(row[ci]);
+                  // Fix #38: highlight the keyboard-selected cell.
+                  const selected = sel !== null && sel.row === rowIndex && sel.col === ci;
                   return (
-                    <div key={col.name} className={`nv-grid-td${display.numeric ? " num" : ""}`}>
+                    <div
+                      key={ci}
+                      className={`nv-grid-td${display.numeric ? " num" : ""}${selected ? " nv-grid-cell-sel" : ""}`}
+                    >
                       {display.isNull ? <span className="nv-null">{t.editor.nullValue}</span> : display.text}
                     </div>
                   );
@@ -293,40 +525,53 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         </div>
       )}
       {ctxMenu !== null && (
-        <>
-          <div className="nv-ctx-backdrop" onClick={() => setCtxMenu(null)} />
-          <div className="nv-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu">
-            <button
-              type="button"
-              role="menuitem"
-              className="nv-ctx-item"
-              onClick={() => {
-                void copyText(rowToSql(columns, ctxMenu.row));
-                setCtxMenu(null);
-              }}
-            >
-              <span className="nv-ctx-check">
-                <Icon name="code" size={12} />
-              </span>
-              {t.editor.copyRowSql}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="nv-ctx-item"
-              onClick={() => {
-                void copyText(rowToCsv(ctxMenu.row));
-                setCtxMenu(null);
-              }}
-            >
-              <span className="nv-ctx-check">
-                <Icon name="copy" size={12} />
-              </span>
-              {t.editor.copyRowCsv}
-            </button>
-          </div>
-        </>
+        // Fix #20/#22: shared clamped menu shell + copy-all-rows entry.
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>
+          <button
+            type="button"
+            role="menuitem"
+            className="nv-ctx-item"
+            onClick={() => {
+              void copyAllRows();
+              setCtxMenu(null);
+            }}
+          >
+            <span className="nv-ctx-check">
+              <Icon name="copy" size={12} />
+            </span>
+            {t.editor.copyAllRows}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="nv-ctx-item"
+            onClick={() => {
+              void copyText(rowToSql(columns, ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            <span className="nv-ctx-check">
+              <Icon name="code" size={12} />
+            </span>
+            {t.editor.copyRowSql}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="nv-ctx-item"
+            onClick={() => {
+              void copyText(rowToCsv(ctxMenu.row));
+              setCtxMenu(null);
+            }}
+          >
+            <span className="nv-ctx-check">
+              <Icon name="copy" size={12} />
+            </span>
+            {t.editor.copyRowCsv}
+          </button>
+        </ContextMenu>
       )}
+      </div>
     </div>
   );
 }
