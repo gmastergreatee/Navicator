@@ -162,7 +162,7 @@ export default function QueryLogPanel() {
           </button>
         )}
       </div>
-      <p className="nv-hint nv-querylog-memory">{t.queryLog.memoryOnly}</p>
+      <p className="nv-hint nv-querylog-memory">{t.queryLog.persistedNote}</p>
       {error !== null && <p className="nv-form-error">{error}</p>}
       <ul className="nv-querylog-list">
         {visible.map((r) => (

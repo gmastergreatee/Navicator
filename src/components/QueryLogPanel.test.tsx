@@ -15,7 +15,8 @@
  *   the "first N shown" note when truncated.
  * - Clear is a two-step inline confirm; confirming calls `query_log_clear`
  *   and empties the list; canceling does nothing.
- * - The memory-only hint is always shown (the log never persists).
+ * - The persistence hint is always shown (GUI fix #13: the log survives
+ *   restarts via the SQLite-backed store).
  * - A failing query surfaces the error text.
  *
  * The Tauri command layer and clipboard are mocked.
@@ -162,11 +163,11 @@ describe("QueryLogPanel", () => {
     expect(screen.getByText(/boom/)).toBeTruthy();
   });
 
-  it("empty log shows the empty hint and the memory-only note", async () => {
+  it("empty log shows the empty hint and the persistence note", async () => {
     invokeMock.mockResolvedValue([]);
     render(<QueryLogPanel />);
     expect(await screen.findByText(t.queryLog.empty)).toBeTruthy();
-    expect(screen.getByText(t.queryLog.memoryOnly)).toBeTruthy();
+    expect(screen.getByText(t.queryLog.persistedNote)).toBeTruthy();
   });
 
   it("search re-queries only on Enter, with the trimmed term", async () => {

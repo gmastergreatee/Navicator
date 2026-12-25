@@ -80,6 +80,12 @@ pub fn run() {
             let store = storage::Storage::open(&data_dir)?;
             app.manage(store);
             app.manage(driver::default_registry());
+            // GUI fix #13: the query log persists to SQLite and survives
+            // restarts. Best-effort — a failure leaves it in-memory as before.
+            match querylog::init_persistence(&data_dir.join("navicator.db")) {
+                Ok(_) => {}
+                Err(e) => eprintln!("query log persistence unavailable: {e}"),
+            }
             // M2: one pooled session per open connection, shared by every
             // browse/DDL command (driver/mod.rs SessionPool).
             app.manage(driver::SessionPool::new());
@@ -147,6 +153,8 @@ pub fn run() {
             commands::editor_run,
             commands::editor_cancel,
             commands::query_page,
+            commands::result_sort,
+            commands::result_unsort,
             commands::result_export_csv,
             commands::import_preview,
             commands::import_execute,

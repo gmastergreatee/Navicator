@@ -1,21 +1,25 @@
-//! M8 Stage C: the in-memory query log.
+//! M8 Stage C: the query log.
 //!
 //! Every statement the process sends — editor batches, grid CRUD saves,
 //! internal catalog/DDL/completion/diagram queries — is recorded here by the
 //! [`crate::driver::LoggingSession`] wrapper every pooled session passes
-//! through. The log is **memory-only**: a capped ring buffer that never
-//! touches disk and clears on exit (m8-history-snippets.md task 5).
+//! through. The ring buffer is capped (task 1 policy) and — since GUI fix
+//! #13 — **persisted** to a `query_log` table in the app's SQLite store, so
+//! the log survives restarts. Persistence is best-effort: when the store is
+//! unavailable the log stays purely in-memory, exactly like before.
 //!
 //! Each entry keeps a size-capped **result snapshot** (first N rows within
 //! M bytes) so a logged query is inspectable at a glance; huge results keep
 //! only the snapshot, never the full payload (task 7).
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use crate::driver::{ColumnMeta, RowSet};
 
@@ -55,7 +59,7 @@ impl LogCategory {
 /// Size-capped preview of a statement's result (task 7). `total_rows` is the
 /// FULL row count of the captured result set; `truncated` says the snapshot
 /// holds fewer rows than that (or stopped early on the byte cap).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogSnapshot {
     pub columns: Vec<ColumnMeta>,
     pub rows: Vec<Vec<serde_json::Value>>,
@@ -104,6 +108,211 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     LOG.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// ---------------------------------------------------------------------------
+// Persistence (GUI fix #13): best-effort SQLite mirror of the ring buffer.
+// ---------------------------------------------------------------------------
+
+/// Owns the persistence connection. Kept in its own static so `push` can
+/// mirror inserts/evicts under the LOG lock without touching [`Storage`].
+static PERSIST: Mutex<Option<Connection>> = Mutex::new(None);
+
+/// Diagnostic (tests only): the most recent persist-insert failure.
+#[cfg(test)]
+static LAST_PERSIST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Diagnostic (tests only): take the recorded persist-insert error, if any.
+#[cfg(test)]
+fn take_persist_error() -> Option<String> {
+    LAST_PERSIST_ERROR.lock().unwrap().take()
+}
+
+const PERSIST_TABLE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS query_log (
+    seq           INTEGER PRIMARY KEY,
+    at_ms         INTEGER NOT NULL,
+    connection_id TEXT NOT NULL,
+    database      TEXT,
+    category      TEXT NOT NULL,
+    sql           TEXT NOT NULL,
+    duration_ms   INTEGER NOT NULL,
+    status        TEXT NOT NULL,
+    error         TEXT,
+    snapshot      TEXT
+);
+"#;
+
+/// One `query_log` row as stored (wire-shaped; `LogEntry` borrows `&'static
+/// str` for `status`, which does not deserialize).
+#[derive(Serialize, Deserialize)]
+struct PersistedRow {
+    seq: i64,
+    at_ms: i64,
+    connection_id: String,
+    database: Option<String>,
+    category: String,
+    sql: String,
+    duration_ms: i64,
+    status: String,
+    error: Option<String>,
+    snapshot: Option<LogSnapshot>,
+}
+
+impl PersistedRow {
+    fn from_entry(e: &LogEntry) -> Self {
+        Self {
+            seq: e.seq as i64,
+            at_ms: e.at_ms,
+            connection_id: e.connection_id.clone(),
+            database: e.database.clone(),
+            category: serde_json::to_string(&e.category)
+                .unwrap_or_else(|_| "\"internal\"".into())
+                .trim_matches('"')
+                .to_string(),
+            sql: e.sql.clone(),
+            duration_ms: e.duration_ms as i64,
+            status: e.status.to_string(),
+            error: e.error.clone(),
+            snapshot: e.snapshot.clone(),
+        }
+    }
+
+    fn to_entry(&self) -> LogEntry {
+        LogEntry {
+            seq: self.seq as u64,
+            at_ms: self.at_ms,
+            connection_id: self.connection_id.clone(),
+            database: self.database.clone(),
+            category: LogCategory::parse(&self.category).unwrap_or(LogCategory::Internal),
+            sql: self.sql.clone(),
+            duration_ms: self.duration_ms as u64,
+            status: if self.status == "ok" { "ok" } else { "error" },
+            error: self.error.clone(),
+            snapshot: self.snapshot.clone(),
+        }
+    }
+}
+
+fn persist_conn() -> std::sync::MutexGuard<'static, Option<Connection>> {
+    PERSIST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Open (creating if needed) the persistence table at `db_path`, seed the
+/// ring buffer with the newest stored entries, and keep the connection for
+/// future inserts. Returns how many entries were restored. Errors are the
+/// caller's to treat as "stay in-memory".
+pub fn init_persistence(db_path: &Path) -> Result<usize, String> {
+    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    init_with(conn)
+}
+
+/// [`init_persistence`] against an already-open connection (test seam).
+pub fn init_with(conn: Connection) -> Result<usize, String> {
+    conn.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    conn.execute_batch(PERSIST_TABLE_SQL).map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT seq, at_ms, connection_id, database, category, sql, duration_ms, \
+             status, error, snapshot FROM query_log ORDER BY seq DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![QUERY_LOG_CAP as i64], |row| {
+            let snap_raw: Option<String> = row.get(9)?;
+            let snapshot = match snap_raw {
+                Some(s) => serde_json::from_str(&s).ok(),
+                None => None,
+            };
+            Ok(PersistedRow {
+                seq: row.get(0)?,
+                at_ms: row.get(1)?,
+                connection_id: row.get(2)?,
+                database: row.get(3)?,
+                category: row.get(4)?,
+                sql: row.get(5)?,
+                duration_ms: row.get(6)?,
+                status: row.get(7)?,
+                error: row.get(8)?,
+                snapshot,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    // Newest-first query → oldest-first ring (push_back keeps newest at back).
+    // Corrupt rows are skipped, never fatal: persistence is best-effort.
+    let mut loaded: Vec<LogEntry> = Vec::new();
+    let mut max_seq: i64 = -1;
+    for row in rows.flatten() {
+        max_seq = max_seq.max(row.seq);
+        loaded.push(row.to_entry());
+    }
+    drop(stmt); // end conn's borrow before the connection is moved below.
+    loaded.reverse();
+    let mut guard = state();
+    let mut st = State::new();
+    for e in loaded {
+        st.entries.push_back(e);
+    }
+    st.seq = AtomicU64::new((max_seq + 1).max(0) as u64);
+    while st.entries.len() > st.cap {
+        st.entries.pop_front();
+    }
+    let restored = st.entries.len();
+    *guard = Some(st);
+    *persist_conn() = Some(conn);
+    Ok(restored)
+}
+
+/// Mirror one insert (best-effort; failures never break logging).
+fn persist_insert(entry: &LogEntry) {
+    let guard = persist_conn();
+    let Some(conn) = guard.as_ref() else { return };
+    let row = PersistedRow::from_entry(entry);
+    let json = serde_json::to_string(&row.snapshot).ok();
+    let res = conn.execute(
+        "INSERT OR REPLACE INTO query_log \
+         (seq, at_ms, connection_id, database, category, sql, duration_ms, status, error, snapshot) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            row.seq,
+            row.at_ms,
+            row.connection_id,
+            row.database,
+            row.category,
+            row.sql,
+            row.duration_ms,
+            row.status,
+            row.error,
+            json,
+        ],
+    );
+    #[cfg(test)]
+    if let Err(e) = res {
+        *LAST_PERSIST_ERROR.lock().unwrap() = Some(format!("insert seq={}: {e}", row.seq));
+    }
+    #[cfg(not(test))]
+    let _ = res;
+}
+
+/// Mirror one ring eviction (best-effort).
+fn persist_evict(seq: u64) {
+    let guard = persist_conn();
+    let Some(conn) = guard.as_ref() else { return };
+    let _ = conn.execute("DELETE FROM query_log WHERE seq = ?1", params![seq as i64]);
+}
+
+/// Mirror a full clear (best-effort).
+fn persist_clear() {
+    let guard = persist_conn();
+    let Some(conn) = guard.as_ref() else { return };
+    let _ = conn.execute("DELETE FROM query_log", []);
+}
+
+/// Test seam: drop the persistence connection (leaves the ring as-is).
+#[cfg(test)]
+fn reset_persistence() {
+    *persist_conn() = None;
+}
+
+
 /// Test seam: reset the log to a fresh, capped buffer.
 pub fn reset() {
     *state() = Some(State::new());
@@ -115,7 +324,9 @@ pub fn set_cap(cap: usize) {
     let st = guard.get_or_insert_with(State::new);
     st.cap = cap.max(1);
     while st.entries.len() > st.cap {
-        st.entries.pop_front();
+        if let Some(evicted) = st.entries.pop_front() {
+            persist_evict(evicted.seq);
+        }
     }
 }
 
@@ -150,10 +361,15 @@ fn push(
         error,
         snapshot,
     };
+    let persisted = entry.clone();
     st.entries.push_back(entry);
     while st.entries.len() > st.cap {
-        st.entries.pop_front();
+        if let Some(evicted) = st.entries.pop_front() {
+            persist_evict(evicted.seq);
+        }
     }
+    drop(guard);
+    persist_insert(&persisted);
 }
 
 /// Record a successful statement with an optional result snapshot.
@@ -243,17 +459,20 @@ pub fn list(category: Option<&str>, search: Option<&str>, limit: u64) -> Vec<Log
     out
 }
 
-/// Drop every entry; returns how many were removed.
+/// Drop every entry; returns how many were removed (memory + persisted table).
 pub fn clear() -> u64 {
     let mut guard = state();
-    match guard.as_mut() {
+    let n = match guard.as_mut() {
         Some(st) => {
             let n = st.entries.len() as u64;
             st.entries.clear();
             n
         }
         None => 0,
-    }
+    };
+    drop(guard);
+    persist_clear();
+    n
 }
 
 /// Current entry count (never above the cap).
@@ -486,5 +705,136 @@ mod tests {
         set_cap(5);
         record_ok(LogCategory::Editor, "c1", None, "lazy".into(), Instant::now(), None);
         assert_eq!(list(None, None, 0)[0].sql, "lazy");
+    }
+
+    // -- persistence (GUI fix #13) -------------------------------------------
+
+    /// Unique temp-file path per call (process id + counter) so parallel
+    /// test runs never collide.
+    fn temp_db_path() -> std::path::PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("navicator-querylog-test-{}-{}.db", std::process::id(), n))
+    }
+
+    #[test]
+    fn persistence_round_trips_entries_across_reopen() {
+        let _guard = lock();
+        let path = temp_db_path();
+        // "Session 1": record entries through the persistence connection.
+        let conn = Connection::open(&path).expect("open");
+        init_with(conn).expect("init");
+        record_ok(LogCategory::Editor, "c1", None, "SELECT 1".into(), Instant::now(), None);
+        record_ok(
+            LogCategory::Grid,
+            "c2",
+            Some("db2".into()),
+            "UPDATE t".into(),
+            Instant::now(),
+            Some(snapshot_of(&[col("a")], &rows(2, 0))),
+        );
+        record_err(
+            LogCategory::Editor,
+            "c1",
+            Some("db1".into()),
+            "BAD".into(),
+            Instant::now(),
+            "boom".into(),
+        );
+        reset_persistence();
+        // "Session 2": fresh ring, re-init from the same file.
+        *state() = None;
+        let conn2 = Connection::open(&path).expect("reopen");
+        let restored = init_with(conn2).expect("re-init");
+        assert_eq!(restored, 3);
+        let all = list(None, None, 0);
+        assert_eq!(all.len(), 3);
+        // Newest first, every field round-tripped.
+        assert_eq!(all[0].sql, "BAD");
+        assert_eq!(all[0].status, "error");
+        assert_eq!(all[0].error.as_deref(), Some("boom"));
+        assert_eq!(all[0].database.as_deref(), Some("db1"));
+        assert_eq!(all[0].category, LogCategory::Editor);
+        assert_eq!(all[1].sql, "UPDATE t");
+        assert_eq!(all[1].category, LogCategory::Grid);
+        let snap = all[1].snapshot.as_ref().expect("snapshot");
+        assert_eq!(snap.columns[0].name, "a");
+        assert_eq!(snap.rows.len(), 2);
+        assert_eq!(all[2].sql, "SELECT 1");
+        assert_eq!(all[2].status, "ok");
+        // seq continues past the persisted maximum (no PK collision).
+        record_ok(LogCategory::Editor, "c1", None, "SELECT 3".into(), Instant::now(), None);
+        assert_eq!(list(None, None, 0)[0].seq, 3);
+        reset_persistence();
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn persistence_mirrors_evictions_and_clear() {
+        let _guard = lock();
+        let path = temp_db_path();
+        let conn = Connection::open(&path).expect("open");
+        init_with(conn).expect("init");
+        set_cap(2);
+        for i in 0..5 {
+            record_ok(LogCategory::Editor, "c1", None, format!("Q{i}"), Instant::now(), None);
+        }
+        assert_eq!(len(), 2);
+        let err = take_persist_error();
+        assert!(err.is_none(), "persist insert failed: {err:?}");
+        // The table holds exactly the two surviving entries.
+        let probe = Connection::open(&path).expect("probe");
+        let count: i64 = probe
+            .query_row("SELECT COUNT(*) FROM query_log", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 2);
+        assert_eq!(clear(), 2);
+        let count: i64 = probe
+            .query_row("SELECT COUNT(*) FROM query_log", [], |r| r.get(0))
+            .expect("count2");
+        assert_eq!(count, 0);
+        reset_persistence();
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn persistence_skips_corrupt_rows_without_failing() {
+        let _guard = lock();
+        let path = temp_db_path();
+        let conn = Connection::open(&path).expect("open");
+        init_with(conn).expect("init");
+        record_ok(LogCategory::Editor, "c1", None, "GOOD".into(), Instant::now(), None);
+        // Hand-inject a row with a corrupt snapshot payload via a second
+        // connection (init_with consumed the first).
+        let probe = Connection::open(&path).expect("probe");
+        probe
+            .execute(
+                "INSERT INTO query_log (seq, at_ms, connection_id, database, category, sql, \
+                 duration_ms, status, error, snapshot) VALUES (99, 1, 'c9', NULL, 'editor', 'CORRUPT', \
+                 0, 'ok', NULL, '{not json')",
+                [],
+            )
+            .expect("inject");
+        reset_persistence();
+        *state() = None;
+        let conn2 = Connection::open(&path).expect("reopen");
+        // The corrupt-snapshot row still loads (snapshot degrades to None);
+        // the log is usable either way.
+        let restored = init_with(conn2).expect("re-init");
+        assert_eq!(restored, 2);
+        let all = list(None, None, 0);
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().any(|e| e.sql == "GOOD" && e.snapshot.is_none()));
+        reset_persistence();
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn records_without_persistence_stay_in_memory_only() {
+        let _guard = lock();
+        reset();
+        reset_persistence();
+        record_ok(LogCategory::Editor, "c1", None, "NOPERSIST".into(), Instant::now(), None);
+        assert_eq!(list(None, None, 0)[0].sql, "NOPERSIST");
     }
 }
