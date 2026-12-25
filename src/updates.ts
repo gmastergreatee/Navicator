@@ -20,7 +20,27 @@ function errText(e: unknown) {
   return String(e);
 }
 
-export async function checkForUpdates() {
+/**
+ * Audit #61: the result alert is a NATIVE modal — re-triggering Help ▸ Check
+ * for updates while one is still open used to queue a second identical dialog,
+ * so closing it revealed another ("stuck" on the up-to-date alert). The whole
+ * check → consent → alert flow is therefore a single in-flight unit: a repeat
+ * trigger while any part of it is running returns the SAME promise and shows
+ * no additional dialog. The alert is awaited so the unit only ends once the
+ * user has dismissed it.
+ */
+let inFlight: Promise<void> | null = null;
+
+export function checkForUpdates(): Promise<void> {
+  if (inFlight !== null) return inFlight;
+  const p = runCheck().finally(() => {
+    inFlight = null;
+  });
+  inFlight = p;
+  return p;
+}
+
+async function runCheck(): Promise<void> {
   let message;
   try {
     const update = await check();
@@ -36,5 +56,10 @@ export async function checkForUpdates() {
   } catch (e) {
     message = errText(e);
   }
-  window.alert(message);
+  try {
+    await window.alert(message);
+  } catch {
+    // A failed/dismissed modal must not reject the public API (callers are
+    // fire-and-forget) nor leave the in-flight guard set.
+  }
 }

@@ -83,4 +83,56 @@ describe("checkForUpdates", () => {
     expect(update.downloadAndInstall).not.toHaveBeenCalled();
     expect(alertSpy).toHaveBeenCalledWith(t.updates.declined.replace("{version}", "3.0.0"));
   });
+
+  // --- Audit #61: repeat triggers must not stack native dialogs -------------
+  it("collapses concurrent triggers into a single check and alert", async () => {
+    check.mockResolvedValue(null);
+    const p1 = checkForUpdates();
+    const p2 = checkForUpdates();
+    expect(p1).toBe(p2); // same in-flight unit, not a second dialog
+    await Promise.all([p1, p2]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the unit alive while the result alert is still open", async () => {
+    check.mockResolvedValue(null);
+    let release!: () => void;
+    alertSpy.mockImplementation(() => new Promise<void>((res) => (release = res)));
+    const p1 = checkForUpdates();
+    await vi.waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
+    const p2 = checkForUpdates(); // user re-triggers while alert is open
+    expect(p2).toBe(p1);
+    expect(check).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([p1, p2]);
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a fresh check once the first unit completed", async () => {
+    check.mockResolvedValue(null);
+    await checkForUpdates();
+    await checkForUpdates();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(alertSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the guard on the error path so retries work", async () => {
+    check.mockRejectedValueOnce(new Error("feed unreachable"));
+    await checkForUpdates();
+    expect(alertSpy).toHaveBeenCalledWith("feed unreachable");
+    check.mockResolvedValue(null);
+    await checkForUpdates();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(alertSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("never leaves a stale guard when the alert itself rejects", async () => {
+    check.mockResolvedValue(null);
+    alertSpy.mockRejectedValue(new Error("dialog gone"));
+    await expect(checkForUpdates()).resolves.toBeUndefined();
+    check.mockResolvedValue(null);
+    await checkForUpdates();
+    expect(check).toHaveBeenCalledTimes(2);
+  });
 });
