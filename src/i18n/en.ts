@@ -30,6 +30,8 @@ export const en = {
     failed: "Connection failed",
     delete: "Delete",
     deleteConfirm: "Delete this connection? The stored password is removed too.",
+    // Audit #85: Navicat-parity Duplicate action on the edit form.
+    duplicate: "Duplicate",
     // Fix #12: right-click context menu on connection rows.
     connect: "Connect",
     save: "Save connection",

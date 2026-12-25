@@ -166,6 +166,11 @@ function localErrors(f: FormState): string[] {
 export default function ConnectionManager({ onClose }: { onClose: () => void }) {
   const state = useApp();
   const editing = state.connections.find((c) => c.id === state.editingId) ?? null;
+  // Audit #85 (Navicat parity): Duplicate clones the current form into a NEW
+  // connection. While duplicating, every "editing" affordance (title, delete,
+  // Save target id) behaves like a new-connection form.
+  const [duplicating, setDuplicating] = useState(false);
+  const effectiveEditing = duplicating ? null : editing;
   // Store-driven exit phase: scrim click / Escape call requestCloseManager,
   // which keeps the overlay mounted while its exit animation plays; onClose
   // fires when the animation ends (or after the fallback timeout). Saving
@@ -197,6 +202,7 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
     setTestResult(null);
     setConfirmDelete(false);
     setTestOnSave(false);
+    setDuplicating(false);
   }, [initial]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
@@ -205,7 +211,7 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   /** Shared wire payload for Test and Save (identical shape by contract). */
   function formRequest(): SaveConnectionRequest {
     return {
-      id: editing ? editing.id : null,
+      id: duplicating || !effectiveEditing ? null : effectiveEditing.id,
       name: form.name.trim() || "unsaved",
       config: formToConfig(form),
       password: form.password === "" ? null : form.password,
@@ -271,10 +277,10 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={editing ? t.connections.edit : t.connections.add}
+        aria-label={effectiveEditing ? t.connections.edit : t.connections.add}
       >
         <header className="nv-slide-head">
-          <h2>{editing ? t.connections.edit : t.connections.add}</h2>
+          <h2>{effectiveEditing ? t.connections.edit : t.connections.add}</h2>
           <button className="nv-icon-btn" onClick={requestClose} aria-label={t.settings.close}>
             <Icon name="x" />
           </button>
@@ -514,14 +520,25 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
         </div>
 
         <footer className="nv-slide-foot">
-          {editing && (
+          {effectiveEditing && (
             <div className="nv-confirm inline">
+              {/* Audit #85: Navicat-parity Duplicate — clones the form into a
+                  new connection ("name (copy)"), switching Save to a create. */}
+              <button
+                className="nv-btn sm"
+                onClick={() => {
+                  set("name", form.name.trim() === "" ? form.name : `${form.name.trim()} (copy)`);
+                  setDuplicating(true);
+                }}
+              >
+                <Icon name="copy" size={12} /> {t.connections.duplicate}
+              </button>
               {confirmDelete ? (
                 <>
                   <span>{t.connections.deleteConfirm}</span>
                   <button
                     className="nv-btn danger sm"
-                    onClick={() => void deleteConnection(editing.id).then(requestClose)}
+                    onClick={() => void deleteConnection(effectiveEditing.id).then(requestClose)}
                   >
                     {t.connections.delete}
                   </button>

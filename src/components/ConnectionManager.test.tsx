@@ -16,7 +16,8 @@ import ConnectionManager from "./ConnectionManager";
 import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { Capabilities, EngineInfo } from "../api";
+import type { Capabilities, ConnectionSummary, EngineInfo, MssqlConfig } from "../api";
+import { CONFIG_SCHEMA_VERSION } from "../api";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -308,6 +309,83 @@ describe("integer-only port/timeout (GUI fix #18)", () => {
     expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(
       t.form.queryTimeout,
     );
+  });
+});
+
+describe("duplicate connection (audit #85)", () => {
+  const EDIT_CONFIG = {
+    engine: "mssql",
+    version: CONFIG_SCHEMA_VERSION,
+    host: "srv",
+    port: 1433,
+    instance: null,
+    database: "Db",
+    auth: { mode: "sql", user: "u", password: null },
+    tls: { encrypt: true, trust_cert: false, ca_file: null },
+    transport: { kind: "tcp" },
+    query_timeout_secs: null,
+    application_name: "Navicator",
+  } as unknown as MssqlConfig;
+
+  const CONN = {
+    id: "c1",
+    name: "LiveDb",
+    engine: "mssql",
+    host: "srv",
+    port: 1433,
+    database: "Db",
+    user: "u",
+    auth_mode: "sql",
+    tls: true,
+    color: null,
+    note: null,
+    has_password: false,
+    created_at: 0,
+    updated_at: 0,
+    config: EDIT_CONFIG,
+  } as unknown as ConnectionSummary;
+
+  const dupButton = (view: View): HTMLButtonElement | undefined =>
+    [...view.container.querySelectorAll<HTMLButtonElement>(".nv-slide-foot button")].find(
+      (b) => b.textContent?.trim() === t.connections.duplicate,
+    );
+
+  it("shows only when editing an existing connection", () => {
+    setup({ connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    expect(dupButton(view)).not.toBeUndefined();
+  });
+
+  it("is hidden on a new-connection form", () => {
+    setup({ connections: [CONN], editingId: null, engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    expect(dupButton(view)).toBeUndefined();
+  });
+
+  it("clones the form into a new connection under a '(copy)' name", async () => {
+    setup({ connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    expect(view.container.querySelector("h2")!.textContent).toBe(t.connections.edit);
+    fireEvent.click(dupButton(view)!);
+    expect(view.container.querySelector("h2")!.textContent).toBe(t.connections.add);
+    expect(view.container.querySelector<HTMLInputElement>("input")!.value).toBe("LiveDb (copy)");
+    expect(view.container.querySelector<HTMLInputElement>(".nv-field-row input")!.value).toBe("srv");
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    const saved = invokeMock.mock.calls.find((c) => c[0] === "connections_save")?.[1] as {
+      request?: { id?: string | null; name?: string; config?: { host?: string } };
+    };
+    expect(saved.request?.id).toBeNull();
+    expect(saved.request?.name).toBe("LiveDb (copy)");
+    expect(saved.request?.config?.host).toBe("srv");
+  });
+
+  it("the duplicate button hides while duplicating (already in new mode)", () => {
+    setup({ connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fireEvent.click(dupButton(view)!);
+    expect(view.container.querySelector<HTMLInputElement>("input")!.value).toBe("LiveDb (copy)");
+    expect(dupButton(view)).toBeUndefined();
   });
 });
 
