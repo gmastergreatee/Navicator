@@ -25,6 +25,7 @@ import { fuzzyHighlight, fuzzyMatch } from "../util/fuzzy";
 import { loadRecents, pushRecent } from "../util/recents";
 import { Icon, type IconName } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
+import { trapTab, useRestoreFocus } from "../util/focus";
 import { useActiveEditor } from "../editor/activeEditor";
 import { useGridStore } from "../editor/gridStore";
 import { openSqlFile, saveSqlFile } from "../editor/fileActions";
@@ -63,6 +64,10 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   // longer resolve to an item (e.g. a command whose gate closed) are skipped.
   const [recents, setRecents] = useState<string[]>(() => loadRecents());
   const inputRef = useRef<HTMLInputElement>(null);
+  // Audit #82/#83: Tab stays inside the palette card; focus returns to the
+  // trigger (menu button / palette keybind context) on close.
+  const cardRef = useRef<HTMLDivElement>(null);
+  useRestoreFocus();
   // Store-driven exit phase: scrim click / Escape call requestClosePalette,
   // which keeps the overlay mounted while its exit animation plays; onClose
   // fires when the animation ends (or after the fallback timeout).
@@ -308,9 +313,11 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
       className="nv-overlay palette-overlay"
       data-closing={state.paletteClosing ? "" : undefined}
       onClick={requestClose}
+      onKeyDown={(e) => trapTab(e, cardRef.current)}
       onAnimationEnd={onAnimationEnd}
     >
       <div
+        ref={cardRef}
         className="nv-palette"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}

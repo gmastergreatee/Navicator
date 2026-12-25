@@ -36,6 +36,7 @@ import { TOKEN_KEYS } from "../theme/tokens";
 import { toColorInput } from "../util/color";
 import { Icon } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
+import { trapTab, useRestoreFocus } from "../util/focus";
 
 /**
  * Fix #59: turn raw input into a committed cap. Returns the rounded value
@@ -72,10 +73,13 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   // Audit #81: focus the dialog on open — every other dialog autoFocuses
   // (Manager name, Palette input, Export first field). The close button is
   // the first interactive element, so it takes the initial focus.
+  // Audit #82/#83: Tab stays inside the card; focus returns to the trigger.
   const closeRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     closeRef.current?.focus();
   }, []);
+  useRestoreFocus();
 
   function commitCap(): void {
     if (capDraft === null) return;
@@ -96,9 +100,11 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
       className="nv-overlay nv-modal-overlay"
       data-closing={state.settingsClosing ? "" : undefined}
       onClick={requestClose}
+      onKeyDown={(e) => trapTab(e, cardRef.current)}
       onAnimationEnd={onAnimationEnd}
     >
       <div
+        ref={cardRef}
         className="nv-modal-card wide"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}

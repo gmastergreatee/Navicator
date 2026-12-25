@@ -11,6 +11,7 @@ import type { CsvOptions } from "../api";
 import { defaultCsvOptions } from "../api";
 import { en as t } from "../i18n/en";
 import { useEnterMotion } from "../components/overlay-motion";
+import { trapTab, useRestoreFocus } from "../util/focus";
 
 /** Last-used options (session memory). Defaults on first use. */
 let lastOptions: CsvOptions = defaultCsvOptions();
@@ -30,21 +31,12 @@ export default function ExportDialog({ onCancel, onSubmit }: ExportDialogProps) 
   const partyEnter = useEnterMotion();
   const firstField = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  // Audit #82: focus returns to the export button (the trigger) on close.
+  useRestoreFocus();
 
   useEffect(() => {
     firstField.current?.focus();
   }, []);
-
-  /** Focusable controls inside the dialog card, in DOM order. */
-  const focusables = (): HTMLElement[] => {
-    const card = cardRef.current;
-    if (card === null) return [];
-    return Array.from(
-      card.querySelectorAll<HTMLElement>(
-        "input, select, textarea, button, [href], [tabindex]:not([tabindex='-1'])",
-      ),
-    ).filter((el) => !el.hasAttribute("disabled"));
-  };
 
   const set = <K extends keyof CsvOptions>(key: K, value: CsvOptions[K]): void =>
     setOpts((prev) => ({ ...prev, [key]: value }));
@@ -66,26 +58,9 @@ export default function ExportDialog({ onCancel, onSubmit }: ExportDialogProps) 
           onCancel();
           return;
         }
-        // Fix #28: Tab focus stays inside the dialog — Tab on the last control
-        // wraps to the first, Shift+Tab on the first wraps to the last, and a
-        // focus that escaped the card is pulled back in.
-        if (e.key !== "Tab") return;
-        const card = cardRef.current;
-        if (card === null) return;
-        const items = focusables();
-        if (items.length === 0) return;
-        const active = document.activeElement;
-        const inside = active !== null && card.contains(active);
-        if (!inside) {
-          e.preventDefault();
-          (e.shiftKey ? items[items.length - 1] : items[0]).focus();
-        } else if (e.shiftKey && active === items[0]) {
-          e.preventDefault();
-          items[items.length - 1].focus();
-        } else if (!e.shiftKey && active === items[items.length - 1]) {
-          e.preventDefault();
-          items[0].focus();
-        }
+        // Fix #28 (audit #83): Tab focus stays inside the dialog — now via
+        // the shared util/focus trapTab so every dialog behaves identically.
+        trapTab(e, cardRef.current);
       }}
     >
       <div

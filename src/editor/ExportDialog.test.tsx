@@ -199,4 +199,15 @@ describe("focus trap (fix #28)", () => {
     fireEvent.keyDown(overlay(view), { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  // Audit #82: closing the dialog returns focus to its trigger element.
+  it("unmounting restores focus to the trigger element", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = mount();
+    view.unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });

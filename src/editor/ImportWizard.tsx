@@ -36,6 +36,7 @@ import { pluralCount } from "../i18n/plural";
 import { useApp, requestCloseImport } from "../state/store";
 import { useEnterMotion, useOverlayClose } from "../components/overlay-motion";
 import { openGridTab } from "./workspace";
+import { trapTab, useRestoreFocus } from "../util/focus";
 
 /** Last-used options (session memory). Defaults on first use. */
 let lastOptions: ImportOptions = defaultImportOptions();
@@ -112,6 +113,10 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   // Stale-response guard: every async flow bumps the generation; only the
   // newest generation may write state (same pattern as runs.ts).
   const genRef = useRef(0);
+
+  // Audit #82: focus returns to the wizard's trigger on close.
+  const cardRef = useRef<HTMLDivElement>(null);
+  useRestoreFocus();
 
   // Enumerate user tables: root -> database -> schema -> tables. The backend
   // applies the system-object filter per schema, so one pass per candidate
@@ -330,12 +335,14 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
       className="nv-overlay import-overlay"
       data-closing={state.importClosing ? "" : undefined}
       onAnimationEnd={onAnimationEnd}
+      onKeyDown={(e) => trapTab(e, cardRef.current)}
       role="dialog"
       aria-modal="true"
       aria-label={t.import.title}
       onClick={requestCloseImport}
     >
       <div
+        ref={cardRef}
         className="nv-modal-card wide import-wizard-card"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}

@@ -602,3 +602,15 @@ describe("overlay chrome", () => {
     await waitFor(() => expect(mocks.importCancel).toHaveBeenCalledWith("imp-7"));
   });
 });
+
+describe("focus restore (audit #82)", () => {
+  it("unmounting restores focus to the trigger element", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = mount();
+    view.unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});

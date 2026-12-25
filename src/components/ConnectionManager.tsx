@@ -8,7 +8,7 @@
  * (unsaved config), Save, and Delete-with-confirm.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CONFIG_SCHEMA_VERSION,
   type ConnectTest,
@@ -25,6 +25,7 @@ import {
 } from "../state/store";
 import { Icon } from "./icons";
 import { useEnterMotion, useOverlayClose } from "./overlay-motion";
+import { trapTab, useRestoreFocus } from "../util/focus";
 
 const DEFAULT_CONFIG: MssqlConfig = {
   engine: "mssql",
@@ -251,14 +252,20 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
 
   const engines = state.engines;
 
+  // Audit #82/#83: Tab stays inside the card; focus returns to the trigger.
+  const cardRef = useRef<HTMLDivElement>(null);
+  useRestoreFocus();
+
   return (
     <div
       className="nv-overlay nv-modal-overlay"
       data-closing={state.managerClosing ? "" : undefined}
       onClick={requestClose}
+      onKeyDown={(e) => trapTab(e, cardRef.current)}
       onAnimationEnd={onAnimationEnd}
     >
       <div
+        ref={cardRef}
         className="nv-modal-card"
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}

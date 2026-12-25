@@ -110,6 +110,39 @@ describe("modal semantics (audit #76)", () => {
   });
 });
 
+describe("focus trap + restore (audit #82/#83)", () => {
+  const focusables = (container: HTMLElement): HTMLElement[] =>
+    [...container.querySelectorAll<HTMLElement>(
+      ".nv-modal-card input, .nv-modal-card select, .nv-modal-card textarea, .nv-modal-card button, .nv-modal-card [href], .nv-modal-card [tabindex]:not([tabindex='-1'])",
+    )].filter((el) => !el.hasAttribute("disabled"));
+
+  it("Tab on the last control wraps focus to the first", () => {
+    const { view } = mount();
+    const items = focusables(view.container);
+    (items[items.length - 1] as HTMLElement).focus();
+    fireEvent.keyDown(view.container.querySelector(".nv-modal-overlay")!, { key: "Tab" });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("a focus that escaped the card is pulled back in", () => {
+    const { view } = mount();
+    const items = focusables(view.container);
+    (document.body as HTMLElement).focus();
+    fireEvent.keyDown(view.container.querySelector(".nv-modal-overlay")!, { key: "Tab" });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("unmounting restores focus to the trigger element", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const { view } = mount();
+    view.unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});
+
 describe("theme card selection (audit #79)", () => {
   it("exactly one theme card is aria-pressed and follows selection", () => {
     const { view } = mount();

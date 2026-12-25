@@ -331,6 +331,34 @@ describe("listbox semantics (audit #72)", () => {
   });
 });
 
+describe("focus trap + restore (audit #82/#83)", () => {
+  it("Tab on the last option wraps focus to the search input", () => {
+    const view = mount();
+    const options = itemButtons(view);
+    (options[options.length - 1] as HTMLElement).focus();
+    fireEvent.keyDown(view.container.querySelector(".palette-overlay")!, { key: "Tab" });
+    expect(document.activeElement).toBe(view.container.querySelector(".nv-palette-input input"));
+  });
+
+  it("a focus that escaped the palette is pulled back in", () => {
+    const view = mount();
+    (document.body as HTMLElement).focus();
+    fireEvent.keyDown(view.container.querySelector(".palette-overlay")!, { key: "Tab", shiftKey: true });
+    const options = itemButtons(view);
+    expect(document.activeElement).toBe(options[options.length - 1]);
+  });
+
+  it("unmounting restores focus to the trigger element", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = mount();
+    view.unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});
+
 describe("fuzzy filtering", () => {
   it("narrows to fuzzy matches only ('paper' selects the Paper theme alone)", () => {
     const view = mount();
