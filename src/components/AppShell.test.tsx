@@ -349,6 +349,54 @@ describe("AppShell workspace", () => {
     expect(view.container.querySelector(".nv-sidebar-empty")).not.toBeNull();
   });
 
+  it("fix #12: right-clicking a connection row opens the context menu", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL"), makeConnection("c2", "Prod SQL")],
+      settings: withMode("normal"),
+    });
+    const view = render(<AppShell />);
+    const rows = view.container.querySelectorAll(".nv-conn-row");
+
+    act(() => {
+      fireEvent.contextMenu(rows[1]);
+    });
+    // Right-click selects the connection, then the menu opens.
+    expect(store.getState().selectedConnectionId).toBe("c2");
+    const menu = view.container.querySelector(".nv-ctx-menu");
+    expect(menu).not.toBeNull();
+    const labels = Array.from(menu!.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
+    expect(labels).toEqual([
+      t.connections.connect,
+      t.tree.refreshConnection,
+      t.connections.test,
+      t.connections.edit,
+      t.connections.delete,
+    ]);
+
+    // Delete arms the inline confirm for that connection.
+    act(() => {
+      fireEvent.click(menu!.querySelectorAll(".nv-ctx-item")[4]);
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    expect(rows[1].querySelector(".nv-confirm")).not.toBeNull();
+  });
+
+  it("fix #12: backdrop click dismisses the connection context menu", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("normal"),
+    });
+    const view = render(<AppShell />);
+    act(() => {
+      fireEvent.contextMenu(view.container.querySelectorAll(".nv-conn-row")[0]);
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
   it("clicking empty workspace clears the selection; clicking content does not", () => {
     resetStore({ connections: [makeConnection("c1", "Dev SQL")], selectedConnectionId: "c1" });
     const view = render(<AppShell />);

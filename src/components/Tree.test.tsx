@@ -938,3 +938,145 @@ describe("path breadcrumb (I-2)", () => {
     expect(segs2.map((b) => b.textContent)).toEqual(["db_test", "dbo"]);
   });
 });
+
+// --- fix #12: right-click context menu ------------------------------------------
+
+describe("tree context menu (fix #12)", () => {
+  /** DB expanded with a table and a view underneath; TABLE pre-selected
+   *  (same fixture as the double-click suite above). */
+  function seedExpanded(): void {
+    seedRoot([DB], {
+      selectedNode: TABLE,
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [TABLE, VIEW] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+  }
+
+  it("right-click selects the row and opens a menu with Open in grid + copies", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "Users"));
+    });
+
+    // Right-click selects the row (standard tree UX).
+    expect(store.getState().selectedNode?.id).toBe("table:db_test:dbo:Users");
+
+    const menu = view.container.querySelector(".nv-ctx-menu");
+    expect(menu).not.toBeNull();
+    const labels = Array.from(menu!.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
+    // TABLE carries children in this fixture → Expand + Refresh appear too.
+    expect(labels).toEqual([
+      t.tree.openInGrid,
+      t.tree.expand,
+      t.tree.refresh,
+      t.tree.copyName,
+      t.tree.copySelectTop,
+    ]);
+
+    // "Open in grid" behaves like a double-click.
+    act(() => {
+      fireEvent.click(menu!.querySelectorAll(".nv-ctx-item")[0]);
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    expect(store.getState().selectedNode).toBeNull();
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    expect(isGridTab(tabs[0])).toBe(true);
+    if (!isGridTab(tabs[0])) return;
+    expect(tabs[0].nodeId).toBe("table:db_test:dbo:Users");
+  });
+
+  it("menu items copy name / SELECT TOP 100 and close the menu", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "v_users"));
+    });
+    const menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
+    const items = Array.from(menu.querySelectorAll(".nv-ctx-item"));
+    // [Open in grid, Expand, Refresh, Copy name, Copy SELECT TOP 100]
+    act(() => {
+      fireEvent.click(items[3]);
+    });
+    expect(copyTextMock).toHaveBeenCalledWith("v_users");
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "v_users"));
+    });
+    const items2 = Array.from(
+      (view.container.querySelector(".nv-ctx-menu") as HTMLElement).querySelectorAll(".nv-ctx-item"),
+    );
+    act(() => {
+      fireEvent.click(items2[4]);
+    });
+    expect(copyTextMock).toHaveBeenCalledWith("SELECT TOP 100 * FROM dbo.v_users");
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("container rows offer Collapse/Refresh when expanded; leaves only Copy name", () => {
+    seedExpanded(); // DB root row, expanded (children cached)
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "db_test"));
+    });
+    let menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
+    let labels = Array.from(menu.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
+    expect(labels).toEqual([t.tree.collapse, t.tree.refresh, t.tree.copyName]);
+
+    // The first item collapses the expanded node.
+    act(() => {
+      fireEvent.click(menu.querySelectorAll(".nv-ctx-item")[0]);
+    });
+    expect(store.getState().trees.c1?.expanded["db:db_test"]).toBe(false);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+
+    // A leaf (procedure) offers only Copy name.
+    seedRoot([LEAF]);
+    const view2 = render(<Tree connId="c1" />);
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view2.container, "usp_x"));
+    });
+    menu = view2.container.querySelector(".nv-ctx-menu") as HTMLElement;
+    labels = Array.from(menu.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
+    expect(labels).toEqual([t.tree.copyName]);
+  });
+
+  it("a backdrop click closes the menu without acting", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "Users"));
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    // No grid tab was opened by the dismissed menu.
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(0);
+  });
+
+  it("Escape on the menu closes it", () => {
+    seedExpanded();
+    const view = render(<Tree connId="c1" />);
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "Users"));
+    });
+    const menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
+    act(() => {
+      fireEvent.keyDown(menu, { key: "Escape" });
+    });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+});

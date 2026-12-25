@@ -15,7 +15,7 @@
  * stale subtree and adds an error row under the parent.
  */
 
-import { useRef, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { TreeNode } from "../api";
 import { en as t } from "../i18n/en";
 import {
@@ -28,7 +28,15 @@ import {
 } from "../state/store";
 import { openGridTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
+import ContextMenu from "./ContextMenu";
 import { Icon, kindIcon } from "./icons";
+
+/** Fix #12: an open right-click context menu (viewport coords + target node). */
+interface CtxMenu {
+  x: number;
+  y: number;
+  node: TreeNode;
+}
 
 interface FlatRow {
   node: TreeNode;
@@ -73,6 +81,8 @@ export default function Tree({ connId }: { connId: string }) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
   // I-2 type-ahead buffer (accumulated printable keystrokes + last-key time).
   const typeAhead = useRef<{ buf: string; at: number }>({ buf: "", at: 0 });
+  // Fix #12: right-click context menu state.
+  const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null);
 
   if (!tree) return null;
 
@@ -308,6 +318,15 @@ export default function Tree({ connId }: { connId: string }) {
               }
             }}
             onKeyDown={(e) => onRowKeyDown(e, row, rows.indexOf(row))}
+            onContextMenu={(e) => {
+              // Fix #12: right-click selects the row (standard tree UX) and
+              // opens the context menu. stopPropagation keeps it from also
+              // bubbling to the connection row's menu in Sidebar.
+              e.preventDefault();
+              e.stopPropagation();
+              selectNode(node);
+              setCtxMenu({ x: e.clientX, y: e.clientY, node });
+            }}
           >
             {node.has_children ? (
               <button
@@ -377,6 +396,76 @@ export default function Tree({ connId }: { connId: string }) {
         );
       })}
       </ul>
+      {ctxMenu !== null && (
+        // Fix #12/#22: shared clamped menu shell (scrim + Escape + edge clamp).
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>
+            {(ctxMenu.node.kind === "table" || ctxMenu.node.kind === "view") && (
+              <button
+                type="button"
+                className="nv-ctx-item"
+                role="menuitem"
+                onClick={() => {
+                  setCtxMenu(null);
+                  selectConnection(connId);
+                  openGridTab(connId, ctxMenu.node.id, ctxMenu.node.label);
+                }}
+              >
+                {t.tree.openInGrid}
+              </button>
+            )}
+            {ctxMenu.node.has_children && (
+              <button
+                type="button"
+                className="nv-ctx-item"
+                role="menuitem"
+                onClick={() => {
+                  setCtxMenu(null);
+                  toggleNode(connId, ctxMenu.node);
+                }}
+              >
+                {tree.expanded[ctxMenu.node.id] === true ? t.tree.collapse : t.tree.expand}
+              </button>
+            )}
+            {ctxMenu.node.has_children && (
+              <button
+                type="button"
+                className="nv-ctx-item"
+                role="menuitem"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void refreshNode(connId, ctxMenu.node.id);
+                }}
+              >
+                {t.tree.refresh}
+              </button>
+            )}
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null);
+                void copyText(ctxMenu.node.label);
+              }}
+            >
+              {t.tree.copyName}
+            </button>
+            {(ctxMenu.node.kind === "table" || ctxMenu.node.kind === "view") &&
+              typeof ctxMenu.node.meta.qualified_name === "string" && (
+                <button
+                  type="button"
+                  className="nv-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setCtxMenu(null);
+                    void copyText(`SELECT TOP 100 * FROM ${ctxMenu.node.meta.qualified_name}`);
+                  }}
+                >
+                  {t.tree.copySelectTop}
+                </button>
+              )}
+        </ContextMenu>
+      )}
     </>
   );
 }

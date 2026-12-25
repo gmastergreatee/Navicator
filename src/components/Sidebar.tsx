@@ -6,7 +6,7 @@
  * storms).
  */
 
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { en as t } from "../i18n/en";
 import {
   deleteConnection,
@@ -17,13 +17,31 @@ import {
   useApp,
 } from "../state/store";
 import { withShortcut } from "../util/platform";
+import ContextMenu from "./ContextMenu";
 import { Icon } from "./icons";
 import Tree from "./Tree";
+
+/** Fix #12: an open right-click context menu on a connection row. */
+interface ConnCtx {
+  x: number;
+  y: number;
+  id: string;
+}
 
 export default function Sidebar() {
   const state = useApp();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Fix #12: right-click context menu state (one row at a time).
+  const [ctx, setCtx] = useState<ConnCtx | null>(null);
+
+  const openCtx = (e: MouseEvent<HTMLLIElement>): void => {
+    const id = (e.currentTarget as HTMLLIElement).dataset.connId;
+    if (id === undefined) return;
+    e.preventDefault();
+    selectConnection(id);
+    setCtx({ x: e.clientX, y: e.clientY, id });
+  };
 
   async function runTest(id: string) {
     setBusyId(id);
@@ -68,7 +86,12 @@ export default function Sidebar() {
           const selectedRow = c.id === state.selectedConnectionId;
           const result = state.testResults[c.id];
           return (
-            <li key={c.id} className={selectedRow ? "nv-conn-row selected" : "nv-conn-row"}>
+            <li
+              key={c.id}
+              data-conn-id={c.id}
+              className={selectedRow ? "nv-conn-row selected" : "nv-conn-row"}
+              onContextMenu={openCtx}
+            >
               <button
                 className="nv-conn-main"
                 onClick={() => selectConnection(c.id)}
@@ -155,6 +178,67 @@ export default function Sidebar() {
           );
         })}
       </ul>
+      {ctx !== null && (
+        // Fix #12/#22: shared clamped menu shell (scrim + Escape + edge clamp).
+        <ContextMenu x={ctx.x} y={ctx.y} onClose={() => setCtx(null)}>
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtx(null);
+                selectConnection(ctx.id);
+              }}
+            >
+              {t.connections.connect}
+            </button>
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtx(null);
+                void refreshConnection(ctx.id);
+              }}
+            >
+              {t.tree.refreshConnection}
+            </button>
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              disabled={busyId === ctx.id}
+              onClick={() => {
+                setCtx(null);
+                void runTest(ctx.id);
+              }}
+            >
+              {busyId === ctx.id ? t.connections.testing : t.connections.test}
+            </button>
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtx(null);
+                openManager(ctx.id);
+              }}
+            >
+              {t.connections.edit}
+            </button>
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtx(null);
+                setConfirmingId(ctx.id);
+              }}
+            >
+              {t.connections.delete}
+            </button>
+        </ContextMenu>
+      )}
     </div>
   );
 }
