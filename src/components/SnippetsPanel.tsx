@@ -159,8 +159,9 @@ export default function SnippetsPanel() {
     if (path === null) return;
     try {
       // Fix #9: surface the backend's exported count instead of a bare "Saved."
+      // Audit #65: wording through the catalog.
       const n = await snippetsExport(path);
-      if (mounted.current) setStatus(`Exported ${pluralCount(n, "snippet")}.`);
+      if (mounted.current) setStatus(t.snippets.exported(pluralCount(n, "snippet")));
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
@@ -181,11 +182,11 @@ export default function SnippetsPanel() {
     if (typeof path !== "string") return;
     try {
       // Fix #9: report the imported count; import creates fresh rows, so the
-      // user must see how many landed.
+      // user must see how many landed. Audit #65: wording through the catalog.
       const n = await snippetsImport(path);
       if (mounted.current) {
         await refresh();
-        setStatus(`Imported ${pluralCount(n, "snippet")}.`);
+        setStatus(t.snippets.imported(pluralCount(n, "snippet")));
       }
     } catch (e) {
       if (mounted.current) setError(errText(e));

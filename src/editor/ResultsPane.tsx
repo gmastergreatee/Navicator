@@ -106,10 +106,13 @@ export default function ResultsPane({
       return;
     }
     setExportStatus(
-      // Fix #2: proper English pluralization.
+      // Fix #2 pluralization; audit #65 wording through the catalog.
       targets.length === 1
-        ? `Exported ${pluralCount(rows, "row")}`
-        : `Exported ${pluralCount(targets.length, "result set")}, ${pluralCount(rows, "row")} total`,
+        ? t.editor.exportedRows(pluralCount(rows, "row"))
+        : t.editor.exportAllDone(
+            pluralCount(targets.length, "result set"),
+            pluralCount(rows, "row"),
+          ),
     );
   };
 

@@ -202,6 +202,9 @@ export const en = {
     sqlPlaceholder: "SQL",
     tagsPlaceholder: "tags, comma, separated",
     saved: "Saved.",
+    // Audit #65: export/import status counts render through the catalog.
+    exported: (n: string) => `Exported ${n}.`,
+    imported: (n: string) => `Imported ${n}.`,
     saveError: "Could not save snippet.",
     loadError: "Could not load snippets.",
     noTitle: "Give the snippet a title.",
@@ -358,13 +361,13 @@ export const en = {
     messagesTab: "Messages",
     resultTab: "Result",
     exportCsv: "Export CSV…",
-    // Fix #2: these two summaries are built in ResultsPane with pluralCount
-    // ("Exported 3 rows"); kept here as the canonical wording reference.
-    exportedRows: "Exported {n} rows",
+    // Audit #65: export summaries render through the catalog (plural phrases
+    // are built by the caller with pluralCount and passed in).
+    exportedRows: (rows: string) => `Exported ${rows}`,
     exportAll: "Export all result sets…",
     // Fix #33: pane-level wipe of the finished run's results.
     clearResults: "Clear results",
-    exportAllDone: "Exported {n} result sets, {r} rows total",
+    exportAllDone: (sets: string, rows: string) => `Exported ${sets}, ${rows} total`,
     exportDialogTitle: "Export CSV options",
     exportFormatGroup: "Format",
     exportContentGroup: "Content",

@@ -237,7 +237,8 @@ describe("SnippetsPanel", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: t.snippets.export }));
     await waitFor(() => expect(calls("snippets_export")).toEqual([{ path: "C:/out/snippets.json" }]));
-    expect(await screen.findByText("Exported 1 snippet.")).toBeTruthy();
+    // Audit #65: the status wording comes from the catalog.
+    expect(await screen.findByText(t.snippets.exported("1 snippet"))).toBeTruthy();
   });
 
   it("import reads through snippets_import and refreshes; cancel does nothing", async () => {
@@ -258,8 +259,8 @@ describe("SnippetsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: t.snippets.import }));
     await waitFor(() => expect(calls("snippets_import")).toEqual([{ path: "C:/in/snippets.json" }]));
     expect(await screen.findByText("Imported")).toBeTruthy();
-    // Fix #9: the imported count is reported (pluralized), not a bare "Saved.".
-    expect(await screen.findByText("Imported 2 snippets.")).toBeTruthy();
+    // Fix #9 / audit #65: the imported count is reported via the catalog.
+    expect(await screen.findByText(t.snippets.imported("2 snippets"))).toBeTruthy();
   });
 
   it("surfaces backend failures", async () => {

@@ -355,7 +355,8 @@ describe("CSV export", () => {
     );
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
-        "Exported 3 rows",
+        // Audit #65: wording comes from the catalog.
+        t.editor.exportedRows("3 rows"),
       ),
     );
   });
@@ -448,7 +449,7 @@ describe("CSV export", () => {
     ]);
     await waitFor(() =>
       expect(view.container.querySelector(".nv-export-status")?.textContent).toBe(
-        "Exported 3 result sets, 9 rows total",
+        t.editor.exportAllDone("3 result sets", "9 rows"),
       ),
     );
   });
