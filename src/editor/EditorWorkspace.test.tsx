@@ -547,6 +547,36 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     expect(tabsOf(view).find((t) => t !== other)!.tabIndex).toBe(-1);
   });
 
+  // Audit #49: ArrowLeft/Right navigate the tablist and activate neighbours.
+  it("fix #49: ArrowRight activates the next tab and moves focus", async () => {
+    const view = await mount();
+    const tabs = tabsOf(view);
+    const sel = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+    const next = (sel + 1) % tabs.length;
+    fireEvent.keyDown(tabs[sel], { key: "ArrowRight" });
+    expect(tabs[next].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[next]);
+    expect(tabs[next].tabIndex).toBe(0); // roving stop follows selection
+  });
+
+  it("fix #49: ArrowLeft wraps from the first tab to the last", async () => {
+    const view = await mount();
+    const tabs = tabsOf(view);
+    const sel = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+    const prev = (sel - 1 + tabs.length) % tabs.length;
+    fireEvent.keyDown(tabs[sel], { key: "ArrowLeft" });
+    expect(tabs[prev].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[prev]);
+  });
+
+  it("fix #49: arrow keys are a no-op with a single tab", async () => {
+    tabRows = [row({ id: "solo", name: "Query Solo" })];
+    const view = await mount();
+    const tab = tabsOf(view)[0];
+    expect(() => fireEvent.keyDown(tab, { key: "ArrowRight" })).not.toThrow();
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("fix #31: dragging a tab onto another reorders and persists the order", async () => {
     const view = await mount();
     const [ta, tb] = tabsOf(view);

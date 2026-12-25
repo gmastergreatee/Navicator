@@ -228,10 +228,29 @@ export default function EditorWorkspace({ connection }: { connection: Connection
             // stop, so keyboard focus can land on a tab and F2 renames it
             // (arrow-key navigation arrives with #49).
             tabIndex={tab.id === activeId ? 0 : -1}
+            data-tab-id={tab.id}
             onKeyDown={(e) => {
               if (e.key === "F2") {
                 e.preventDefault();
                 setRenamingId(tab.id);
+                return;
+              }
+              // Audit #49: ARIA tablist pattern — ArrowLeft/Right move focus
+              // to the neighbouring tab and activate it (wrap at both ends).
+              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                if (orderedTabs.length < 2) return;
+                const idx = orderedTabs.findIndex((tb) => tb.id === tab.id);
+                const dir = e.key === "ArrowRight" ? 1 : -1;
+                const next = orderedTabs[(idx + dir + orderedTabs.length) % orderedTabs.length];
+                selectTab(next.id);
+                // The keyed element survives the re-render, so focus lands
+                // on it directly; the roving tabindex follows the selection.
+                e.currentTarget
+                  .parentElement?.querySelector<HTMLElement>(
+                    `[data-tab-id="${next.id}"]`,
+                  )
+                  ?.focus();
               }
             }}
             className={`nv-editor-tab${tab.id === activeId ? " active" : ""}${
