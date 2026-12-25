@@ -133,3 +133,50 @@ describe("sidebar drag reorder", () => {
     expect(reorderCalls()).toHaveLength(0);
   });
 });
+
+describe("sidebar quick filter (audit #58)", () => {
+  const filterBox = (): HTMLInputElement =>
+    document.querySelector<HTMLInputElement>("input.nv-conn-filter")!;
+
+  it("narrows the list by case-insensitive name substring", () => {
+    fireEvent.change(filterBox(), { target: { value: "ALP" } });
+    expect(document.querySelector('[data-conn-id="a"]')).not.toBeNull();
+    expect(document.querySelector('[data-conn-id="b"]')).toBeNull();
+    expect(document.querySelector('[data-conn-id="c"]')).toBeNull();
+  });
+
+  it("shows a no-match message and clearing the box restores the list", () => {
+    fireEvent.change(filterBox(), { target: { value: "zzz" } });
+    expect(document.body.textContent).toContain("No connections match");
+    expect(document.querySelector('[data-conn-id="a"]')).toBeNull();
+
+    fireEvent.change(filterBox(), { target: { value: "" } });
+    expect(rowEl("a")).toBeDefined();
+    expect(rowEl("b")).toBeDefined();
+    expect(rowEl("c")).toBeDefined();
+  });
+
+  it("whitespace-only input does not filter", () => {
+    fireEvent.change(filterBox(), { target: { value: "   " } });
+    expect(rowEl("a")).toBeDefined();
+    expect(rowEl("b")).toBeDefined();
+    expect(rowEl("c")).toBeDefined();
+  });
+
+  it("drag reorder still targets real ids while filtered", () => {
+    fireEvent.change(filterBox(), { target: { value: "Alpha" } });
+    expect(document.querySelector('[data-conn-id="c"]')).toBeNull();
+    // Drag the only visible row onto the (hidden) "c" position is impossible,
+    // so drop onto the visible row itself: no backend call, no crash.
+    fireEvent.dragStart(rowEl("a"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("a"), { dataTransfer: dataTransfer() });
+    expect(reorderCalls()).toHaveLength(0);
+
+    // Unfiltered drag onto a different row still reorders the full list.
+    fireEvent.change(filterBox(), { target: { value: "" } });
+    fireEvent.dragStart(rowEl("c"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("a"), { dataTransfer: dataTransfer() });
+    expect(reorderCalls()).toHaveLength(1);
+    expect(order()).toEqual(["c", "a", "b"]);
+  });
+});

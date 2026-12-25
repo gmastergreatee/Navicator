@@ -16,6 +16,9 @@ export const en = {
   },
   connections: {
     title: "Connections",
+    // Fix #58: quick filter box above the connection list.
+    filter: "Filter connections",
+    noMatches: "No connections match",
     add: "New connection",
     edit: "Edit connection",
     empty: "No connections yet. Press {shortcut} and choose “New connection”.",

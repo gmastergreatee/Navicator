@@ -6,7 +6,7 @@
  * storms).
  */
 
-import { useState, type MouseEvent } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 import { en as t } from "../i18n/en";
 import {
   deleteConnection,
@@ -38,6 +38,15 @@ export default function Sidebar() {
   const [ctx, setCtx] = useState<ConnCtx | null>(null);
   // GUI fix #40: HTML5 drag reorder of the connection rows.
   const [dragId, setDragId] = useState<string | null>(null);
+  // Fix #58: quick filter box — narrows the visible rows by name (case-
+  // insensitive substring); the drag/drop machinery keeps working on the
+  // filtered list because rows key on connection id, not position.
+  const [filter, setFilter] = useState("");
+  const visible = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (q === "") return state.connections;
+    return state.connections.filter((c) => c.name.toLowerCase().includes(q));
+  }, [filter, state.connections]);
 
   function applyDrag(targetId: string): void {
     const source = dragId;
@@ -96,8 +105,23 @@ export default function Sidebar() {
         <p className="nv-sidebar-empty">{withShortcut(t.connections.empty)}</p>
       )}
 
+      {state.connections.length > 0 && (
+        <input
+          className="nv-conn-filter"
+          type="search"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder={t.connections.filter}
+          aria-label={t.connections.filter}
+        />
+      )}
+
+      {filter.trim() !== "" && visible.length === 0 && (
+        <p className="nv-sidebar-empty">{t.connections.noMatches}</p>
+      )}
+
       <ul className={dragId !== null ? "nv-conn-list nv-dragging" : "nv-conn-list"}>
-        {state.connections.map((c) => {
+        {visible.map((c) => {
           const selectedRow = c.id === state.selectedConnectionId;
           const result = state.testResults[c.id];
           return (

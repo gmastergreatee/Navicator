@@ -1795,6 +1795,23 @@ html[data-motion="off"] *::after {
   padding: 4px;
 }
 
+/* Fix #58: quick filter box above the connection list. */
+.nv-conn-filter {
+  margin: 4px 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  font-size: 12px;
+  width: calc(100% - 16px);
+}
+
+.nv-conn-filter:focus-visible {
+  outline: 1px solid var(--nv-accent-line);
+  outline-offset: 1px;
+}
+
 .nv-conn-row {
   border-radius: var(--nv-radius);
   margin-bottom: 2px;
