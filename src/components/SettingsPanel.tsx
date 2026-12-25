@@ -147,18 +147,21 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               <div className="nv-segmented" role="group" aria-label={t.theme.title}>
                 <button
                   className={s.theme.variant === "dark" ? "selected" : ""}
+                  aria-pressed={s.theme.variant === "dark"}
                   onClick={() => void setThemeVariant("dark")}
                 >
                   <Icon name="moon" /> {t.theme.variantDark}
                 </button>
                 <button
                   className={s.theme.variant === "light" ? "selected" : ""}
+                  aria-pressed={s.theme.variant === "light"}
                   onClick={() => void setThemeVariant("light")}
                 >
                   <Icon name="sun" /> {t.theme.variantLight}
                 </button>
                 <button
                   className={s.theme.variant === "system" ? "selected" : ""}
+                  aria-pressed={s.theme.variant === "system"}
                   onClick={() => void setThemeVariant("system")}
                 >
                   <Icon name="monitor" /> {t.theme.variantSystem}
@@ -168,12 +171,14 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               <div className="nv-segmented" role="group" aria-label={t.theme.density}>
                 <button
                   className={s.density === "compact" ? "selected" : ""}
+                  aria-pressed={s.density === "compact"}
                   onClick={() => void setDensity("compact")}
                 >
                   {t.theme.densityCompact}
                 </button>
                 <button
                   className={s.density === "comfortable" ? "selected" : ""}
+                  aria-pressed={s.density === "comfortable"}
                   onClick={() => void setDensity("comfortable")}
                 >
                   {t.theme.densityComfortable}
@@ -183,24 +188,28 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               <div className="nv-segmented" role="group" aria-label={t.theme.motion}>
                 <button
                   className={s.motion === "off" ? "selected" : ""}
+                  aria-pressed={s.motion === "off"}
                   onClick={() => void setMotion("off")}
                 >
                   {t.theme.motionOff}
                 </button>
                 <button
                   className={s.motion === "normal" ? "selected" : ""}
+                  aria-pressed={s.motion === "normal"}
                   onClick={() => void setMotion("normal")}
                 >
                   {t.theme.motionNormal}
                 </button>
                 <button
                   className={s.motion === "extra" ? "selected" : ""}
+                  aria-pressed={s.motion === "extra"}
                   onClick={() => void setMotion("extra")}
                 >
                   {t.theme.motionExtra}
                 </button>
                 <button
                   className={s.motion === "party" ? "selected" : ""}
+                  aria-pressed={s.motion === "party"}
                   onClick={() => void setMotion("party")}
                 >
                   {t.theme.motionParty}

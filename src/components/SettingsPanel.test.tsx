@@ -103,6 +103,31 @@ describe("modal semantics (audit #76)", () => {
   });
 });
 
+describe("segmented controls (audit #66)", () => {
+  it("exactly one button per group carries aria-pressed, tracking selection", () => {
+    const { view } = mount();
+    for (const label of [t.theme.title, t.theme.density, t.theme.motion]) {
+      const group = view.container.querySelector(`[aria-label="${label}"]`) as HTMLElement;
+      expect(group).not.toBeNull();
+      const pressed = [...group.querySelectorAll("button")].filter(
+        (b) => b.getAttribute("aria-pressed") === "true",
+      );
+      expect(pressed).toHaveLength(1);
+    }
+  });
+
+  it("clicking a segment moves aria-pressed to it", () => {
+    const { view } = mount();
+    const group = view.container.querySelector(`[aria-label="${t.theme.density}"]`)!;
+    const [compact, comfortable] = [...group.querySelectorAll("button")];
+    expect(compact.getAttribute("aria-pressed")).toBe("true");
+    expect(comfortable.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(comfortable);
+    expect(compact.getAttribute("aria-pressed")).toBe("false");
+    expect(comfortable.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
 describe("live theme preview on card hover (I-8)", () => {
   it("hovering a card previews the theme without persisting", () => {
     mount();
