@@ -52,6 +52,13 @@ the card commits it.
 **Minimal mode** — the sidebar collapses by default while the connection list
 stays one click away and the status bar remains visible.
 
+<img src="screenshots/sidebar-edge-strip.png" alt="Collapsed sidebar edge strip" width="720">
+
+**Collapsed sidebar strip** — when the connection list is collapsed, the edge
+rail becomes a labelled vertical strip (chevron plus the panel name written
+vertically), so the hidden panel is never an orphan button; clicking the strip
+pins the panel open again.
+
 ## Schema browser (M2)
 
 <img src="screenshots/m2-schema-tree.png" alt="Schema browser tree" width="720">
