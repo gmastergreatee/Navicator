@@ -160,12 +160,17 @@ describe("SnippetsPanel", () => {
     expect(calls("snippet_save")).toHaveLength(0);
   });
 
-  it("delete removes the row and exits edit mode", async () => {
+  it("delete arms on the first click, removes the row on the second, and exits edit mode", async () => {
     invokeMock.mockImplementation(async (cmd: string) =>
       cmd === "snippets_list" ? [makeSnippet("s1")] : undefined,
     );
     render(<SnippetsPanel />);
     fireEvent.click(await screen.findByText("Snippet s1"));
+
+    // Fix #26: the first click only arms the row — nothing is deleted yet.
+    fireEvent.click(screen.getByLabelText(t.snippets.delete));
+    expect(calls("snippet_delete")).toHaveLength(0);
+    expect(screen.queryByText("Snippet s1")).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText(t.snippets.delete));
 
@@ -225,10 +230,14 @@ describe("SnippetsPanel", () => {
     expect(saveMock).toHaveBeenCalledWith({ defaultPath: "snippets.json" });
     expect(calls("snippets_export")).toHaveLength(0);
 
-    // Confirm: path is handed to the backend.
+    // Confirm: path is handed to the backend and the count is surfaced (fix #9).
     saveMock.mockResolvedValue("C:/out/snippets.json");
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "snippets_list" ? [makeSnippet("s1")] : cmd === "snippets_export" ? 1 : undefined,
+    );
     fireEvent.click(screen.getByRole("button", { name: t.snippets.export }));
     await waitFor(() => expect(calls("snippets_export")).toEqual([{ path: "C:/out/snippets.json" }]));
+    expect(await screen.findByText("Exported 1 snippet.")).toBeTruthy();
   });
 
   it("import reads through snippets_import and refreshes; cancel does nothing", async () => {
@@ -249,6 +258,8 @@ describe("SnippetsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: t.snippets.import }));
     await waitFor(() => expect(calls("snippets_import")).toEqual([{ path: "C:/in/snippets.json" }]));
     expect(await screen.findByText("Imported")).toBeTruthy();
+    // Fix #9: the imported count is reported (pluralized), not a bare "Saved.".
+    expect(await screen.findByText("Imported 2 snippets.")).toBeTruthy();
   });
 
   it("surfaces backend failures", async () => {

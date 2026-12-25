@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import { snippetDelete, snippetSave, snippetsExport, snippetsImport, snippetsList } from "../api";
 import type { Snippet } from "../api";
 import { useActiveEditor } from "../editor/activeEditor";
@@ -34,6 +35,12 @@ export default function SnippetsPanel() {
   const [title, setTitle] = useState("");
   const [sql, setSql] = useState("");
   const [tags, setTags] = useState("");
+  // GUI fix #21: client-side search over title/tags/SQL (the whole library is
+  // already loaded; filtering is instant and never re-hits the backend).
+  const [search, setSearch] = useState("");
+  // GUI fix #26: two-step delete — the first click arms the row, the second
+  // deletes it (same pattern as the history panel's clear confirm).
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -96,10 +103,33 @@ export default function SnippetsPanel() {
       if (!mounted.current) return;
       setRows((r) => r.filter((s) => s.id !== id));
       setEditId((cur) => (cur === id ? null : cur));
+      setConfirmDeleteId((cur) => (cur === id ? null : cur));
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
   }, []);
+
+  /** Fix #26: arm → confirm. First click selects the row for deletion, the
+   *  second (same row) performs it. Any other interaction disarms. */
+  const onDeleteClick = useCallback(
+    (id: string) => {
+      if (confirmDeleteId === id) void onDelete(id);
+      else setConfirmDeleteId(id);
+    },
+    [confirmDeleteId, onDelete],
+  );
+
+  // Fix #21: case-insensitive substring match over title, tags and SQL.
+  const needle = search.trim().toLowerCase();
+  const visible =
+    needle === ""
+      ? rows
+      : rows.filter(
+          (s) =>
+            s.title.toLowerCase().includes(needle) ||
+            s.sql.toLowerCase().includes(needle) ||
+            s.tags.some((tag) => tag.toLowerCase().includes(needle)),
+        );
 
   /** Insert the FORM's SQL at the live editor's cursor (reactive: the button
    *  enables/disables as tabs mount and unmount). */
@@ -128,8 +158,9 @@ export default function SnippetsPanel() {
     }
     if (path === null) return;
     try {
-      await snippetsExport(path);
-      if (mounted.current) setStatus(t.snippets.saved);
+      // Fix #9: surface the backend's exported count instead of a bare "Saved."
+      const n = await snippetsExport(path);
+      if (mounted.current) setStatus(`Exported ${pluralCount(n, "snippet")}.`);
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
@@ -149,10 +180,12 @@ export default function SnippetsPanel() {
     }
     if (typeof path !== "string") return;
     try {
-      await snippetsImport(path);
+      // Fix #9: report the imported count; import creates fresh rows, so the
+      // user must see how many landed.
+      const n = await snippetsImport(path);
       if (mounted.current) {
         await refresh();
-        setStatus(t.snippets.saved);
+        setStatus(`Imported ${pluralCount(n, "snippet")}.`);
       }
     } catch (e) {
       if (mounted.current) setError(errText(e));
@@ -161,8 +194,17 @@ export default function SnippetsPanel() {
 
   return (
     <div className="nv-snippets">
+      {/* Fix #21: search box above the list — filters the loaded library. */}
+      <input
+        type="search"
+        className="nv-snippet-search"
+        aria-label={t.snippets.search}
+        placeholder={t.snippets.search}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
       <ul className="nv-snippet-list">
-        {rows.map((s) => (
+        {visible.map((s) => (
           <li
             key={s.id}
             className={s.id === editId ? "nv-snippet-row selected" : "nv-snippet-row"}
@@ -184,16 +226,20 @@ export default function SnippetsPanel() {
             </button>
             <button
               type="button"
-              className="nv-icon-btn"
-              title={t.snippets.delete}
+              className={confirmDeleteId === s.id ? "nv-icon-btn danger armed" : "nv-icon-btn"}
+              title={confirmDeleteId === s.id ? t.snippets.confirmDelete : t.snippets.delete}
               aria-label={t.snippets.delete}
-              onClick={() => void onDelete(s.id)}
+              onClick={() => onDeleteClick(s.id)}
             >
               ✕
             </button>
           </li>
         ))}
-        {rows.length === 0 && <li className="nv-muted nv-snippet-empty">{t.snippets.empty}</li>}
+        {visible.length === 0 && (
+          <li className="nv-muted nv-snippet-empty">
+            {rows.length === 0 ? t.snippets.empty : t.snippets.noMatches}
+          </li>
+        )}
       </ul>
 
       <div className="nv-snippet-toolbar">
