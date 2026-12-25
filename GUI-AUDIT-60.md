@@ -18,7 +18,7 @@ delete this file when all 60 are done.
 | 52 | Palette | No Home/End keys to jump to first/last result | fixed |
 | 53 | A11y | No `aria-live` anywhere: status-bar copy flash, connection status changes, import progress are silent to screen readers | fixed |
 | 54 | Tree | No Ctrl+C on a focused tree row — copy only via context menu | fixed |
-| 55 | CrudGrid | No Ctrl+V paste support (Ctrl+C copy exists) | open |
+| 55 | CrudGrid | No Ctrl+V paste support (Ctrl+C copy exists) | fixed |
 | 56 | ResultGrid | No PageUp/PageDown/Ctrl+Home keyboard navigation for long result sets | open |
 | 57 | ResultGrid | "Copy all rows" omits the header row while Export dialog offers include-headers — inconsistent | open |
 | 58 | Sidebar | Connection list has no filter/search box (tree has type-ahead only) | fixed |

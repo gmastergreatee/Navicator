@@ -29,9 +29,11 @@ const { mockOpen, mockSave } = vi.hoisted(() => ({
 
 // Fix #24: the copy path is asserted on the mock, never the real clipboard.
 const copyTextMock = vi.hoisted(() => vi.fn(async (_text: string) => true));
+// Fix #55: the paste path reads through the same mocked clipboard module.
+const readTextMock = vi.hoisted(() => vi.fn(async (): Promise<string | null> => null));
 vi.mock("../util/clipboard", () => ({
   copyText: (text: string) => copyTextMock(text),
-  readText: async () => null,
+  readText: () => readTextMock(),
 }));
 
 vi.mock("../api", () => ({
@@ -138,6 +140,7 @@ beforeEach(() => {
   mockOpen.mockReset();
   mockSave.mockReset();
   copyTextMock.mockClear();
+  readTextMock.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -515,6 +518,55 @@ describe("keyboard navigation", () => {
     fireEvent.click(cellAt(view, 0, 1));
     fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
     expect(copyTextMock).toHaveBeenCalledWith("");
+  });
+
+  // Fix #55: Ctrl+V pastes the clipboard into the selected cell editor.
+
+  it("fix #55: Ctrl+V seeds the cell editor and Enter commits the paste", async () => {
+    const view = await renderLoaded();
+    readTextMock.mockResolvedValue("pasted");
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "v", ctrlKey: true });
+
+    await waitFor(() => expect(docState().draftText).toBe("pasted"));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input.value).toBe("pasted");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "alice",
+      stack: ["pasted"],
+    });
+  });
+
+  it("fix #55: Ctrl+V with no selection never touches the clipboard", async () => {
+    const view = await renderLoaded();
+    readTextMock.mockResolvedValue("pasted");
+    fireEvent.keyDown(gridOf(view), { key: "v", ctrlKey: true });
+    expect(readTextMock).not.toHaveBeenCalled();
+    expect(docState().draftText ?? null).toBeNull();
+  });
+
+  it("fix #55: an empty clipboard is a silent no-op", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "v", ctrlKey: true });
+    await waitFor(() => expect(readTextMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(docState().draftText ?? null).toBeNull();
+  });
+
+  it("fix #55: paste into a gated (identity) column stays a no-op", async () => {
+    const view = await renderLoaded();
+    readTextMock.mockResolvedValue("999");
+    fireEvent.click(cellAt(view, 0, 0)); // identity column — not editable
+    fireEvent.keyDown(gridOf(view), { key: "v", ctrlKey: true });
+    await waitFor(() => expect(readTextMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(docState().draftText ?? null).toBeNull();
   });
 
   it("fix #24: Ctrl+C copies an insert-row draft", async () => {

@@ -40,7 +40,7 @@ import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
 import { Icon } from "../components/icons";
 import { columnLabel } from "../util/columnLabel";
-import { copyText } from "../util/clipboard";
+import { copyText, readText } from "../util/clipboard";
 import { csvField } from "../util/rowCopy";
 import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
@@ -804,6 +804,20 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             ? fresh.inserts[entry.rowIndex - loadedEndFor(fresh)]?.[ci]
             : currentValue(fresh, entry.token, ci);
         void copyText(csvField(value));
+      }
+      // Fix #55: Ctrl/Cmd+V pastes the clipboard text into the selected cell
+      // by seeding the editor with it (Enter/Tab commits, Esc cancels) — the
+      // same gated path as type-to-edit, so identity/gated columns stay
+      // no-ops and an empty clipboard is a silent no-op.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        if (sel === null) return;
+        const token = sel.rowToken;
+        const col = sel.colIndex;
+        void readText().then((text) => {
+          if (text === null || text === "") return;
+          startEdit(token, col, text);
+        });
       }
     },
     [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review],
