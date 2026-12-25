@@ -1315,6 +1315,25 @@ html[data-motion="off"] *::after {
   background: var(--nv-border);
 }
 
+/* Fix #33: the pane-level "Clear results" button sits at the tab row's end,
+   styled like the export buttons but kept class-distinct so the toolbar's
+   `.nv-export-btn` indexing stays unambiguous. */
+.nv-results-clear {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 2px 10px;
+  border-radius: var(--nv-radius);
+  border: 1px solid var(--nv-border-strong);
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nv-results-clear:hover {
+  background: var(--nv-border);
+}
+
 .nv-export-status {
   font-size: 12px;
   color: var(--nv-text-muted);

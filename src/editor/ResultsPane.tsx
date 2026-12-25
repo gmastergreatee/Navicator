@@ -17,6 +17,7 @@ import ExportDialog from "./ExportDialog";
 import ResultGrid from "./ResultGrid";
 import {
   buildMessages,
+  clearResults,
   resultTabsFor,
   runStateFor,
   useRuns,
@@ -141,6 +142,16 @@ export default function ResultsPane({
             {`${t.editor.resultTab} ${tab.number}`}
           </button>
         ))}
+        {/* Fix #33: wipe the finished run's results back to a clean pane. */}
+        {!st.running && hasRunContent(connection.id) && (
+          <button
+            type="button"
+            className="nv-results-clear"
+            onClick={() => clearResults(connection.id)}
+          >
+            {t.editor.clearResults}
+          </button>
+        )}
       </div>
 
       <div className="nv-results-body">

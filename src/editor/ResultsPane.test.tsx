@@ -38,7 +38,7 @@ vi.mock("./ResultGrid", () => ({
 
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { __resetLastOptions } from "./ExportDialog";
-import { resetRuns, runs } from "./runs";
+import { clearResults, resetRuns, runStateFor, runs } from "./runs";
 import type { RunState } from "./runs";
 import type { BatchOutcome, ConnectionSummary } from "../api";
 import { en as t } from "../i18n/en";
@@ -425,5 +425,64 @@ describe("hasRunContent", () => {
     seed({ generation: 3 });
     expect(hasRunContent("conn1")).toBe(false);
     expect(hasRunContent("other")).toBe(false);
+  });
+});
+
+describe("clear results (fix #33)", () => {
+  const clearBtn = (view: ReturnType<typeof render>): HTMLElement | null =>
+    view.container.querySelector(".nv-results-clear");
+
+  it("is hidden for a never-run connection and while a run is in flight", () => {
+    seed({});
+    let view = render(<ResultsPane connection={CONNECTION} />);
+    expect(clearBtn(view)).toBeNull();
+    cleanup();
+    seed({ running: true, generation: 1 });
+    view = render(<ResultsPane connection={CONNECTION} />);
+    expect(clearBtn(view)).toBeNull();
+  });
+
+  it("wipes outcomes, returns to the empty Messages pane, hides itself", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { result_ids: ["r1"], row_count: 3 })] });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(2),
+    );
+    // Navicat-style auto-select landed on Result 1; Clear is offered.
+    expect(view.container.querySelector(".nv-results-tab.active")?.textContent).toBe(
+      "Result 1",
+    );
+    expect(clearBtn(view)).not.toBeNull();
+
+    act(() => {
+      fireEvent.click(clearBtn(view)!);
+    });
+
+    expect(view.container.querySelectorAll(".nv-results-tab")).toHaveLength(1);
+    expect(view.container.querySelector(".nv-msg-note")?.textContent).toBe(t.editor.noMessages);
+    expect(clearBtn(view)).toBeNull();
+    // Store state is fully blank (only the generation moved forward).
+    const st = runStateFor("conn1");
+    expect(st.outcomes).toEqual([]);
+    expect(st.error).toBeNull();
+    expect(st.running).toBe(false);
+    expect(st.generation).toBe(2);
+  });
+
+  it("clears a run-level error back to the empty note", () => {
+    seed({ generation: 2, error: "boom" });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    expect(view.container.querySelector(".nv-msg-line.error")?.textContent).toBe("boom");
+    act(() => {
+      fireEvent.click(clearBtn(view)!);
+    });
+    expect(view.container.querySelector(".nv-msg-line.error")).toBeNull();
+    expect(view.container.querySelector(".nv-msg-note")?.textContent).toBe(t.editor.noMessages);
+  });
+
+  it("clearResults is a no-op while the run is still in flight", () => {
+    seed({ running: true, generation: 5, runId: "run-x" });
+    clearResults("conn1");
+    expect(runStateFor("conn1")).toMatchObject({ running: true, generation: 5, runId: "run-x" });
   });
 });

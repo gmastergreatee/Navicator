@@ -339,6 +339,8 @@ export const en = {
     // ("Exported 3 rows"); kept here as the canonical wording reference.
     exportedRows: "Exported {n} rows",
     exportAll: "Export all result sets…",
+    // Fix #33: pane-level wipe of the finished run's results.
+    clearResults: "Clear results",
     exportAllDone: "Exported {n} result sets, {r} rows total",
     exportDialogTitle: "Export CSV options",
     exportFormatGroup: "Format",

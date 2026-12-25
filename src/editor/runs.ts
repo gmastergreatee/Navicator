@@ -181,6 +181,17 @@ export async function cancelRun(connectionId: string): Promise<void> {
   }
 }
 
+/**
+ * Fix #33: wipe a finished run's results — result tabs, messages, error and
+ * the status-bar summary all reset. No-op while running. The generation bump
+ * makes ResultsPane's auto-select effect fire and fall back to Messages.
+ */
+export function clearResults(connectionId: string): void {
+  const st = runStateFor(connectionId);
+  if (st.running) return;
+  runs.patch(connectionId, { ...blankRun(), generation: st.generation + 1 });
+}
+
 /** Test seam: reset all state. */
 export function resetRuns(): void {
   runs.replaceAll(structuredClone(initialState));
