@@ -721,9 +721,12 @@ describe("run controls (M3 Stage D)", () => {
 
     await waitFor(() => expect(view.container.querySelector(".nv-result-grid")).not.toBeNull());
     await flush();
-    // The grid fetched the first page of r1 and rendered its column header.
+    // The grid fetched the first page of r1 and rendered its column header
+    // (the first header cell is the fix #37 row-number gutter).
     expect(invokeMock).toHaveBeenCalledWith("query_page", { resultId: "r1", offset: 0, limit: 500 });
-    expect(view.container.querySelector(".nv-grid-th")?.textContent).toBe("x");
+    expect(
+      view.container.querySelector(".nv-grid-th:not(.nv-grid-th-gutter)")?.textContent,
+    ).toContain("x");
 
     // Messages holds the synthesized per-batch lines.
     const messagesBtn = [...view.container.querySelectorAll(".nv-results-tab")].find(

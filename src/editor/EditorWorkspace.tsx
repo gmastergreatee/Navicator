@@ -136,6 +136,25 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const activeId = ws.activeByConnection[connection.id] ?? null;
   const active = activeId !== null ? (ws.tabs[activeId] ?? null) : null;
 
+  // G-xx: closing a DIRTY editor tab asks first (two-step inline confirm, the
+  // HistoryPanel "Clear all" pattern) — edits are otherwise lost silently.
+  // Non-dirty tabs close immediately, exactly as before. closeActiveTab (all
+  // external callers: palette, Ctrl+W) routes dirty tabs here via the
+  // nv-editor-close-request event.
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  useEffect(() => {
+    function onRequest(e: Event): void {
+      const detail = (e as CustomEvent<{ tabId: string }>).detail;
+      if (detail && ws.tabs[detail.tabId] !== undefined) setConfirmCloseId(detail.tabId);
+    }
+    window.addEventListener("nv-editor-close-request", onRequest);
+    return () => window.removeEventListener("nv-editor-close-request", onRequest);
+  }, [ws.tabs]);
+  const requestCloseTab = (tab: EditorTabState): void => {
+    if (tab.dirty) setConfirmCloseId(tab.id);
+    else void closeTab(tab.id);
+  };
+
   // M3 Stage F registry hub: the menu bar, command palette and editor-scoped
   // shortcuts live OUTSIDE this component; they reach the active instance via
   // activeEditor.ts. Cleanup is identity-guarded — a stale cleanup can never
@@ -202,18 +221,45 @@ export default function EditorWorkspace({ connection }: { connection: Connection
                 !
               </span>
             )}
-            <button
-              type="button"
-              className="nv-tab-close"
-              title={t.editor.closeTab}
-              aria-label={`${t.editor.closeTab}: ${tab.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void closeTab(tab.id);
-              }}
-            >
-              <Icon name="x" />
-            </button>
+            {confirmCloseId === tab.id ? (
+              <span className="nv-tab-confirm">
+                <button
+                  type="button"
+                  className="nv-btn danger sm"
+                  title={t.editor.closeConfirm}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmCloseId(null);
+                    void closeTab(tab.id);
+                  }}
+                >
+                  {t.editor.closeConfirm}
+                </button>
+                <button
+                  type="button"
+                  className="nv-btn sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmCloseId(null);
+                  }}
+                >
+                  {t.editor.closeKeep}
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="nv-tab-close"
+                title={t.editor.closeTab}
+                aria-label={`${t.editor.closeTab}: ${tab.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  requestCloseTab(tab);
+                }}
+              >
+                <Icon name="x" />
+              </button>
+            )}
           </div>
         ))}
         <button

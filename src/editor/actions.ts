@@ -23,7 +23,7 @@ import {
 } from "./editCommands";
 import { formatInstance } from "./formatScope";
 import { runScript } from "./runs";
-import { closeTab, saveNow } from "./workspace";
+import { closeTab, saveNow, workspace } from "./workspace";
 
 /** Database context for a connection (null = server default). */
 function databaseFor(connectionId: string): string | null {
@@ -97,10 +97,19 @@ export function saveActiveTab(): void {
   void saveNow(active.tabId);
 }
 
-/** Close the active tab (Ctrl+W). */
+/** Close the active tab (Ctrl+W). A DIRTY tab asks first: the workspace
+ *  listens for `nv-editor-close-request` and shows its inline confirm —
+ *  callers outside the workspace (palette) get the same guard for free. */
 export function closeActiveTab(): void {
   const active = getActiveEditor();
   if (active === null) return;
+  const tab = workspace.getState().tabs[active.tabId];
+  if (tab !== undefined && tab.dirty) {
+    window.dispatchEvent(
+      new CustomEvent("nv-editor-close-request", { detail: { tabId: active.tabId } }),
+    );
+    return;
+  }
   void closeTab(active.tabId);
 }
 

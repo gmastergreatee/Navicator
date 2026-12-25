@@ -19,9 +19,11 @@ vi.mock("./runs", () => ({ runScript: (...a: unknown[]) => runScriptMock(...a) }
 
 const saveNowMock = vi.hoisted(() => vi.fn());
 const closeTabMock = vi.hoisted(() => vi.fn());
+const workspaceTabs = vi.hoisted(() => ({ current: {} as Record<string, { dirty: boolean }> }));
 vi.mock("./workspace", () => ({
   saveNow: (...a: unknown[]) => saveNowMock(...a),
   closeTab: (...a: unknown[]) => closeTabMock(...a),
+  workspace: { getState: () => ({ tabs: workspaceTabs.current }) },
 }));
 
 const editMocks = vi.hoisted(() => ({
@@ -338,6 +340,29 @@ describe("saveActiveTab / closeActiveTab", () => {
     expect(saveNowMock.mock.calls[0]).toEqual(["t7"]);
     expect(closeTabMock).toHaveBeenCalledTimes(1);
     expect(closeTabMock.mock.calls[0]).toEqual(["t7"]);
+  });
+
+  it("a dirty tab asks the workspace (event) instead of closing", () => {
+    workspaceTabs.current = { t8: { dirty: true } };
+    setActiveEditor(fakeInstance({ model: null }), "c1", "t8");
+    const seen: Array<{ detail?: unknown }> = [];
+    vi.stubGlobal("window", {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: (e: CustomEvent) => {
+        seen.push(e as unknown as { detail?: unknown });
+        return true;
+      },
+    });
+    try {
+      closeActiveTab();
+    } finally {
+      vi.unstubAllGlobals();
+      workspaceTabs.current = {};
+    }
+    expect(closeTabMock).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].detail).toEqual({ tabId: "t8" });
   });
 });
 
