@@ -44,6 +44,8 @@ import App from "./App";
 import { store } from "./state/store";
 import { DEFAULT_SETTINGS } from "./state/settings";
 import { newTab, resetWorkspace, workspace } from "./editor/workspace";
+import { resetActiveEditor, setActiveEditor } from "./editor/activeEditor";
+import type { editor } from "monaco-editor";
 
 /** Seed every AppState field so tests never inherit each other's state. */
 function resetStore(): void {
@@ -93,6 +95,7 @@ beforeEach(() => {
   });
   listenMock.mockReset();
   listenMock.mockResolvedValue(vi.fn());
+  resetActiveEditor();
   resetStore();
 });
 
@@ -272,6 +275,62 @@ describe("global keyboard shortcuts", () => {
     fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
     expect(workspace.getState().activeByConnection["c2"]).toBe(x.id);
     expect(y.id).not.toBe(x.id);
+  });
+
+  // Audit #47: Ctrl+W closes the active tab globally (not just in Monaco).
+  it("Ctrl+W closes the active clean tab from outside the editor", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const tab = newTab("c1");
+    act(() => {
+      workspace.set({ activeByConnection: { c1: tab.id } });
+      setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", tab.id);
+    });
+
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+
+    await flush(); // closeTab removes the tab after awaiting the save chain
+    expect(workspace.getState().tabs[tab.id]).toBeUndefined();
+  });
+
+  it("Ctrl+W on a dirty tab routes through the close-request confirm", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const tab = newTab("c1");
+    act(() => {
+      workspace.set({
+        activeByConnection: { c1: tab.id },
+        tabs: { ...workspace.getState().tabs, [tab.id]: { ...tab, dirty: true } },
+      });
+      setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", tab.id);
+    });
+    const seen: string[] = [];
+    const onEv = (e: Event): void => {
+      const detail = (e as CustomEvent).detail as { tabId: string } | undefined;
+      seen.push(detail?.tabId ?? "");
+    };
+    window.addEventListener("nv-editor-close-request", onEv);
+
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+
+    window.removeEventListener("nv-editor-close-request", onEv);
+    expect(seen).toEqual([tab.id]); // confirm requested, tab NOT closed yet
+    expect(workspace.getState().tabs[tab.id]).toBeDefined();
+  });
+
+  it("Ctrl+W with no editor registered is a harmless no-op", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const tab = newTab("c1");
+    act(() => {
+      workspace.set({ activeByConnection: { c1: tab.id } });
+    });
+
+    expect(() => fireEvent.keyDown(window, { key: "W", ctrlKey: true })).not.toThrow();
+    expect(workspace.getState().tabs[tab.id]).toBeDefined();
   });
 });
 

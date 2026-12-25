@@ -23,6 +23,7 @@ import {
   useApp,
 } from "./state/store";
 import { openSqlFile, saveSqlFile } from "./editor/fileActions";
+import { closeActiveTab } from "./editor/actions";
 import { selectTab, tabsFor, workspace } from "./editor/workspace";
 import { cycleTabId } from "./editor/tabCycle";
 import { reloadWebview } from "./util/window";
@@ -112,6 +113,16 @@ export default function App() {
             selectTab(nextId);
           }
         }
+        return;
+      }
+      // Audit #47: Ctrl+W closes the ACTIVE editor tab from anywhere —
+      // previously the binding only existed inside Monaco, so the shortcut
+      // silently did nothing when focus sat on the tree/grid/palette. Dirty
+      // tabs route through the same inline-confirm event as the close button.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveTab();
         return;
       }
       if (e.key === "Escape") {
