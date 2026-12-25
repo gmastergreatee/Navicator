@@ -629,7 +629,11 @@ mod tests {
     // -- SessionPool ----------------------------------------------------------
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn pool_open_reuses_and_get_clones_arc() {
+        // The wrapped session records into the global query log (line: s3.query
+        // below), so this test must hold the cross-module test lock.
+        let _guard = crate::querylog::test_lock();
         let pool = SessionPool::new();
         let cfg = dummy_cfg();
         // FakeDriver's connect errors; use a trivial inline driver instead.
@@ -877,7 +881,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn pool_concurrent_open_first_writer_wins() {
+        // s1.query at the end records into the global query log: hold the lock.
+        let _guard = crate::querylog::test_lock();
         let (started_tx, mut started_rx) = mpsc::channel::<()>(4);
         let (proceed_tx, proceed_rx) = mpsc::channel::<()>(4);
         let made: Arc<Mutex<Vec<Arc<AtomicBool>>>> = Arc::new(Mutex::new(Vec::new()));

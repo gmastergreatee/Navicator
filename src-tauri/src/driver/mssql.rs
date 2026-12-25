@@ -480,7 +480,7 @@ impl Session for MssqlSession {
     async fn browse(&self, parent: NodeId, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
         let raw = split_id(parent.as_str());
         if raw.is_empty() {
-            return self.list_databases().await;
+            return self.list_databases(opts).await;
         }
         let kind = raw[0];
         match kind {
@@ -740,14 +740,31 @@ impl Session for MssqlSession {
     }
 }
 
+/// Fix #7: Microsoft-shipped databases hidden by the default (Navicat-style)
+/// `!include_system` browse. Case-insensitive name match; the `ms_`/`msda_`
+/// prefixes catch shipped helper databases on all editions.
+fn is_system_database(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(n.as_str(), "master" | "model" | "msdb" | "tempdb" | "resource")
+        || n.starts_with("ms_")
+        || n.starts_with("reportserver")
+        || n.starts_with("msda_")
+}
+
 impl MssqlSession {
-    /// Root level: online databases. Only `state = 0` (ONLINE).
-    async fn list_databases(&self) -> DriverResult<Vec<TreeNode>> {
+    /// Root level: online databases. Only `state = 0` (ONLINE). Fix #7:
+    /// honours `include_system` — Microsoft-shipped databases are hidden
+    /// unless the caller asks for system objects, matching the
+    /// schema/object-level filtering semantics.
+    async fn list_databases(&self, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
         const SQL: &str = "SELECT name FROM sys.databases WHERE state = 0 ORDER BY name";
         let mut out = Vec::new();
         for set in self.query(&QueryRequest::sql(SQL)).await? {
             for row in set.rows {
                 if let Some(name) = row.first().and_then(|v| v.as_str()).map(str::to_owned) {
+                    if !opts.include_system && is_system_database(&name) {
+                        continue;
+                    }
                     let mut node = TreeNode::new(
                         NodeId::new(encode_id(&[KIND_DB, &name])),
                         "database",
@@ -3255,6 +3272,22 @@ mod tests {
             cfg.pipe_name().as_deref(),
             Some(r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query")
         );
+    }
+
+    // -- system database filter (fix #7) --------------------------------------
+
+    #[test]
+    fn system_database_names_are_hidden_by_default() {
+        for name in ["master", "Master", "MODEL", "msdb", "tempdb", "RESOURCE"] {
+            assert!(is_system_database(name), "{name} should be system");
+        }
+        assert!(is_system_database("ms_merge_publication"));
+        assert!(is_system_database("ReportServer"));
+        assert!(is_system_database("msda_archive"));
+        // User databases stay visible.
+        for name in ["TestDb", "sales", "mydb", "MsdbBackup", "masterdata"] {
+            assert!(!is_system_database(name), "{name} should be user-visible");
+        }
     }
 
     // -- config building -----------------------------------------------------

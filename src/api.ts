@@ -476,6 +476,21 @@ export async function queryPage(
   return invoke<ResultPage>("query_page", { resultId, offset, limit });
 }
 
+/** Fix #15: sort a stored result set in memory by `column` (header click).
+ *  `direction` picks the order; NULLs sort first on asc, last on desc. */
+export async function sortResult(
+  resultId: string,
+  column: string,
+  direction: SortDirection,
+): Promise<number> {
+  return invoke<number>("result_sort", { resultId, column, direction });
+}
+
+/** Fix #15: restore a sorted result set's original row order (idempotent). */
+export async function unsortResult(resultId: string): Promise<number> {
+  return invoke<number>("result_unsort", { resultId });
+}
+
 // --- M7: CSV export options (mirrors editor/csv.rs CsvOptions) --------------
 
 /** Output encoding for the CSV writer (wire mirror of `CsvEncoding`). */
@@ -789,8 +804,8 @@ export interface LogSnapshot {
   truncated: boolean;
 }
 
-/** One entry of the process-wide in-memory query log (memory-only: never
- *  persisted, resets to empty on every app start). `status` is "ok" | "error";
+/** One entry of the process-wide query log (GUI fix #13: persisted to the
+ *  app's SQLite store, survives restarts). `status` is "ok" | "error";
  *  `category` is "editor" | "grid" | "internal". */
 export interface QueryLogEntry {
   seq: number;

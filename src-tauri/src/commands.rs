@@ -412,6 +412,34 @@ pub fn query_page(
         .map_err(crate::editor::err)
 }
 
+/// Fix #15: sort one stored result set by a column (header click). Display-only
+/// in-memory reorder — the query itself is untouched. Returns the row count.
+#[tauri::command]
+pub fn result_sort(
+    results: State<'_, ResultStore>,
+    result_id: String,
+    column: String,
+    direction: crate::driver::types::SortDirection,
+) -> Result<usize, String> {
+    let id =
+        Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    results
+        .sort_result(id, &column, direction)
+        .map_err(crate::editor::err)
+}
+
+/// Fix #15: restore a sorted result set's original row order (sort cycle's
+/// third step). Idempotent for never-sorted sets. Returns the row count.
+#[tauri::command]
+pub fn result_unsort(
+    results: State<'_, ResultStore>,
+    result_id: String,
+) -> Result<usize, String> {
+    let id =
+        Uuid::parse_str(&result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    results.unsort_result(id).map_err(crate::editor::err)
+}
+
 /// Export one stored result set as CSV under [`CsvOptions`] (M7: delimiter /
 /// quote / header / NULL repr / encoding / line ending / date format all
 /// configurable; defaults = RFC 4180). Rows stream from the store in chunks so
@@ -1028,11 +1056,11 @@ pub fn history_clear(
 }
 
 // ---------------------------------------------------------------------------
-// Query log (M8 Stage C) — in-memory ring buffer, memory-only by design
+// Query log (M8 Stage C) — persisted ring buffer (GUI fix #13)
 // ---------------------------------------------------------------------------
 
-/// Newest-first page of the in-memory query log. `category` filters by wire
-/// tag (`editor` / `grid` / `internal`; an UNKNOWN tag matches nothing),
+/// Newest-first page of the query log. `category` filters by wire tag
+/// (`editor` / `grid` / `internal`; an UNKNOWN tag matches nothing),
 /// `search` is a case-insensitive substring over the statement text. `limit`
 /// defaults to 200; 0 means "everything held".
 #[tauri::command]
@@ -1044,8 +1072,8 @@ pub fn query_log_list(
     crate::querylog::list(category.as_deref(), search.as_deref(), limit.unwrap_or(200))
 }
 
-/// Drop every log entry; returns how many were removed. The log is memory-only:
-/// it starts empty on every app start and no storage table exists for it.
+/// Drop every log entry; returns how many were removed. The log is persisted
+/// to the app's SQLite store, so clearing empties the table too.
 #[tauri::command]
 pub fn query_log_clear() -> u64 {
     crate::querylog::clear()
@@ -1561,7 +1589,12 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn import_timeout_aborts_run_and_closes_session() {
+        // The import path records every statement through LoggingSession —
+        // hold the query-log lock so concurrent log-asserting tests (fix #13
+        // persistence mirrors) never see interleaved pushes/evicts.
+        let _guard = crate::querylog::test_lock();
         // 10 rows, batch_size 2 -> first batch times out: the run must end
         // with ONE failed batch, cancelled=true, and the pooled session gone
         // (a sentinel bug streamed every batch through the closed session).
@@ -1582,7 +1615,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn import_skipped_batch_continues_when_rollback_is_off() {
+        // Same LoggingSession recording as the timeout test: hold the lock.
+        let _guard = crate::querylog::test_lock();
         // First batch fails with a non-timeout error; rollback_on_error=false
         // must skip it and stream the remaining batches to completion.
         let (report, pool, progress) = run_import(
