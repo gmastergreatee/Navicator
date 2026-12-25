@@ -247,6 +247,7 @@ export const en = {
     empty: "Select a connection or tree node",
     type: "Window type",
     mirror: "Split into mirror",
+    resizeSplit: "Resize split panel",
   },
   diagram: {
     database: "Database",

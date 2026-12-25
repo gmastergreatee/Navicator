@@ -29,10 +29,11 @@ import {
   type SplitNode,
   type DockZone,
   MIN_SPLIT,
+  findNodeById,
   panelTypeCollection,
   typeTitle,
 } from "./layout";
-import { dockActivate, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype } from "./dockStore";
+import { dockActivate, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype, dockStore } from "./dockStore";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
@@ -212,7 +213,11 @@ function renderSplit(
 
 /** Drag-resize separator between split children `index-1` and `index`.
  *  Pointer drag computes the delta fraction along the split axis and calls
- *  dockResize; the engine clamps (MIN_SPLIT) and redistributes. */
+ *  dockResize; the engine clamps (MIN_SPLIT) and redistributes. Audit #74:
+ *  keyboard resize — arrow keys step ±SPLIT_KEY_STEP of the total, Enter /
+ *  Backspace resets to an even split (the engine clamps/redistributes). */
+export const SPLIT_KEY_STEP = 0.05;
+
 function SplitBar({
   splitId,
   index,
@@ -225,6 +230,34 @@ function SplitBar({
   startSize: number;
 }) {
   const barRef = useRef<HTMLDivElement | null>(null);
+
+  /** Live size of this child from the store (never the stale render prop). */
+  const liveSize = (): number => {
+    const node = findNodeById(dockStore.getState().layout.root, splitId);
+    if (!node || node.kind !== "split") return startSize;
+    return node.sizes[index] ?? startSize;
+  };
+  const liveChildCount = (): number => {
+    const node = findNodeById(dockStore.getState().layout.root, splitId);
+    return node !== null && node.kind === "split" ? node.children.length : 2;
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    // The "forward" key along the split axis grows the child BEFORE the bar;
+    // the reverse key shrinks it (same direction the pointer drag uses).
+    const grow = dir === "h" ? e.key === "ArrowRight" : e.key === "ArrowDown";
+    const shrink = dir === "h" ? e.key === "ArrowLeft" : e.key === "ArrowUp";
+    if (grow || shrink) {
+      e.preventDefault();
+      dockResize(splitId, index, liveSize() + (grow ? SPLIT_KEY_STEP : -SPLIT_KEY_STEP));
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Backspace") {
+      e.preventDefault();
+      // Even split: 1/n for this child; the engine redistributes the rest.
+      dockResize(splitId, index, 1 / liveChildCount());
+    }
+  };
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -267,7 +300,11 @@ function SplitBar({
       data-split-bar={splitId}
       role="separator"
       aria-orientation={dir === "h" ? "vertical" : "horizontal"}
+      aria-label={t.dock.resizeSplit}
+      title={t.dock.resizeSplit}
+      tabIndex={0}
       onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
     />
   );
 }

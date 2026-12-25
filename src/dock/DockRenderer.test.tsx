@@ -371,6 +371,131 @@ describe("DockRenderer split-bar drag", () => {
   });
 });
 
+// Audit #74: keyboard resize on the split bar.
+describe("DockRenderer split-bar keyboard resize (audit #74)", () => {
+  function pairLayout(): DockLayout {
+    return {
+      root: split("s1", [group("g1", ["a"]), group("g2", ["b"])], [0.5, 0.5]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+  }
+  const sizesOf = (): number[] => {
+    const root = dockStore.getState().layout.root;
+    return root && root.kind === "split" ? root.sizes : [];
+  };
+
+  it("the bar is focusable and labelled", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+    expect(bar.getAttribute("tabindex")).toBe("0");
+    expect(bar.getAttribute("role")).toBe("separator");
+    expect(bar.getAttribute("aria-label")).toBe("Resize split panel");
+    expect(bar.getAttribute("title")).toBe("Resize split panel");
+  });
+
+  it("ArrowRight grows / ArrowLeft shrinks the left child by one step", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBeCloseTo(0.55, 6);
+    expect(sizesOf()[1]).toBeCloseTo(0.45, 6);
+
+    fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    expect(sizesOf()[0]).toBeCloseTo(0.5, 6);
+  });
+
+  it("repeated presses accumulate from the LIVE size, not the stale prop", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBeCloseTo(0.6, 6);
+  });
+
+  it("clamps at MIN_SPLIT and 1 - MIN_SPLIT under repeated presses", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBeCloseTo(0.94, 6);
+    for (let i = 0; i < 40; i++) fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    expect(sizesOf()[0]).toBeCloseTo(0.06, 6);
+  });
+
+  it("Enter / Backspace reset to an even split", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBeCloseTo(0.6, 6);
+
+    fireEvent.keyDown(bar, { key: "Enter" });
+    expect(sizesOf()[0]).toBeCloseTo(0.5, 6);
+    expect(sizesOf()[1]).toBeCloseTo(0.5, 6);
+
+    fireEvent.keyDown(bar, { key: "ArrowLeft" });
+    fireEvent.keyDown(bar, { key: "Backspace" });
+    expect(sizesOf()[0]).toBeCloseTo(0.5, 6);
+  });
+
+  it("a vertical split uses ArrowDown/ArrowUp and ignores the horizontal keys", () => {
+    const vLayout: DockLayout = {
+      root: {
+        kind: "split",
+        id: "sv",
+        dir: "v",
+        children: [group("g1", ["a"]), group("g2", ["b"])],
+        sizes: [0.5, 0.5],
+      },
+      floating: [],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+    dockStore.setLayout(vLayout, false);
+    const view = renderDock();
+    const bar = view.container.querySelector(".nv-split-bar")!;
+    expect(bar.getAttribute("aria-orientation")).toBe("horizontal");
+
+    // Horizontal keys are no-ops on a vertical split.
+    fireEvent.keyDown(bar, { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBe(0.5);
+
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // grows the top child
+    expect(sizesOf()[0]).toBeCloseTo(0.55, 6);
+    fireEvent.keyDown(bar, { key: "ArrowUp" }); // shrinks it back
+    expect(sizesOf()[0]).toBeCloseTo(0.5, 6);
+  });
+
+  it("a three-child split resets to 1/n for the resized slot", () => {
+    const three: DockLayout = {
+      root: split(
+        "s3",
+        [group("g1", ["a"]), group("g2", ["b"]), group("g3", ["c"])],
+        [0.4, 0.3, 0.3],
+      ),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b"), c: panel("c") },
+    };
+    dockStore.setLayout(three, false);
+    const view = renderDock();
+    const bars = Array.from(view.container.querySelectorAll<HTMLElement>(".nv-split-bar"));
+    expect(bars).toHaveLength(2);
+
+    fireEvent.keyDown(bars[0], { key: "ArrowRight" });
+    expect(sizesOf()[0]).toBeCloseTo(0.45, 6);
+    fireEvent.keyDown(bars[0], { key: "Enter" });
+    expect(sizesOf()[0]).toBeCloseTo(1 / 3, 6);
+  });
+});
+
 describe("DockRenderer drag & drop (Stage C)", () => {
   /** Two side-by-side single-panel groups — a clean drag source/target pair. */
   function pairLayout(): DockLayout {
