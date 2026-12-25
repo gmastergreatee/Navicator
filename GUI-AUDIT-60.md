@@ -45,8 +45,8 @@ delete this file when all 60 are done.
 | 79 | Settings | Theme cards have a "selected" class but no aria-pressed (same gap as segmented #66) | fixed |
 | 80 | File menu | No "Save" item — only Save As (file.saveAs); SSMS parity gap (Ctrl+S is Monaco-scoped, #51) | fixed |
 | 81 | Settings | Settings dialog gets no initial focus on open — every other dialog autoFocuses (Manager name, Palette input, Export first field) | fixed |
-| 82 | A11y | No dialog restores focus to its trigger element on close (no restoreFocus/previouslyFocused anywhere) | open |
-| 83 | A11y | Focus trap missing in Settings/ConnectionManager/CommandPalette/About — Tab escapes to background; ExportDialog traps correctly (reference) | open |
+| 82 | A11y | No dialog restores focus to its trigger element on close (no restoreFocus/previouslyFocused anywhere) | fixed |
+| 83 | A11y | Focus trap missing in Settings/ConnectionManager/CommandPalette/About — Tab escapes to background; ExportDialog traps correctly (reference) | fixed |
 | 84 | Import wizard | Step indicator is data-active/data-done only (ImportWizard 344–356) — no aria-current for screen readers | open |
 | 85 | Manager | No "Duplicate connection" action — manager has new/edit/delete/test only (Navicat parity) | open |
 | 86 | CrudGrid | No Ctrl+A select-all — Ctrl+C copy exists, no select chord | open |
