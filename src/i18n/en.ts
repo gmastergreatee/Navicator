@@ -509,6 +509,8 @@ export const en = {
     runAll: "Run all",
     testConnection: "Test connection",
     deleteConnection: "Delete connection",
+    // Audit #45: confirm message for the Tools > Delete connection menu item.
+    deleteConnectionConfirm: 'Delete connection "{name}"?',
     importCsv: "Import CSV…",
     minimize: "Minimize",
     maximize: "Maximize",

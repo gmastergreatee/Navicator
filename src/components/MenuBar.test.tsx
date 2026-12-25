@@ -10,7 +10,7 @@
  * markers, shortcut labels, and the live Maximize/Restore label.
  */
 
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { act } from "react";
 import type { editor } from "monaco-editor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,9 @@ import { resetWorkspace, workspace } from "../editor/workspace";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+// Audit #45: Tools > Delete connection confirms through the Tauri dialog.
+const dialogConfirm = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ confirm: dialogConfirm }));
 vi.mock("../util/window", () => ({
   closeWindow: vi.fn(),
   isWindowMaximized: vi.fn(async () => false),
@@ -554,6 +557,57 @@ describe("MenuBar rendered content", () => {
       (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.testConnection,
     )!;
     expect((testBtn2 as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // Audit #45: Tools > Delete connection asks natively before deleting.
+  it("delete confirms with the connection name and deletes on accept", async () => {
+    dialogConfirm.mockResolvedValue(true);
+    store.set({
+      connections: [{ id: "c1", name: "LiveDb", engine: "sqlserver", host: "h", port: 1433, database: "d", username: "u", password: null, integratedAuth: true } as never],
+      selectedConnectionId: "c1",
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(dialogConfirm).toHaveBeenCalledTimes(1));
+    expect(dialogConfirm.mock.calls[0][0]).toBe('Delete connection "LiveDb"?');
+    await waitFor(() => expect(store.getState().connections).toHaveLength(0));
+  });
+
+  it("delete aborts when the confirm is dismissed", async () => {
+    dialogConfirm.mockResolvedValue(false);
+    store.set({
+      connections: [{ id: "c1", name: "LiveDb", engine: "sqlserver", host: "h", port: 1433, database: "d", username: "u", password: null, integratedAuth: true } as never],
+      selectedConnectionId: "c1",
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(dialogConfirm).toHaveBeenCalledTimes(1));
+    // Flush pending microtasks, then assert the connection survived.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(store.getState().connections).toHaveLength(1);
+  });
+
+  it("delete on a dangling selection confirms with the plain label", async () => {
+    dialogConfirm.mockResolvedValue(false);
+    store.set({ selectedConnectionId: "ghost" }); // no matching connection row
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(dialogConfirm).toHaveBeenCalledTimes(1));
+    expect(dialogConfirm.mock.calls[0][0]).toBe(en.menu.deleteConnection);
   });
 
   it("View > Connection list checkbox mirrors the effective collapse state", () => {

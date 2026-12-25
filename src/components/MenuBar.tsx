@@ -56,6 +56,7 @@ import {
 } from "../editor/actions";
 import { newTab } from "../editor/workspace";
 import { openSqlFile, saveSqlFile } from "../editor/fileActions";
+import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import { useActiveEditor } from "../editor/activeEditor";
 import { useGridStore } from "../editor/gridStore";
 import {
@@ -139,8 +140,22 @@ export default function MenuBar() {
       checkUpdates: () => void checkForUpdates(),
       toggleSidebar: () => void toggleSidebarCollapsed(),
       setMode: (id) => void setMode(id),
+      // Audit #45: Tools > Delete connection confirms natively (menu items
+      // have no room for the inline two-step the sidebar/manager use). The
+      // name is read at click time; a dangling selection falls back to the
+      // plain label.
       deleteSelected: () => {
-        if (selectedId) void deleteConnection(selectedId);
+        const st = store.getState();
+        const id = st.selectedConnectionId;
+        if (id === null) return;
+        const conn = st.connections.find((c) => c.id === id);
+        const msg = conn
+          ? t.menu.deleteConnectionConfirm.replace("{name}", conn.name)
+          : t.menu.deleteConnection;
+        void (async () => {
+          if (!(await dialogConfirm(msg))) return;
+          await deleteConnection(id);
+        })();
       },
       testSelected: () => {
         if (selectedId) void testConnection(selectedId);
