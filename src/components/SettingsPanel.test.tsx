@@ -103,6 +103,20 @@ describe("modal semantics (audit #76)", () => {
   });
 });
 
+describe("theme card selection (audit #79)", () => {
+  it("exactly one theme card is aria-pressed and follows selection", () => {
+    const { view } = mount();
+    const cards = [...view.container.querySelectorAll<HTMLElement>(".nv-theme-card")];
+    expect(cards.filter((b) => b.getAttribute("aria-pressed") === "true")).toHaveLength(1);
+
+    const other = cards.find((b) => b.getAttribute("aria-pressed") !== "true")!;
+    fireEvent.click(other);
+    expect(
+      cards.filter((b) => b.getAttribute("aria-pressed") === "true"),
+    ).toEqual([other]);
+  });
+});
+
 describe("segmented controls (audit #66)", () => {
   it("exactly one button per group carries aria-pressed, tracking selection", () => {
     const { view } = mount();

@@ -120,6 +120,9 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     className={
                       s.theme.base === theme.id ? "nv-theme-card selected" : "nv-theme-card"
                     }
+                    // Audit #79: same selection semantics as the segmented
+                    // controls (#66) — the selected card is aria-pressed.
+                    aria-pressed={s.theme.base === theme.id}
                     onClick={() => {
                       // Commit clears the preview so the persisted theme wins.
                       previewThemeBase(null);
