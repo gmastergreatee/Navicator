@@ -5,8 +5,9 @@
  */
 
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import { openManager, openPalette, openSettings, selectActiveMode, useApp } from "../state/store";
-import { modShortcut, withShortcut } from "../util/platform";
+import { modShortcut } from "../util/platform";
 import { useEnterMotion } from "./overlay-motion";
 import { Icon } from "./icons";
 
@@ -36,7 +37,9 @@ export default function Welcome() {
 
       {state.connections.length > 0 && (
         <p className="nv-muted nv-hint">
-          {state.connections.length} {withShortcut(t.connections.countHint)}
+          {/* Fix #2: proper English pluralization ("1 saved connection — …"). */}
+          {pluralCount(state.connections.length, "saved connection")} — pick one from the
+          sidebar or press {modShortcut}.
         </p>
       )}
 

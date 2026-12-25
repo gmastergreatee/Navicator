@@ -32,6 +32,7 @@ import {
   type TreeNode,
 } from "../api";
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import { useApp, requestCloseImport } from "../state/store";
 import { useEnterMotion, useOverlayClose } from "../components/overlay-motion";
 import { openGridTab } from "./workspace";
@@ -477,7 +478,8 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
                 <>
                   <p className="import-meta">
                     {t.import.detectedDelimiter}: {preview.delimiter === "\t" ? "TAB" : preview.delimiter} ·{" "}
-                    {fill(t.import.dataRows, { n: preview.data_rows })}
+                    {/* Fix #2: proper English pluralization. */}
+                    {pluralCount(preview.data_rows, "data row")}
                   </p>
                   {preview.rows.length === 0 ? (
                     <p>{t.import.previewEmpty}</p>
@@ -585,16 +587,15 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
             {report !== null && (
               <>
                 <p className="import-meta">
-                  {fill(t.import.reportLine, {
-                    i: report.inserted,
-                    f: report.failed,
-                    bc: report.batches_committed,
-                    bf: report.batches_failed,
-                    ms: report.elapsed_ms,
-                  })}
+                  {/* Fix #2: proper English pluralization for batch counts. */}
+                  {report.inserted} inserted · {report.failed} failed ·{" "}
+                  {pluralCount(report.batches_committed, "batch")} committed ·{" "}
+                  {report.batches_failed} failed · {report.elapsed_ms} ms
                 </p>
                 {report.cancelled && (
-                  <p className="import-meta">{fill(t.import.cancelledNote, { done: report.inserted })}</p>
+                  <p className="import-meta">
+                    Cancelled after {pluralCount(report.inserted, "row")}.
+                  </p>
                 )}
                 {report.errors.length > 0 && (
                   <ul className="import-errors">

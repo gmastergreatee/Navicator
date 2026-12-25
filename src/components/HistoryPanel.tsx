@@ -21,6 +21,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
+// Fix #30: proper English count on the history meta line ("1 row" / "3 rows").
+import { pluralCount } from "../i18n/plural";
 import { historyClear, historyDelete, historyList } from "../api";
 import type { HistoryRecord } from "../api";
 import { copyText } from "../util/clipboard";
@@ -154,7 +156,8 @@ export default function HistoryPanel() {
             <div className="nv-history-main" title={r.sql}>
               <span className="nv-history-sql">{r.sql}</span>
               <span className="nv-history-meta">
-                {r.database ?? ""} · {fmtDuration(r.duration_ms)} · {r.row_count} rows · {r.status}
+                {r.database ?? ""} · {fmtDuration(r.duration_ms)} ·{" "}
+                {pluralCount(r.row_count, "row")} · {r.status}
               </span>
             </div>
             <div className="nv-history-actions">

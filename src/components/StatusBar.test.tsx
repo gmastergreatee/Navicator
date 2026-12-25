@@ -150,7 +150,7 @@ describe("StatusBar run summary (M3 Stage F)", () => {
       });
     });
     const view = render(<StatusBar />);
-    expect(summaryText(view)).toBe("2 batch(es) · 5 row(s) · 400 ms");
+    expect(summaryText(view)).toBe("2 batches · 5 rows · 400 ms");
   });
 
   it("counts error and cancelled batches as batches with their rows", () => {
@@ -166,7 +166,7 @@ describe("StatusBar run summary (M3 Stage F)", () => {
     });
     const view = render(<StatusBar />);
     // totalMs = 200 -> "200 ms"; rows = 5; batches = 3.
-    expect(summaryText(view)).toBe("3 batch(es) · 5 row(s) · 200 ms");
+    expect(summaryText(view)).toBe("3 batches · 5 rows · 200 ms");
   });
 
   it("formats sub-second totals in milliseconds and longer ones in seconds", () => {
@@ -174,7 +174,7 @@ describe("StatusBar run summary (M3 Stage F)", () => {
       runs.patch("conn1", { running: false, outcomes: [outcome({ duration_ms: 1500, row_count: 1 })] });
     });
     const view = render(<StatusBar />);
-    expect(summaryText(view)).toBe("1 batch(es) · 1 row(s) · 1.500s");
+    expect(summaryText(view)).toBe("1 batch · 1 row · 1.500s");
   });
 
   it("stays hidden when a run failed before any batch started", () => {
@@ -198,7 +198,7 @@ describe("StatusBar run summary (M3 Stage F)", () => {
     act(() => {
       store.set({ selectedConnectionId: "conn2" });
     });
-    expect(summaryText(view)).toBe("1 batch(es) · 7 row(s) · 30 ms");
+    expect(summaryText(view)).toBe("1 batch · 7 rows · 30 ms");
   });
 });
 

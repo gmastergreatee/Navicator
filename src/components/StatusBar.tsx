@@ -12,6 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
+import { pluralCount } from "../i18n/plural";
 import { selectActiveMode, useApp } from "../state/store";
 import { batchDetailLines, formatDuration, runStateFor, summarizeRun, useRuns } from "../editor/runs";
 import { connectionString } from "../util/connstring";
@@ -65,10 +66,9 @@ export default function StatusBar() {
       )}
       {summary !== null && (
         <span className="nv-status-item" data-testid="status-run-summary" title={tooltip}>
-          {t.status.runSummary
-            .replace("{batches}", String(summary.batches))
-            .replace("{rows}", String(summary.rowCount))
-            .replace("{time}", formatDuration(summary.totalMs))}
+          {/* Fix #2: proper English pluralization ("1 batch · 3 batches"). */}
+          {pluralCount(summary.batches, "batch")} · {pluralCount(summary.rowCount, "row")} ·{" "}
+          {formatDuration(summary.totalMs)}
         </span>
       )}
       <span className="nv-status-spacer" />

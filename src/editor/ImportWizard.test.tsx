@@ -315,7 +315,7 @@ describe("step 1: file", () => {
     await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(1));
     expect(mocks.importPreview).toHaveBeenCalledWith("C:\\data\\in.csv", defaultImportOptions());
     expect(overlay(view).querySelector(".import-preview-grid td")).not.toBeNull();
-    expect(overlay(view).textContent).toContain(t.import.dataRows.replace("{n}", "2"));
+    expect(overlay(view).textContent).toContain("2 data rows");
   });
 
   it("preview error surfaces and the file button flips to Change file", async () => {
