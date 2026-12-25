@@ -261,6 +261,79 @@ describe("Tree — structure and ARIA", () => {
   });
 });
 
+describe("Tree — expand/collapse all (audit #69)", () => {
+  it("collapse-all clears the expansion cache", () => {
+    seedRoot([DB, SCHEMA], {
+      trees: {
+        c1: {
+          nodes: { "": [DB, SCHEMA], "db:db_test": [TABLE] },
+          expanded: { "db:db_test": true, "schema:db_test:dbo": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+    expect(treeitems(view.container).length).toBeGreaterThan(2);
+
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-tree-toolbar button[title*=\"Collapse\"]")!);
+    });
+
+    expect(store.getState().trees["c1"].expanded).toEqual({});
+    expect(treeitems(view.container)).toHaveLength(2);
+  });
+
+  it("expand-all expands the whole cached subtree and fetches uncached levels", async () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: {},
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    invokeMock.mockImplementation(async (cmd: string, args: { parent: string }) => {
+      if (cmd === "catalog_browse") {
+        if (args.parent === "schema:db_test:dbo") return [TABLE];
+        return [];
+      }
+      throw new Error(`unexpected command ${cmd}`);
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-tree-toolbar button[title*=\"Expand\"]")!);
+    });
+    await flush();
+
+    // Cached levels expanded; the uncached schema level was fetched and shows
+    // its child (lazy-friendly: expansion state, not fetched content, per node).
+    expect(store.getState().trees["c1"].expanded["db:db_test"]).toBe(true);
+    expect(store.getState().trees["c1"].expanded["schema:db_test:dbo"]).toBe(true);
+    expect(treeitems(view.container).some((r) => r.textContent?.includes("Users"))).toBe(true);
+
+    // A second press is idempotent (already-expanded nodes are skipped).
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-tree-toolbar button[title*=\"Expand\"]")!);
+    });
+    await flush();
+    expect(store.getState().trees["c1"].expanded).toEqual({
+      "db:db_test": true,
+      "schema:db_test:dbo": true,
+    });
+  });
+
+  it("expand/collapse-all are no-ops without a tree slot", () => {
+    resetStore({ connections: [makeConnection("c1", "Local")] });
+    const view = render(<Tree connId="c1" />);
+    // No toolbar at all — no crash, no tree.
+    expect(view.container.querySelector(".nv-tree-toolbar")).toBeNull();
+  });
+});
+
 describe("Tree — roving tabindex", () => {
   it("with nothing selected, the first row owns tabIndex 0", () => {
     seedRoot([DB, SCHEMA]);

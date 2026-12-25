@@ -19,6 +19,8 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import type { TreeNode } from "../api";
 import { en as t } from "../i18n/en";
 import {
+  collapseAll,
+  expandAll,
   refreshConnection,
   refreshNode,
   selectConnection,
@@ -260,6 +262,30 @@ export default function Tree({ connId }: { connId: string }) {
           ))}
         </div>
       )}
+      <div className="nv-tree-toolbar">
+        {/* Audit #69: whole-tree expand/collapse affordances (lazy-friendly:
+            expand-all fetches one level past the loaded subtree per press). */}
+        <button
+          type="button"
+          className="nv-icon-btn"
+          title={t.tree.expandAll}
+          aria-label={t.tree.expandAll}
+          tabIndex={-1}
+          onClick={() => expandAll(connId)}
+        >
+          <Icon name="layers" size={12} />
+        </button>
+        <button
+          type="button"
+          className="nv-icon-btn"
+          title={t.tree.collapseAll}
+          aria-label={t.tree.collapseAll}
+          tabIndex={-1}
+          onClick={() => collapseAll(connId)}
+        >
+          <Icon name="minus" size={12} />
+        </button>
+      </div>
       <ul
       className="nv-tree"
       role="tree"

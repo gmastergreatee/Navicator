@@ -295,6 +295,9 @@ export const en = {
     copySelectTop: "Copy SELECT TOP 100",
     expand: "Expand",
     collapse: "Collapse",
+    // Audit #69: whole-tree expand/collapse affordances.
+    expandAll: "Expand all",
+    collapseAll: "Collapse all",
     // Fix #12: right-click context menu on tree rows.
     openInGrid: "Open in grid",
     // I-2: accessible label for the selected node's path breadcrumb.

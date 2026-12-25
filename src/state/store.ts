@@ -779,6 +779,44 @@ export function toggleNode(connId: string, node: TreeNode): void {
   if (tree.nodes[node.id] === undefined) void loadChildren(connId, node.id);
 }
 
+/** Audit #69: collapse every expanded node of a connection's tree (caches
+ *  stay — expansion state alone is cleared). No-op without a tree. */
+export function collapseAll(connId: string): void {
+  const s = store.getState();
+  const tree = s.trees[connId];
+  if (!tree) return;
+  store.set({
+    trees: { ...s.trees, [connId]: { ...tree, expanded: {} } },
+  });
+}
+
+/** Audit #69: expand the whole loaded subtree of a connection's tree.
+ *  Every cached expandable node is marked expanded; expandable nodes whose
+ *  children are not cached yet are fetched (they land collapsed — pressing
+ *  expand-all again walks one level deeper, the lazy-loading-friendly
+ *  behaviour). No-op without a tree. */
+export function expandAll(connId: string): void {
+  const s = store.getState();
+  const tree = s.trees[connId];
+  if (!tree) return;
+  const expanded: Record<string, boolean> = { ...tree.expanded };
+  const toLoad: string[] = [];
+  const walk = (nodes: TreeNode[]): void => {
+    for (const n of nodes) {
+      if (!n.has_children || expanded[n.id]) continue;
+      expanded[n.id] = true;
+      const kids = tree.nodes[n.id];
+      if (kids !== undefined) walk(kids);
+      else toLoad.push(n.id);
+    }
+  };
+  walk(tree.nodes[""] ?? []);
+  store.set({
+    trees: { ...s.trees, [connId]: { ...tree, expanded } },
+  });
+  for (const id of toLoad) void loadChildren(connId, id);
+}
+
 /** Select (or clear) the workspace node-detail pane target. */
 export function selectNode(node: TreeNode | null): void {
   store.set({ selectedNode: node });
