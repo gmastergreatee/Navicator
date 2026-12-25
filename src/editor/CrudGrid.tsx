@@ -1128,7 +1128,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                 <button
                   type="button"
                   className="nv-grid-th-sort"
-                  title={dir === "asc" ? t.grid.sortAsc : dir === "desc" ? t.grid.sortDesc : t.grid.sortNone}
+                  // Audit #46: the tooltip advertises the NEXT action (what a
+                  // click does), matching ResultGrid — not the current state.
+                  title={dir === "asc" ? t.grid.sortDesc : dir === "desc" ? t.grid.sortNone : t.grid.sortAsc}
                   aria-label={`${label}: ${dir ?? t.grid.sortNone}`}
                   onClick={() => onSortClick(ci)}
                 >

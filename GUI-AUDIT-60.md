@@ -9,7 +9,7 @@ delete this file when all 60 are done.
 | 43 | File menu | No "New query" item — palette-only (`t.palette.newQuery`); SSMS parity gap | fixed |
 | 44 | Editor tabs | F2 on a focused tab does not start rename — only double-click does | fixed |
 | 45 | Tools menu | Tools ▸ Delete connection deletes with NO confirm; sidebar + manager use two-step inline confirm | fixed |
-| 46 | CrudGrid | Sort tooltip maps direction → current-state label while ResultGrid maps to next action — inconsistent, CrudGrid wrong | open |
+| 46 | CrudGrid | Sort tooltip maps direction → current-state label while ResultGrid maps to next action — inconsistent, CrudGrid wrong | fixed |
 | 47 | Keyboard | Ctrl+W closes a tab only while Monaco has focus (Monaco-scoped binding); no global binding | open |
 | 48 | CrudGrid | Root lacks `role="grid"` + aria-label (ResultGrid has both) | open |
 | 49 | Editor tabs | Tab strip has role=tab/tablist but no ArrowLeft/Right keyboard navigation | open |

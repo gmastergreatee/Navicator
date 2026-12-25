@@ -1562,6 +1562,22 @@ describe("header sort (M4 Stage F)", () => {
     expect(docState().sort).toEqual({ column: "id", direction: "asc" });
   });
 
+  // Audit #46: the tooltip must advertise the NEXT action (ResultGrid parity).
+  it("fix #46: sort tooltip advertises the NEXT action, not the current state", async () => {
+    mockOpen.mockResolvedValue(openResult(ROWS));
+    const view = await renderLoaded();
+    const sortBtn = (): HTMLElement =>
+      view.container.querySelector(".nv-grid-th-sort") as HTMLElement;
+
+    expect(sortBtn().title).toBe(t.grid.sortAsc); // none -> next asc
+    fireEvent.click(sortBtn());
+    await waitFor(() => expect(docState().sort).toEqual({ column: "id", direction: "asc" }));
+    expect(sortBtn().title).toBe(t.grid.sortDesc); // asc -> next desc
+    fireEvent.click(sortBtn());
+    await waitFor(() => expect(docState().sort).toEqual({ column: "id", direction: "desc" }));
+    expect(sortBtn().title).toBe(t.grid.sortNone); // desc -> next none
+  });
+
   it("a failed sort surfaces the error with a Retry that re-runs the same request", async () => {
     const view = await renderLoaded();
     mockOpen.mockRejectedValueOnce(new Error("sort boom"));
