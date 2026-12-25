@@ -40,6 +40,14 @@ function fmtDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
+/** Audit #95: translated status label (unknown statuses fall through raw). */
+function statusLabel(status: string): string {
+  if (status === "ok") return t.history.statusOk;
+  if (status === "error") return t.history.statusError;
+  if (status === "cancelled") return t.history.statusCancelled;
+  return status;
+}
+
 export default function HistoryPanel() {
   const state = useApp();
   const historyEnabled = state.settings.historyEnabled;
@@ -157,7 +165,7 @@ export default function HistoryPanel() {
               <span className="nv-history-sql">{r.sql}</span>
               <span className="nv-history-meta">
                 {r.database ?? ""} · {fmtDuration(r.duration_ms)} ·{" "}
-                {pluralCount(r.row_count, "row")} · {r.status}
+                {pluralCount(r.row_count, "row")} · {statusLabel(r.status)}
               </span>
             </div>
             <div className="nv-history-actions">

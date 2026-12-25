@@ -153,6 +153,23 @@ describe("HistoryPanel", () => {
     expect(screen.getByText(/1\.5 s/)).toBeTruthy();
   });
 
+  it("row meta renders translated status labels (audit #95)", async () => {
+    invokeMock.mockResolvedValue([
+      makeRecord(1),
+      makeRecord(2, { status: "error", duration_ms: 1500 }),
+      makeRecord(3, { status: "weird" }), // unknown falls through raw
+    ]);
+
+    render(<HistoryPanel />);
+
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+    expect(screen.getByText(/· OK/)).toBeTruthy();
+    expect(screen.getByText(/· Error/)).toBeTruthy();
+    expect(screen.getByText(/· weird/)).toBeTruthy();
+    // The raw lowercase literals are gone from the meta line.
+    expect(screen.queryByText(/· ok\b/)).toBeNull();
+  });
+
   it("empty history shows the empty hint", async () => {
     invokeMock.mockResolvedValue([]);
     render(<HistoryPanel />);

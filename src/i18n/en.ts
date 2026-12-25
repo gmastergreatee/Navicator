@@ -183,6 +183,10 @@ export const en = {
     copy: "Copy SQL",
     delete: "Delete entry",
     loadError: "Could not load history.",
+    // Audit #95: translated status labels in the row meta line.
+    statusOk: "OK",
+    statusError: "Error",
+    statusCancelled: "Cancelled",
   },
   snippets: {
     title: "Snippets",
