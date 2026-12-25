@@ -52,12 +52,33 @@ export default function Sidebar() {
     const source = dragId;
     setDragId(null);
     if (source === null || source === targetId) return;
+    commitMove(source, targetId);
+  }
+
+  /** Persist one reorder step; failure reverts inside the store action. */
+  function commitMove(sourceId: string, targetId: string | null): void {
     const current = state.connections.map((c) => c.id);
-    const next = moveId(current, source, targetId);
+    const next = moveId(current, sourceId, targetId);
     if (next.join("\u0000") === current.join("\u0000")) return;
     // Failures revert inside the store action (testResults stay untouched).
     void reorderConnections(next).catch(() => undefined);
   }
+
+  // Fix #73: keyboard alternative to drag reorder — Alt+ArrowUp/Down moves
+  // the row the event was fired on one position in the FULL list (the filter
+  // only narrows what is visible; positions always refer to the real order).
+  // At the first/last row, or with a single connection, it is a no-op.
+  // (moveId inserts BEFORE the target: an up-move targets the previous row,
+  // a down-move targets the row two below — or appends when at the bottom.)
+  const moveBy = (id: string, delta: number): void => {
+    const ids = state.connections.map((c) => c.id);
+    const idx = ids.indexOf(id);
+    if (idx === -1) return;
+    if (delta < 0 && idx === 0) return;
+    if (delta > 0 && idx === ids.length - 1) return;
+    const target = delta > 0 ? (ids[idx + 2] ?? null) : ids[idx - 1];
+    commitMove(id, target);
+  };
 
   const openCtx = (e: MouseEvent<HTMLLIElement>): void => {
     const id = (e.currentTarget as HTMLLIElement).dataset.connId;
@@ -150,6 +171,11 @@ export default function Sidebar() {
               }}
               onDragEnd={() => setDragId(null)}
               onContextMenu={openCtx}
+              onKeyDown={(e) => {
+                if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+                e.preventDefault();
+                moveBy(c.id, e.key === "ArrowUp" ? -1 : 1);
+              }}
             >
               <button
                 className="nv-conn-main"

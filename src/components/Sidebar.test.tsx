@@ -8,6 +8,7 @@
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Sidebar from "./Sidebar";
 import { applyTheme, store, type AppState } from "../state/store";
@@ -178,5 +179,69 @@ describe("sidebar quick filter (audit #58)", () => {
     fireEvent.drop(rowEl("a"), { dataTransfer: dataTransfer() });
     expect(reorderCalls()).toHaveLength(1);
     expect(order()).toEqual(["c", "a", "b"]);
+  });
+});
+
+// Fix #73: keyboard alternative to drag reorder.
+describe("sidebar keyboard reorder (audit #73)", () => {
+  it("Alt+ArrowDown moves a row down one position", async () => {
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowDown", altKey: true });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    expect(reorderCalls()[0][1]).toEqual({ ids: ["b", "a", "c"] });
+    expect(order()).toEqual(["b", "a", "c"]);
+  });
+
+  it("Alt+ArrowUp moves a row up one position", async () => {
+    fireEvent.keyDown(rowEl("c"), { key: "ArrowUp", altKey: true });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    expect(order()).toEqual(["a", "c", "b"]);
+  });
+
+  it("first row has no up neighbour and last row no down neighbour", () => {
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowUp", altKey: true });
+    fireEvent.keyDown(rowEl("c"), { key: "ArrowDown", altKey: true });
+    expect(reorderCalls()).toHaveLength(0);
+    expect(order()).toEqual(["a", "b", "c"]);
+  });
+
+  it("a single connection list is a no-op", () => {
+    act(() => {
+      store.set({ connections: [conn("a", "Alpha")] });
+    });
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowUp", altKey: true });
+    expect(reorderCalls()).toHaveLength(0);
+  });
+
+  it("plain arrows (no Alt) never reorder", () => {
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowDown" });
+    expect(reorderCalls()).toHaveLength(0);
+    expect(order()).toEqual(["a", "b", "c"]);
+  });
+
+  it("moves refer to the full order while a filter hides rows", async () => {
+    fireEvent.change(document.querySelector<HTMLInputElement>("input.nv-conn-filter")!, {
+      target: { value: "Cha" },
+    });
+    // Only "c" is visible; Alt+ArrowUp moves it before "b" in the FULL list.
+    fireEvent.keyDown(rowEl("c"), { key: "ArrowUp", altKey: true });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    expect(order()).toEqual(["a", "c", "b"]);
+    // The filtered view now shows nothing (c moved, still matches "Cha") —
+    // the row remains visible and the list did not crash.
+    expect(rowEl("c")).toBeDefined();
+  });
+
+  it("a failed keyboard reorder reverts the optimistic order", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "connections_reorder" ? Promise.reject(new Error("boom")) : Promise.resolve(undefined),
+    );
+    fireEvent.keyDown(rowEl("a"), { key: "ArrowDown", altKey: true });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    await waitFor(() => expect(order()).toEqual(["a", "b", "c"]));
   });
 });
