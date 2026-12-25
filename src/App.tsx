@@ -23,6 +23,8 @@ import {
   useApp,
 } from "./state/store";
 import { openSqlFile, saveSqlFile } from "./editor/fileActions";
+import { selectTab, tabsFor, workspace } from "./editor/workspace";
+import { cycleTabId } from "./editor/tabCycle";
 import { reloadWebview } from "./util/window";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
@@ -90,6 +92,26 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         openSettings();
+        return;
+      }
+      // GUI fix #39: Ctrl+Tab / Ctrl+Shift+Tab cycles the selected
+      // connection's editor tabs in tab-bar order (wrap-around). Monaco does
+      // not claim Tab chords, so the capture phase sees them everywhere.
+      if ((e.ctrlKey || e.metaKey) && e.key === "Tab") {
+        const connId = store.getState().selectedConnectionId;
+        if (connId !== null) {
+          const ws = workspace.getState();
+          const nextId = cycleTabId(
+            tabsFor(connId),
+            ws.activeByConnection[connId] ?? null,
+            e.shiftKey,
+          );
+          if (nextId !== null) {
+            e.preventDefault();
+            e.stopPropagation();
+            selectTab(nextId);
+          }
+        }
         return;
       }
       if (e.key === "Escape") {

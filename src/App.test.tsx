@@ -43,6 +43,7 @@ vi.mock("./theme/engine", () => ({
 import App from "./App";
 import { store } from "./state/store";
 import { DEFAULT_SETTINGS } from "./state/settings";
+import { newTab, resetWorkspace, workspace } from "./editor/workspace";
 
 /** Seed every AppState field so tests never inherit each other's state. */
 function resetStore(): void {
@@ -226,6 +227,51 @@ describe("global keyboard shortcuts", () => {
     const s = store.getState();
     expect(s.paletteOpen).toBe(false);
     expect(s.managerOpen).toBe(false);
+  });
+
+  it("Ctrl+Tab cycles the selected connection's editor tabs (GUI fix #39)", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const a = newTab("c1");
+    const b = newTab("c1");
+    act(() => {
+      workspace.set({ activeByConnection: { c1: a.id } });
+      store.set({ selectedConnectionId: "c1" });
+    });
+
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(workspace.getState().activeByConnection["c1"]).toBe(b.id);
+    // Wraps around at the end.
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(workspace.getState().activeByConnection["c1"]).toBe(a.id);
+    // Ctrl+Shift+Tab walks back.
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
+    expect(workspace.getState().activeByConnection["c1"]).toBe(b.id);
+  });
+
+  it("Ctrl+Tab is a no-op with one tab, no selection, or no tabs", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const only = newTab("c1");
+    act(() => {
+      workspace.set({ activeByConnection: { c1: only.id } });
+      store.set({ selectedConnectionId: "c1" });
+    });
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(workspace.getState().activeByConnection["c1"]).toBe(only.id);
+
+    // Two tabs exist but none selected: nothing cycles.
+    const x = newTab("c2");
+    const y = newTab("c2");
+    act(() => {
+      workspace.set({ activeByConnection: { c2: x.id } });
+      store.set({ selectedConnectionId: null });
+    });
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    expect(workspace.getState().activeByConnection["c2"]).toBe(x.id);
+    expect(y.id).not.toBe(x.id);
   });
 });
 
