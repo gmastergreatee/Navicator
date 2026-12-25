@@ -1032,6 +1032,25 @@ html[data-motion="off"] *::after {
   text-overflow: ellipsis;
 }
 
+/* Fix #31: drag-reorder feedback — the drop target gets an accent outline. */
+.nv-editor-tab.nv-tab-drag-over {
+  outline: 1px dashed var(--nv-accent);
+  outline-offset: -1px;
+}
+
+/* Fix #25: inline rename input inside a tab (Enter commits, Escape cancels). */
+.nv-tab-rename {
+  width: 120px;
+  min-width: 60px;
+  padding: 1px 4px;
+  border: 1px solid var(--nv-accent);
+  border-radius: 3px;
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font-size: 12px;
+  font-family: inherit;
+}
+
 /* Unsaved-dot (layout model: every tab has one). */
 .nv-unsaved-dot {
   flex: 0 0 auto;

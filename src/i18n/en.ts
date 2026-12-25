@@ -319,6 +319,7 @@ export const en = {
   editor: {
     newTab: "New query",
     closeTab: "Close tab",
+    renameTab: "Rename tab",
     closeConfirm: "Discard edits?",
     closeKeep: "Keep",
     unsaved: "Unsaved changes",

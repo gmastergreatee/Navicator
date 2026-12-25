@@ -471,6 +471,127 @@ describe("tab bar interactions", () => {
   });
 });
 
+describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32/#36)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    tabRows = [
+      row({ id: "a", name: "Query A", sql_text: "SELECT A" }),
+      row({ id: "b", name: "Query B", sql_text: "SELECT B" }),
+    ];
+  });
+
+  function tabsOf(view: ReturnType<typeof render>): HTMLElement[] {
+    return Array.from(view.container.querySelectorAll(".nv-editor-tab"));
+  }
+
+  it("fix #25: double-click renames inline; Enter commits", async () => {
+    const view = await mount();
+    fireEvent.doubleClick(tabsOf(view)[0].querySelector(".nv-tab-name")!);
+    const input = view.container.querySelector(".nv-tab-rename") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: "  Renamed  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(tabsOf(view)[0].textContent).toContain("Renamed");
+    await waitFor(() =>
+      expect(calls("editor_tab_save").some((c) => c.request?.name === "Renamed")).toBe(true),
+    );
+  });
+
+  it("fix #25: Escape cancels the rename; empty text keeps the old name", async () => {
+    const view = await mount();
+    fireEvent.doubleClick(tabsOf(view)[0].querySelector(".nv-tab-name")!);
+    let input = view.container.querySelector(".nv-tab-rename") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "ignored" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.container.querySelector(".nv-tab-rename")).toBeNull();
+    expect(tabsOf(view)[0].textContent).toContain("Query A");
+    // Second attempt: committing empty text keeps the previous name.
+    fireEvent.doubleClick(tabsOf(view)[0].querySelector(".nv-tab-name")!);
+    input = view.container.querySelector(".nv-tab-rename") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(tabsOf(view)[0].textContent).toContain("Query A");
+  });
+
+  it("fix #31: dragging a tab onto another reorders and persists the order", async () => {
+    const view = await mount();
+    const [ta, tb] = tabsOf(view);
+    // Drop B before A — A is already before B, so the visible move is B→front.
+    fireEvent.dragStart(tb);
+    fireEvent.dragOver(ta);
+    expect(ta.classList.contains("nv-tab-drag-over")).toBe(true);
+    fireEvent.drop(ta);
+    const reordered = tabsOf(view);
+    expect(reordered[0].textContent).toContain("Query B");
+    expect(reordered[1].textContent).toContain("Query A");
+    expect(JSON.parse(localStorage.getItem("nv.editor.tabOrder") ?? "[]")).toEqual(["b", "a"]);
+  });
+
+  it("fix #31: drop on self is a no-op; a persisted order is honored on mount", async () => {
+    localStorage.setItem("nv.editor.tabOrder", JSON.stringify(["b", "a"]));
+    const view = await mount();
+    const [first] = tabsOf(view);
+    expect(first.textContent).toContain("Query B");
+    fireEvent.dragStart(first);
+    fireEvent.drop(first);
+    expect(tabsOf(view)[0].textContent).toContain("Query B");
+    expect(JSON.parse(localStorage.getItem("nv.editor.tabOrder") ?? "[]")).toEqual(["b", "a"]);
+  });
+
+  /** jsdom's fireEvent has no auxClick; React listens for the DOM event. */
+  function middleClick(el: HTMLElement): void {
+    fireEvent(el, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  }
+
+  it("fix #32: middle-click closes a clean tab immediately", async () => {
+    const view = await mount();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    middleClick(tabsOf(view)[1]);
+    await flush();
+    expect(deletedIds).toEqual(["b"]);
+    expect(tabsOf(view)).toHaveLength(1);
+  });
+
+  it("fix #32: middle-click on a dirty tab arms the inline confirm", async () => {
+    const view = await mount();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    // Make the active tab dirty through the store, then middle-click it.
+    act(() => {
+      workspace.patchTab("b", { dirty: true });
+    });
+    middleClick(tabsOf(view).find((el) => el.textContent?.includes("Query B"))!);
+    expect(deletedIds).toEqual([]);
+    expect(view.container.querySelector(".nv-tab-confirm")).not.toBeNull();
+  });
+
+  it("fix #36: right-click opens the tab menu; Rename starts inline editing", async () => {
+    const view = await mount();
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    const menu = view.container.querySelector(".nv-ctx-menu");
+    expect(menu).not.toBeNull();
+    const items = Array.from(menu!.querySelectorAll(".nv-ctx-item"));
+    expect(items.map((b) => b.textContent)).toEqual([t.editor.renameTab, t.editor.closeTab]);
+    fireEvent.click(items[0]);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+    expect(view.container.querySelector(".nv-tab-rename")).not.toBeNull();
+  });
+
+  it("fix #36: menu Close routes a clean tab through closeTab; backdrop dismisses", async () => {
+    const view = await mount();
+    fireEvent.contextMenu(tabsOf(view)[1]);
+    const menu = view.container.querySelector(".nv-ctx-menu")!;
+    fireEvent.click(Array.from(menu.querySelectorAll(".nv-ctx-item"))[1]);
+    await flush();
+    expect(deletedIds).toEqual(["b"]);
+    expect(tabsOf(view)).toHaveLength(1);
+
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
+    fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+});
+
 describe("typing, dirty state and autosave", () => {
   it("shows the unsaved dot and persists typed text after the debounce", async () => {
     const view = await mount(); // empty workspace: no editor until a tab exists

@@ -35,6 +35,7 @@ import {
   isGridTab,
   loadTabs,
   newTab,
+  renameTab,
   selectTab,
   setViewState,
   setText,
@@ -43,6 +44,8 @@ import {
   workspace,
   type EditorTabState,
 } from "./workspace";
+import { applyTabOrder, loadTabOrder, moveBefore, saveTabOrder } from "./tabOrder";
+import ContextMenu from "../components/ContextMenu";
 import { Icon, kindIcon, type IconName } from "../components/icons";
 import SplitHandle from "../components/SplitHandle";
 import { clampSplitHeight, loadResultsH, saveResultsH } from "../util/split";
@@ -155,6 +158,25 @@ export default function EditorWorkspace({ connection }: { connection: Connection
     else void closeTab(tab.id);
   };
 
+  // Fix #31: drag-to-reorder. The user-chosen order persists through the pure
+  // localStorage tabOrder module; ids never seen before (new tabs) keep their
+  // relative order after the known ones, so persistence can never lose a tab.
+  const [tabOrder, setTabOrder] = useState<string[]>(() => loadTabOrder());
+  const dragIdRef = useRef<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const orderedTabs = applyTabOrder(tabs, tabOrder);
+
+  // Fix #25: inline tab rename (double-click the name, or the right-click menu).
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const commitRename = (id: string, raw: string): void => {
+    setRenamingId(null);
+    const name = raw.trim();
+    if (name !== "") renameTab(id, name);
+  };
+
+  // Fix #36: right-click menu on tabs (rename / close).
+  const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+
   // M3 Stage F registry hub: the menu bar, command palette and editor-scoped
   // shortcuts live OUTSIDE this component; they reach the active instance via
   // activeEditor.ts. Cleanup is identity-guarded — a stale cleanup can never
@@ -197,18 +219,85 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           Cancel never hide behind overflowing tabs. */}
       <div className="nv-editor-controls">
       <div className="nv-tab-bar" role="tablist" aria-label={t.editor.newTab}>
-        {tabs.map((tab) => (
+        {orderedTabs.map((tab) => (
           <div
             key={tab.id}
             role="tab"
             aria-selected={tab.id === activeId}
-            className={`nv-editor-tab${tab.id === activeId ? " active" : ""}`}
+            className={`nv-editor-tab${tab.id === activeId ? " active" : ""}${
+              dragOverId === tab.id ? " nv-tab-drag-over" : ""
+            }`}
+            draggable={renamingId !== tab.id}
             onClick={() => selectTab(tab.id)}
+            // Fix #31: HTML5 drag-reorder — the drop target receives the
+            // dragged tab immediately before it; the order persists.
+            onDragStart={(e) => {
+              dragIdRef.current = tab.id;
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => {
+              if (dragIdRef.current === null) return;
+              e.preventDefault();
+              setDragOverId(tab.id);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const dragId = dragIdRef.current;
+              dragIdRef.current = null;
+              setDragOverId(null);
+              if (dragId === null || dragId === tab.id) return;
+              const order = moveBefore(
+                orderedTabs.map((tb) => tb.id),
+                dragId,
+                tab.id,
+              );
+              saveTabOrder(order);
+              setTabOrder(order);
+            }}
+            // Fix #32: middle-click closes the tab — dirty tabs route through
+            // the same inline confirm as the close button.
+            onMouseDown={(e) => {
+              if (e.button === 1) e.preventDefault(); // suppress autoscroll
+            }}
+            onAuxClick={(e) => {
+              if (e.button !== 1) return;
+              e.preventDefault();
+              requestCloseTab(tab);
+            }}
+            // Fix #36: right-click selects the tab and opens its menu.
+            onContextMenu={(e) => {
+              e.preventDefault();
+              selectTab(tab.id);
+              setTabMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
+            }}
           >
             <span className="nv-tab-icon">
               <Icon name={tabIconKind(tab)} size={14} />
             </span>
-            <span className="nv-tab-name">{tab.name}</span>
+            {renamingId === tab.id ? (
+              // Fix #25: inline rename — Enter commits, Escape cancels, blur
+              // commits (the inline-confirm pattern used across this app).
+              <input
+                className="nv-tab-rename"
+                defaultValue={tab.name}
+                autoFocus
+                aria-label={t.editor.renameTab}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitRename(tab.id, e.currentTarget.value);
+                  else if (e.key === "Escape") setRenamingId(null);
+                }}
+                onBlur={(e) => commitRename(tab.id, e.currentTarget.value)}
+              />
+            ) : (
+              <span
+                className="nv-tab-name"
+                title={tab.name}
+                onDoubleClick={() => setRenamingId(tab.id)}
+              >
+                {tab.name}
+              </span>
+            )}
             {tab.dirty && (
               <span
                 className="nv-unsaved-dot"
@@ -358,6 +447,35 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           />
           <ResultsPane connection={connection} heightPx={resultsH} />
         </>
+      )}
+
+      {/* Fix #36: tab context menu — rename inline, close via the shared guard. */}
+      {tabMenu !== null && ws.tabs[tabMenu.tabId] !== undefined && (
+        <ContextMenu x={tabMenu.x} y={tabMenu.y} onClose={() => setTabMenu(null)}>
+          <button
+            type="button"
+            className="nv-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              setTabMenu(null);
+              setRenamingId(tabMenu.tabId);
+            }}
+          >
+            {t.editor.renameTab}
+          </button>
+          <button
+            type="button"
+            className="nv-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              const tab = ws.tabs[tabMenu.tabId];
+              setTabMenu(null);
+              if (tab !== undefined) requestCloseTab(tab);
+            }}
+          >
+            {t.editor.closeTab}
+          </button>
+        </ContextMenu>
       )}
     </div>
   );
