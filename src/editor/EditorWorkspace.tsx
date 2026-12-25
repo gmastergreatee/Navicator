@@ -224,6 +224,16 @@ export default function EditorWorkspace({ connection }: { connection: Connection
             key={tab.id}
             role="tab"
             aria-selected={tab.id === activeId}
+            // Audit #44: roving tabindex — the selected tab is the single tab
+            // stop, so keyboard focus can land on a tab and F2 renames it
+            // (arrow-key navigation arrives with #49).
+            tabIndex={tab.id === activeId ? 0 : -1}
+            onKeyDown={(e) => {
+              if (e.key === "F2") {
+                e.preventDefault();
+                setRenamingId(tab.id);
+              }
+            }}
             className={`nv-editor-tab${tab.id === activeId ? " active" : ""}${
               dragOverId === tab.id ? " nv-tab-drag-over" : ""
             }`}

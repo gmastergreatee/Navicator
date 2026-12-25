@@ -513,6 +513,40 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     expect(tabsOf(view)[0].textContent).toContain("Query A");
   });
 
+  // Audit #44: F2 on a focused tab starts the rename.
+  it("fix #44: F2 on the focused tab starts rename; Enter commits", async () => {
+    const view = await mount();
+    const tabs = tabsOf(view);
+    const selected = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+    expect(selected).toBeGreaterThanOrEqual(0);
+    expect(tabs[selected].tabIndex).toBe(0); // roving: selected tab is the stop
+    expect(tabs[selected === 0 ? 1 : 0].tabIndex).toBe(-1);
+    tabs[selected].focus();
+    fireEvent.keyDown(tabs[selected], { key: "F2" });
+    const input = view.container.querySelector(".nv-tab-rename") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: "F2 renamed" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(tabsOf(view)[selected].textContent).toContain("F2 renamed");
+  });
+
+  it("fix #44: F2 during an active rename is harmless (stays in rename mode)", async () => {
+    const view = await mount();
+    const tab = tabsOf(view).find((t) => t.getAttribute("aria-selected") === "true")!;
+    tab.focus();
+    fireEvent.keyDown(tab, { key: "F2" });
+    fireEvent.keyDown(tab, { key: "F2" }); // bubbles from the rename input
+    expect(view.container.querySelectorAll(".nv-tab-rename")).toHaveLength(1);
+  });
+
+  it("fix #44: roving tabIndex follows the selection", async () => {
+    const view = await mount();
+    const other = tabsOf(view).find((t) => t.getAttribute("aria-selected") !== "true")!;
+    fireEvent.click(other);
+    expect(other.tabIndex).toBe(0);
+    expect(tabsOf(view).find((t) => t !== other)!.tabIndex).toBe(-1);
+  });
+
   it("fix #31: dragging a tab onto another reorders and persists the order", async () => {
     const view = await mount();
     const [ta, tb] = tabsOf(view);
