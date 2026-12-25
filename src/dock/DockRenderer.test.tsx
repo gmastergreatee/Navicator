@@ -232,6 +232,66 @@ describe("DockRenderer chrome actions", () => {
     expect(dockStore.getState().layout.root).toBeNull();
   });
 
+  // Audit #75: the floating panel's chrome button docks it back.
+  it("a floating panel's button docks it back into the first group", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["a"]),
+      floating: ["b"],
+      panels: { a: panel("a"), b: panel("b") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock();
+    const btn = view.container.querySelector(".nv-dock-floating .nv-panel-float")!;
+    expect(btn.getAttribute("aria-label")).toBe("Dock panel back");
+    expect(btn.getAttribute("title")).toBe("Dock panel back");
+
+    fireEvent.click(btn);
+    expect(dockStore.getState().layout.floating).toEqual([]);
+    const root = dockStore.getState().layout.root;
+    expect(root && root.kind === "group" && root.panels).toContain("b");
+  });
+
+  it("dock-back is a no-op when nothing is docked (root is null)", () => {
+    const layout: DockLayout = { root: null, floating: ["b"], panels: { b: panel("b") } };
+    dockStore.setLayout(layout, false);
+    const view = renderDock();
+
+    fireEvent.click(view.container.querySelector(".nv-dock-floating .nv-panel-float")!);
+    const after = dockStore.getState().layout;
+    expect(after.floating).toEqual(["b"]);
+    expect(after.root).toBeNull();
+  });
+
+  it("dock-back targets the clicked panel among several floating ones", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["a"]),
+      floating: ["b", "c"],
+      panels: { a: panel("a"), b: panel("b"), c: panel("c") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock();
+    const btns = view.container.querySelectorAll(".nv-dock-floating .nv-panel-float");
+    expect(btns).toHaveLength(2);
+
+    fireEvent.click(btns[1]!); // panel c docks back
+    expect(dockStore.getState().layout.floating).toEqual(["b"]);
+  });
+
+  it("a docked panel's button still floats (not dock-back)", () => {
+    const layout: DockLayout = {
+      root: group("g1", ["a"]),
+      floating: [],
+      panels: { a: panel("a") },
+    };
+    dockStore.setLayout(layout, false);
+    const view = renderDock();
+    const btn = view.container.querySelector(".nv-panel-float")!;
+    expect(btn.getAttribute("aria-label")).toBe("Float panel");
+
+    fireEvent.click(btn);
+    expect(dockStore.getState().layout.floating).toContain("a");
+  });
+
   it("a floating panel with an unknown id renders no host", () => {
     const layout: DockLayout = { root: null, floating: ["ghost"], panels: {} };
     dockStore.setLayout(layout, false);

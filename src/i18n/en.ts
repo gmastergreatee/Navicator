@@ -242,6 +242,7 @@ export const en = {
   },
   dock: {
     float: "Float panel",
+    dockBack: "Dock panel back",
     close: "Close panel",
     floating: "Floating panels",
     empty: "Select a connection or tree node",

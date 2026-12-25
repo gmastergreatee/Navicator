@@ -33,7 +33,7 @@ import {
   panelTypeCollection,
   typeTitle,
 } from "./layout";
-import { dockActivate, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype, dockStore } from "./dockStore";
+import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype, dockStore } from "./dockStore";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
@@ -366,12 +366,14 @@ function PanelHost({
         <span className="nv-panel-title">{panel.title}</span>
         <span className="nv-panel-actions">
           {docked && <MirrorHandle panelId={panelId} />}
+          {/* Audit #75: on a FLOATING panel this button docks it back into
+              the first docked group (dockBack); dockFloat is a no-op there. */}
           <button
             type="button"
             className="nv-icon-btn nv-panel-float"
-            title={t.dock.float}
-            aria-label={t.dock.float}
-            onClick={() => dockFloat(panelId)}
+            title={docked ? t.dock.float : t.dock.dockBack}
+            aria-label={docked ? t.dock.float : t.dock.dockBack}
+            onClick={() => (docked ? dockFloat(panelId) : dockBack(panelId))}
           >
             <Icon name="restore" />
           </button>
