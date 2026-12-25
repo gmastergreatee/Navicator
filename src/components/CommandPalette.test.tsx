@@ -255,6 +255,32 @@ describe("keyboard operation", () => {
     expect(store.getState().managerOpen).toBe(true);
     expect(store.getState().paletteClosing).toBe(true);
   });
+
+  // Audit #52: Home/End jump to the first/last result.
+  it("fix #52: End highlights the last entry, Home returns to the first", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+    const buttons = itemButtons(view);
+    expect(buttons.length).toBeGreaterThan(1);
+
+    fireEvent.keyDown(input, { key: "End" });
+    expect(view.container.querySelector('[data-palette-index="' + (buttons.length - 1) + '"]')
+      ?.className).toContain("active");
+
+    fireEvent.keyDown(input, { key: "Home" });
+    expect(view.container.querySelector('[data-palette-index="0"]')?.className).toContain("active");
+  });
+
+  it("fix #52: End on an empty result set is a harmless no-op", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+    fireEvent.change(input, { target: { value: "zzzqx" } });
+    expect(itemButtons(view)).toHaveLength(0);
+
+    expect(() => fireEvent.keyDown(input, { key: "End" })).not.toThrow();
+    expect(() => fireEvent.keyDown(input, { key: "Home" })).not.toThrow();
+    expect(itemButtons(view)).toHaveLength(0);
+  });
 });
 
 describe("fuzzy filtering", () => {

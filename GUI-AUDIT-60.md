@@ -15,7 +15,7 @@ delete this file when all 60 are done.
 | 49 | Editor tabs | Tab strip has role=tab/tablist but no ArrowLeft/Right keyboard navigation | fixed |
 | 50 | Dock tabs | Dock tab strip has role=tab/tablist but no arrow-key navigation | fixed |
 | 51 | Keyboard | Ctrl+S saves only while Monaco has focus; no global binding | fixed |
-| 52 | Palette | No Home/End keys to jump to first/last result | open |
+| 52 | Palette | No Home/End keys to jump to first/last result | fixed |
 | 53 | A11y | No `aria-live` anywhere: status-bar copy flash, connection status changes, import progress are silent to screen readers | open |
 | 54 | Tree | No Ctrl+C on a focused tree row — copy only via context menu | open |
 | 55 | CrudGrid | No Ctrl+V paste support (Ctrl+C copy exists) | open |

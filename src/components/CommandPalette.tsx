@@ -287,6 +287,13 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((a) => (filtered.length === 0 ? 0 : (a - 1 + filtered.length) % filtered.length));
+    } else if (e.key === "Home") {
+      // Audit #52: jump to the first result (list conventions).
+      e.preventDefault();
+      setActive(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setActive(filtered.length === 0 ? 0 : filtered.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const item = filtered[active];
