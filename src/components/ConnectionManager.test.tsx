@@ -239,3 +239,64 @@ describe("test-on-save (I-5)", () => {
     expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(false);
   });
 });
+
+describe("integer-only port/timeout (GUI fix #18)", () => {
+  function timeoutInput(view: View): HTMLInputElement {
+    const label = [...view.container.querySelectorAll("span")].find(
+      (s) => s.textContent === t.form.queryTimeout,
+    )!;
+    return label.parentElement!.querySelector("input")!;
+  }
+
+  it("a decimal port fails validation with the port error and no backend call", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    fireEvent.change(portInput(view), { target: { value: "1433.5" } });
+    clickSave(view);
+    expect(cmds()).toHaveLength(0);
+    expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(t.form.port);
+  });
+
+  it("a decimal query timeout fails validation with the timeout error", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    fireEvent.change(timeoutInput(view), { target: { value: "30.5" } });
+    clickSave(view);
+    expect(cmds()).toHaveLength(0);
+    expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(
+      t.form.queryTimeout,
+    );
+  });
+
+  it("integer port + timeout save with integer payload values", async () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    fireEvent.change(portInput(view), { target: { value: "1433" } });
+    fireEvent.change(timeoutInput(view), { target: { value: "30" } });
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    const saved = invokeMock.mock.calls.find((c) => c[0] === "connections_save");
+    const cfg = (
+      saved?.[1] as {
+        request?: { config?: { port?: number | null; query_timeout_secs?: number | null } };
+      }
+    )?.request?.config;
+    expect(cfg?.port).toBe(1433);
+    expect(cfg?.query_timeout_secs).toBe(30);
+  });
+
+  it("zero timeout still fails (> 0 required)", () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    fireEvent.change(timeoutInput(view), { target: { value: "0" } });
+    clickSave(view);
+    expect(cmds()).toHaveLength(0);
+    expect(view.container.querySelector(".nv-conn-result.err")?.textContent).toContain(
+      t.form.queryTimeout,
+    );
+  });
+});

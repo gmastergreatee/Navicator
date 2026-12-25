@@ -122,7 +122,9 @@ function formToConfig(f: FormState): MssqlConfig {
     engine: "mssql",
     version: CONFIG_SCHEMA_VERSION,
     host: f.host.trim(),
-    port: port !== null && Number.isFinite(port) ? port : null,
+    // GUI fix #18: serde wants u16/u64 — a decimal that slipped past
+    // validation would fail deserialization, so coerce to integer-or-null.
+    port: port !== null && Number.isInteger(port) ? port : null,
     instance: f.instance.trim() === "" ? null : f.instance.trim(),
     database: f.database.trim() === "" ? null : f.database.trim(),
     auth:
@@ -135,7 +137,7 @@ function formToConfig(f: FormState): MssqlConfig {
       ca_file: f.caFile.trim() === "" ? null : f.caFile.trim(),
     },
     transport: { kind: f.transport },
-    query_timeout_secs: timeout !== null && Number.isFinite(timeout) ? timeout : null,
+    query_timeout_secs: timeout !== null && Number.isInteger(timeout) ? timeout : null,
     application_name: f.applicationName.trim() === "" ? "Navicator" : f.applicationName.trim(),
   };
 }
@@ -146,10 +148,15 @@ function localErrors(f: FormState): string[] {
   if (f.name.trim() === "") errs.push(t.form.name);
   if (f.host.trim() === "") errs.push(t.form.host);
   if (f.authMode === "sql" && f.user.trim() === "") errs.push(t.form.user);
-  if (f.port.trim() !== "" && !(Number(f.port) >= 1 && Number(f.port) <= 65535)) {
+  // GUI fix #18: ports/timeouts are integers on the wire (u16/u64) — a
+  // decimal like "1433.5" must fail here, not at serde deserialization.
+  if (
+    f.port.trim() !== "" &&
+    !(Number.isInteger(Number(f.port)) && Number(f.port) >= 1 && Number(f.port) <= 65535)
+  ) {
     errs.push(t.form.port);
   }
-  if (f.queryTimeout.trim() !== "" && !(Number(f.queryTimeout) > 0)) {
+  if (f.queryTimeout.trim() !== "" && !(Number.isInteger(Number(f.queryTimeout)) && Number(f.queryTimeout) > 0)) {
     errs.push(t.form.queryTimeout);
   }
   return errs;
@@ -178,6 +185,8 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   const [testResult, setTestResult] = useState<ConnectTest | string | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // GUI fix #27: reveal/hide the stored password in the form.
+  const [showPassword, setShowPassword] = useState(false);
   // I-5: when set, Save runs the connection test first and aborts on failure.
   const [testOnSave, setTestOnSave] = useState(false);
 
@@ -354,13 +363,25 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
                 </label>
                 <label className="nv-field">
                   <span>{t.form.password}</span>
-                  <input
-                    type="password"
-                    value={form.password}
-                    onChange={(e) => set("password", e.currentTarget.value)}
-                    placeholder={t.form.passwordPlaceholder}
-                    autoComplete="off"
-                  />
+                  <span className="nv-password-row">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      value={form.password}
+                      onChange={(e) => set("password", e.currentTarget.value)}
+                      placeholder={t.form.passwordPlaceholder}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      className="nv-icon-btn"
+                      title={showPassword ? t.form.hidePassword : t.form.showPassword}
+                      aria-label={showPassword ? t.form.hidePassword : t.form.showPassword}
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((v) => !v)}
+                    >
+                      👁
+                    </button>
+                  </span>
                 </label>
               </>
             )}
