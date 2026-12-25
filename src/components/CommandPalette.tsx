@@ -315,6 +315,8 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
+        aria-label={t.palette.title}
       >
         <div className="nv-palette-input">
           <Icon name="search" />

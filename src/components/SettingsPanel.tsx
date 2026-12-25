@@ -95,6 +95,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         data-enter={partyEnter ? "party" : undefined}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label={t.settings.title}
       >
         <header className="nv-slide-head">

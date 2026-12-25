@@ -134,6 +134,16 @@ afterEach(() => {
   cleanup();
 });
 
+describe("modal semantics (audit #76)", () => {
+  it("the manager dialog card is modal and labelled", () => {
+    const { view } = mount();
+    const card = view.container.querySelector(".nv-modal-card") as HTMLElement;
+    expect(card.getAttribute("role")).toBe("dialog");
+    expect(card.getAttribute("aria-modal")).toBe("true");
+    expect(card.getAttribute("aria-label")).toBe(t.connections.add);
+  });
+});
+
 describe("per-engine field presets (I-5)", () => {
   it("seeds the form with the SQL Server preset (Windows auth, TLS on)", () => {
     setup({ engines: [engineInfo("mssql", "SQL Server")] });

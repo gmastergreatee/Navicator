@@ -212,6 +212,14 @@ describe("New query command", () => {
 });
 
 describe("click behaviour", () => {
+  it("the palette dialog is labelled and modal (audit #76)", () => {
+    const view = mount();
+    const dialog = view.container.querySelector(".nv-palette") as HTMLElement;
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-label")).toBe(t.palette.title);
+  });
+
   it("running an editor entry invokes its action and requests close", () => {
     setActiveEditor(fakeInstance, "conn1", "tab1");
     const view = mount();

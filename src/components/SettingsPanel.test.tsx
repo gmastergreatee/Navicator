@@ -13,6 +13,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPanel, { sanitizeCapInput } from "./SettingsPanel";
+import { en as t } from "../i18n/en";
 import { applyTheme, closeSettings, previewThemeBase, store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { BUILTIN_THEMES, getBuiltinTheme } from "../theme/builtin";
@@ -90,6 +91,16 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+describe("modal semantics (audit #76)", () => {
+  it("the settings dialog card is modal and labelled", () => {
+    const { view } = mount();
+    const card = view.container.querySelector(".nv-modal-card") as HTMLElement;
+    expect(card.getAttribute("role")).toBe("dialog");
+    expect(card.getAttribute("aria-modal")).toBe("true");
+    expect(card.getAttribute("aria-label")).toBe(t.settings.title);
+  });
 });
 
 describe("live theme preview on card hover (I-8)", () => {

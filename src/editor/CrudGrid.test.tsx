@@ -658,6 +658,10 @@ describe("spreadsheet focus model (M4 Stage D3)", () => {
     fireEvent.keyDown(gridOf(view), { key: "z" });
     const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
     expect(area.value).toBe("z");
+    // Audit #76: the modal card is a proper modal dialog.
+    const card = view.container.querySelector(".nv-grid-text-card") as HTMLElement;
+    expect(card.getAttribute("role")).toBe("dialog");
+    expect(card.getAttribute("aria-modal")).toBe("true");
   });
 
   it("typing on an insert cell seeds that insert cell", async () => {
@@ -1254,6 +1258,9 @@ describe("diff review dialog", () => {
     openReview(view);
 
     const card = view.container.querySelector(".nv-review-card") as HTMLElement;
+    // Audit #76: the review dialog is a proper modal dialog.
+    expect(card.getAttribute("role")).toBe("dialog");
+    expect(card.getAttribute("aria-modal")).toBe("true");
     expect(card.querySelector(".nv-review-title")?.textContent).toBe(t.grid.reviewTitle);
     expect(card.querySelector(".nv-review-count")?.textContent).toBe("2");
     const rows = Array.from(card.querySelectorAll(".nv-review-row"));

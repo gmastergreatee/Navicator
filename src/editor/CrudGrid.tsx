@@ -1317,6 +1317,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           <div
             className="nv-modal-card nv-grid-text-card"
             role="dialog"
+            aria-modal="true"
             aria-label={t.grid.editValue}
             onClick={(ev) => ev.stopPropagation()}
           >
@@ -1362,6 +1363,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
               <div
                 className="nv-modal-card nv-review-card"
                 role="dialog"
+                aria-modal="true"
                 aria-label={t.grid.reviewTitle}
                 onClick={(ev) => ev.stopPropagation()}
               >
