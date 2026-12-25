@@ -2,7 +2,7 @@
  * Navicator app root: boots the store (settings + connections + modes),
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
  * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection, Ctrl+O / Ctrl+Shift+S
- * file open/save; Escape closes overlays).
+ * file open/save, Ctrl+R reload, Ctrl+, preferences; Escape closes overlays).
  * Layout itself lives in AppShell and is driven by the active UI mode.
  */
 
@@ -13,6 +13,7 @@ import {
   closeAbout,
   openManager,
   openPalette,
+  openSettings,
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
@@ -22,6 +23,7 @@ import {
   useApp,
 } from "./state/store";
 import { openSqlFile, saveSqlFile } from "./editor/fileActions";
+import { reloadWebview } from "./util/window";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
 import { en as t } from "./i18n/en";
@@ -34,10 +36,14 @@ export default function App() {
     void loadAll();
   }, []);
 
+  // Capture phase on window: Monaco swallows Ctrl+K/P (chord prefix, quick
+  // command) inside its own keybinding service before a bubble-phase listener
+  // ever sees them, so the palette shortcuts must fire BEFORE the editor.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        e.stopPropagation();
         openPalette();
         return;
       }
@@ -45,25 +51,45 @@ export default function App() {
       // commands never claim it, so this fires regardless of focus).
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
         e.preventDefault();
+        e.stopPropagation();
         openPalette();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
+        e.stopPropagation();
         openManager(null);
         return;
       }
       // SSMS parity — File > Open / Save file (.sql round-trip). Neither key
-      // is claimed by Monaco or any overlay input, so a window-level handler
-      // fires regardless of focus.
+      // is claimed by Monaco or any overlay input, so the capture-phase
+      // window handler fires regardless of focus.
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
+        e.stopPropagation();
         void openSqlFile(store.getState().selectedConnectionId);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
+        e.stopPropagation();
         void saveSqlFile();
+        return;
+      }
+      // GUI fix #16: View > Reload advertises Ctrl+R but nothing bound it —
+      // inside Monaco the key was swallowed, outside it hit the webview's
+      // default reload. Bind it here so the menu's promise holds everywhere.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        e.stopPropagation();
+        reloadWebview();
+        return;
+      }
+      // GUI fix #17: Edit > Preferences advertises Ctrl+, — bind it too.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === ",") {
+        e.preventDefault();
+        e.stopPropagation();
+        openSettings();
         return;
       }
       if (e.key === "Escape") {
@@ -78,8 +104,8 @@ export default function App() {
         closeAbout();
       }
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   if (!state.loaded) {

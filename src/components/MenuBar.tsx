@@ -109,6 +109,12 @@ export default function MenuBar() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [maximized, setMaximized] = useState(false);
 
+  // True while the open dropdown was opened by HOVER-switching. A click on
+  // that header must NOT toggle it closed (hover already switched to it —
+  // clicking the second menu should leave that menu open); only a
+  // click-opened dropdown toggles on a second click of the same header.
+  const hoverSwitchedRef = useRef(false);
+
   const barRef = useRef<HTMLDivElement>(null);
   const sectionBtns = useRef<Map<string, HTMLButtonElement>>(new Map());
 
@@ -218,12 +224,14 @@ export default function MenuBar() {
 
   function closeAndRefocus(id: string | null): void {
     setOpenId(null);
+    hoverSwitchedRef.current = false;
     if (id) sectionBtns.current.get(id)?.focus();
   }
 
   function runCommand(cmd: MenuCommand): void {
     const section = openId;
     setOpenId(null);
+    hoverSwitchedRef.current = false;
     cmd.run?.();
     // Refocus the section button ONLY when focus did not already move — e.g.
     // a grid doc that synchronously focused its own input in response to an
@@ -240,7 +248,10 @@ export default function MenuBar() {
     if (!openId) return;
     function onDown(e: MouseEvent): void {
       const bar = barRef.current;
-      if (bar && !bar.contains(e.target as Node)) setOpenId(null);
+      if (bar && !bar.contains(e.target as Node)) {
+        setOpenId(null);
+        hoverSwitchedRef.current = false;
+      }
     }
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
@@ -332,12 +343,19 @@ export default function MenuBar() {
             aria-haspopup="menu"
             aria-expanded={openId === sec.id}
             onClick={() => {
-              if (openId === sec.id) setOpenId(null);
-              else openSection(sec.id, true); // mouse-open: clean, no highlight
+              if (openId === sec.id && !hoverSwitchedRef.current) {
+                setOpenId(null); // click-opened dropdown: second click closes
+                return;
+              }
+              hoverSwitchedRef.current = false;
+              openSection(sec.id, true); // mouse-open: clean, no highlight
             }}
             onMouseEnter={() => {
               // Hover-switching only while a dropdown is already open.
-              if (openId && openId !== sec.id) openSection(sec.id, true);
+              if (openId && openId !== sec.id) {
+                hoverSwitchedRef.current = true;
+                openSection(sec.id, true);
+              }
             }}
             onFocus={() => setFocusId(sec.id)}
           >

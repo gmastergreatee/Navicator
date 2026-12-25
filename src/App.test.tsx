@@ -20,6 +20,14 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: (...a: unknown[]) => listenMock(...a),
 }));
 
+// GUI fix #16: observe the Ctrl+R reload without touching the other window
+// helpers AppShell/MenuBar import from the same module.
+const reloadMock = vi.hoisted(() => vi.fn());
+vi.mock("./util/window", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./util/window")>();
+  return { ...actual, reloadWebview: reloadMock };
+});
+
 // jsdom has no window.matchMedia — the real engine would throw at boot.
 vi.mock("./theme/engine", () => ({
   DEFAULT_FONTS: { ui: "system-ui", editor: "monospace", editorSize: 13, lineHeight: 1.5 },
@@ -145,6 +153,36 @@ describe("global keyboard shortcuts", () => {
 
     expect(store.getState().managerOpen).toBe(true);
     expect(store.getState().editingId).toBeNull();
+  });
+
+  it("Ctrl+R reloads the webview (GUI fix #16: View > Reload's advertised key)", async () => {
+    render(<App />);
+    await flush();
+    reloadMock.mockClear();
+
+    fireEvent.keyDown(window, { key: "r", ctrlKey: true });
+
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("Ctrl+, opens Preferences (GUI fix #17: Edit menu's advertised key)", async () => {
+    render(<App />);
+    await flush();
+
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+
+    expect(store.getState().settingsOpen).toBe(true);
+    expect(store.getState().settingsClosing).toBe(false);
+  });
+
+  it("Ctrl+Shift+R is NOT reload (only the plain combo is bound)", async () => {
+    render(<App />);
+    await flush();
+    reloadMock.mockClear();
+
+    fireEvent.keyDown(window, { key: "R", ctrlKey: true, shiftKey: true });
+
+    expect(reloadMock).not.toHaveBeenCalled();
   });
 
   it("Escape closes every open overlay through its exit phase; About closes at once", async () => {
