@@ -572,7 +572,9 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
           <fieldset className="nv-fieldset">
             <legend>{t.import.stepRun}</legend>
             {running && (
-              <p className="import-meta">
+              // Audit #71: the live readout is announced politely to screen
+              // readers while the import runs.
+              <p className="import-meta" role="status" aria-live="polite">
                 {progress === null
                   ? t.import.running
                   : fill(t.import.progress, {

@@ -515,6 +515,18 @@ describe("step 3: run", () => {
     await waitFor(() => expect(overlay(view).textContent).toContain("5 / 10"));
   });
 
+  it("the live progress readout is a polite status region (audit #71)", async () => {
+    const view = mount();
+    await toRun(view);
+    mocks.importExecute.mockReturnValue(new Promise(() => {})); // keep the run open
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => {
+      const live = overlay(view).querySelector("p.import-meta[role='status']");
+      expect(live).not.toBeNull();
+      expect(live!.getAttribute("aria-live")).toBe("polite");
+    });
+  });
+
   it("cancel signals the first event's import id; rejection is swallowed", async () => {
     const view = mount();
     await toRun(view);
