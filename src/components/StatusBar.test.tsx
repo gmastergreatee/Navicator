@@ -279,3 +279,38 @@ describe("StatusBar copy-to-clipboard + tooltip (I-6)", () => {
     );
   });
 });
+
+describe("StatusBar live region (audit #53)", () => {
+  it("announces the selected connection via a polite live region", () => {
+    const view = render(<StatusBar />);
+    const live = view.container.querySelector(".nv-sr-only[role='status']");
+    expect(live).not.toBeNull();
+    expect(live!.getAttribute("aria-live")).toBe("polite");
+    expect(live!.textContent).toBe("Local");
+  });
+
+  it("the live region follows connection changes", () => {
+    act(() => {
+      store.set({ selectedConnectionId: "conn2" });
+    });
+    const view = render(<StatusBar />);
+    expect(view.container.querySelector(".nv-sr-only")!.textContent).toBe("Remote");
+  });
+
+  it("the live region announces 'no connection' when nothing is selected", () => {
+    act(() => {
+      store.set({ selectedConnectionId: null });
+    });
+    const view = render(<StatusBar />);
+    expect(view.container.querySelector(".nv-sr-only")!.textContent).toBe(t.status.noConnection);
+  });
+
+  it("the copy flash updates the live region", async () => {
+    const view = render(<StatusBar />);
+    await act(async () => {
+      fireEvent.click(view.container.querySelector<HTMLButtonElement>("button.nv-status-conn")!);
+      await Promise.resolve();
+    });
+    expect(view.container.querySelector(".nv-sr-only")!.textContent).toBe(t.status.copied);
+  });
+});

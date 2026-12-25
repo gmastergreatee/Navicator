@@ -73,6 +73,15 @@ export default function StatusBar() {
       )}
       <span className="nv-status-spacer" />
       <span className="nv-status-item">{t.status.ready}</span>
+      {/* Audit #53: polite live region — announces the copy confirmation and
+          connection changes to screen readers (visually hidden). */}
+      <span className="nv-sr-only" role="status" aria-live="polite">
+        {copied
+          ? t.status.copied
+          : selected !== undefined
+            ? selected.name
+            : t.status.noConnection}
+      </span>
     </footer>
   );
 }
