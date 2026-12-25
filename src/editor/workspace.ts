@@ -350,6 +350,39 @@ export function openFileTab(connectionId: string, filePath: string, sqlText: str
   return tab;
 }
 
+/** Audit #70: open a node's DDL in a new editor tab named after the node.
+ *  The text comes from the backend, so the tab starts clean (same contract
+ *  as openFileTab) — the first edit is what makes it dirty. Also surfaces
+ *  the workspace dock panel. */
+export function openDdlTab(connectionId: string, name: string, sqlText: string): SqlTabState {
+  const id = `new-${++newCounter}`;
+  const tab: SqlTabState = {
+    kind: "editor",
+    id,
+    connectionId,
+    name,
+    sqlText,
+    dirty: false,
+    saving: false,
+    saveError: null,
+    persistedId: null,
+    version: 0,
+    cursor: null,
+    selection: null,
+    scrollTop: null,
+    filePath: null,
+  };
+  workspace.set({
+    tabs: { ...workspace.getState().tabs, [id]: tab },
+    activeByConnection: {
+      ...workspace.getState().activeByConnection,
+      [connectionId]: id,
+    },
+  });
+  dockActivateType("queryEditor");
+  return tab;
+}
+
 export function selectTab(id: string): void {
   const tab = workspace.getState().tabs[id];
   if (!tab) return;

@@ -4,13 +4,15 @@
  * introspection queries) — no second round trip. DDL-capable kinds
  * (table/view/procedure/function) get a lazy "Get DDL" section with copy and
  * retry; other kinds have no DDL backend dispatch, so no section is shown.
- * "Open in editor" arrives with M3.
+ * DDL-capable kinds also get an "Open in editor" header action (audit #70)
+ * that loads the DDL into a fresh editor tab.
  */
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import type { ConnectionSummary, TreeNode } from "../api";
 import { en as t } from "../i18n/en";
 import { loadNodeDdl, nodeDdlKey, useApp } from "../state/store";
+import { openDdlTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
 import { Icon, kindIcon } from "./icons";
 
@@ -135,6 +137,23 @@ export default function NodeDetail({
   const error = state.nodeDdlError[key];
   const supportsDdl = DDL_KINDS.has(node.kind);
   const rows = propertyRows(node);
+  const [opening, setOpening] = useState(false);
+
+  /** Audit #70: open this node's DDL in a fresh editor tab. Uses the cached
+   *  DDL when present, otherwise fetches it first (the section's own loading
+   *  state covers the wait); a failed fetch opens nothing — the error surface
+   *  below offers retry. */
+  const onOpenInEditor = (): void => {
+    setOpening(true);
+    void (async () => {
+      try {
+        const text = ddl ?? (await loadNodeDdl(connection.id, node));
+        if (text !== null) openDdlTab(connection.id, node.label, text);
+      } finally {
+        setOpening(false);
+      }
+    })();
+  };
 
   return (
     <div className="nv-detail nv-node-detail">
@@ -148,6 +167,18 @@ export default function NodeDetail({
             {kindLabel(node.kind)} · {connection.name}
           </span>
         </div>
+        {supportsDdl && (
+          <button
+            type="button"
+            className="nv-btn sm"
+            onClick={onOpenInEditor}
+            disabled={opening}
+            title={t.node.openInEditor}
+            aria-label={t.node.openInEditor}
+          >
+            <Icon name="code" size={12} /> {t.node.openInEditor}
+          </button>
+        )}
       </div>
 
       {rows.length > 0 && (

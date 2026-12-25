@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary, TreeNode } from "../api";
 import { copyText } from "../util/clipboard";
+import { resetWorkspace, workspace } from "../editor/workspace";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -339,6 +340,84 @@ describe("NodeDetail — DDL section gating", () => {
     );
     expect(view.container.querySelector(".nv-detail-grid")).toBeNull();
     expect(view.container.querySelector(".nv-ddl-section")).not.toBeNull();
+  });
+});
+
+describe("NodeDetail — Open in editor (audit #70)", () => {
+  beforeEach(() => {
+    resetWorkspace();
+  });
+
+  /** The header "Open in editor" button, or undefined. */
+  function openButton(container: HTMLElement): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === t.node.openInEditor,
+    );
+  }
+
+  it("appears for DDL-capable kinds only", () => {
+    for (const kind of ["table", "view", "procedure", "function"]) {
+      resetStore();
+      const view = render(<NodeDetail connection={CONNECTION} node={node(kind, "x")} />);
+      expect(openButton(view.container), kind).toBeDefined();
+      cleanup();
+    }
+    for (const kind of ["column", "index", "fk", "database", "schema"]) {
+      resetStore();
+      const view = render(<NodeDetail connection={CONNECTION} node={node(kind, "x")} />);
+      expect(openButton(view.container), kind).toBeUndefined();
+      cleanup();
+    }
+  });
+
+  it("opens a clean tab with the cached DDL, no round trip", async () => {
+    const table = node("table", "Users");
+    resetStore({ nodeDdl: { ["conn1\u0000table:x"]: "cached ddl" } });
+    const view = render(<NodeDetail connection={CONNECTION} node={table} />);
+
+    act(() => {
+      fireEvent.click(openButton(view.container)!);
+    });
+    await flush();
+
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0].name).toBe("Users");
+    expect((tabs[0] as { sqlText: string }).sqlText).toBe("cached ddl");
+    expect((tabs[0] as { dirty: boolean }).dirty).toBe(false);
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("fetches the DDL first when nothing is cached", async () => {
+    const proc = node("procedure", "usp_x");
+    resetStore();
+    invokeMock.mockResolvedValue("CREATE PROC usp_x AS ...");
+    const view = render(<NodeDetail connection={CONNECTION} node={proc} />);
+
+    act(() => {
+      fireEvent.click(openButton(view.container)!);
+    });
+    await flush();
+
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    expect((tabs[0] as { sqlText: string }).sqlText).toBe("CREATE PROC usp_x AS ...");
+    expect(invokeMock).toHaveBeenCalledWith("object_ddl", { id: "conn1", node: "procedure:x" });
+  });
+
+  it("a failed fetch opens nothing — the error surface offers retry", async () => {
+    const table = node("table", "Users");
+    resetStore();
+    invokeMock.mockRejectedValue(new Error("ddl boom"));
+    const view = render(<NodeDetail connection={CONNECTION} node={table} />);
+
+    act(() => {
+      fireEvent.click(openButton(view.container)!);
+    });
+    await flush();
+
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(0);
+    expect(view.container.textContent).toContain("ddl boom");
   });
 });
 

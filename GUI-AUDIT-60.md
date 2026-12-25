@@ -33,7 +33,7 @@ delete this file when all 60 are done.
 | 67 | ResultGrid | Data column headers lack role="columnheader"/aria-sort (only the gutter cell has them) | fixed |
 | 68 | CrudGrid | Context menu bypasses shared ContextMenu — raw left/top, no viewport edge clamp | fixed |
 | 69 | Tree | No expand-all/collapse-all affordance anywhere | fixed |
-| 70 | Node inspector | "Open in editor" still missing — comment says M3, M3 shipped | open |
+| 70 | Node inspector | "Open in editor" still missing — comment says M3, M3 shipped | fixed |
 | 71 | Import wizard | Live progress readout has no aria-live/role=status — silent to screen readers | open |
 | 72 | Palette | Result list is plain buttons — no role=listbox/option + aria-activedescendant | open |
 | 73 | Sidebar | Connection reorder is drag-only — no keyboard alternative | fixed |

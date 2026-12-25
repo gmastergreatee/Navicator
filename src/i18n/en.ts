@@ -306,6 +306,8 @@ export const en = {
   node: {
     ddl: "DDL",
     getDdl: "Get DDL",
+    // Audit #70: header action that loads the node DDL into an editor tab.
+    openInEditor: "Open in editor",
     loadingDdl: "Loading DDL…",
     copyDdl: "Copy DDL",
     kindDatabase: "Database",
