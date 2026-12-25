@@ -150,3 +150,53 @@ describe("session memory", () => {
     expect(inputs(view)[0].value).toBe("|");
   });
 });
+
+describe("focus trap (fix #28)", () => {
+  const focusablesOf = (view: ReturnType<typeof mount>): HTMLElement[] =>
+    Array.from(
+      view.container.querySelectorAll<HTMLElement>(
+        ".export-overlay input, .export-overlay select, .export-overlay button",
+      ),
+    );
+
+  it("Tab on the last control wraps focus to the first", () => {
+    const view = mount();
+    const items = focusablesOf(view);
+    items[items.length - 1].focus();
+    fireEvent.keyDown(overlay(view), { key: "Tab" });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("Shift+Tab on the first control wraps focus to the last", () => {
+    const view = mount();
+    const items = focusablesOf(view);
+    items[0].focus();
+    fireEvent.keyDown(overlay(view), { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+  });
+
+  it("Tab in the middle of the dialog is left to the browser", () => {
+    const view = mount();
+    const items = focusablesOf(view);
+    items[1].focus();
+    fireEvent.keyDown(overlay(view), { key: "Tab" });
+    expect(document.activeElement).toBe(items[1]);
+  });
+
+  it("focus that escaped the card is pulled back in", () => {
+    const view = mount();
+    const items = focusablesOf(view);
+    (document.body as HTMLElement).focus(); // simulate an escaped focus
+    fireEvent.keyDown(overlay(view), { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    fireEvent.keyDown(overlay(view), { key: "Tab" });
+    // Now on the last item, plain Tab wraps to the first — still inside.
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it("Escape still cancels while the trap is active", () => {
+    const view = mount();
+    fireEvent.keyDown(overlay(view), { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
