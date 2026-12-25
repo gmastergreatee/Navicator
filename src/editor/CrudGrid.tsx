@@ -40,6 +40,8 @@ import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
 import { Icon } from "../components/icons";
 import { columnLabel } from "../util/columnLabel";
+import { copyText } from "../util/clipboard";
+import { csvField } from "../util/rowCopy";
 import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
@@ -786,6 +788,22 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         e.preventDefault();
         if (sel === null) return;
         undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
+        return;
+      }
+      // Fix #24: Ctrl+C copies the selected cell's CURRENT value (top of the
+      // edit stack; insert-row drafts included) as a single CSV field —
+      // spreadsheet convention, matching ResultGrid's row copy.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        if (sel === null) return;
+        const entry = entries.find((en) => en.token === sel.rowToken);
+        if (entry === undefined) return;
+        const ci = Math.min(meta.columns.length - 1, Math.max(0, sel.colIndex));
+        const value =
+          entry.kind === "insert"
+            ? fresh.inserts[entry.rowIndex - loadedEndFor(fresh)]?.[ci]
+            : currentValue(fresh, entry.token, ci);
+        void copyText(csvField(value));
       }
     },
     [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review],

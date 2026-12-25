@@ -27,6 +27,13 @@ const { mockOpen, mockSave } = vi.hoisted(() => ({
   mockSave: vi.fn(),
 }));
 
+// Fix #24: the copy path is asserted on the mock, never the real clipboard.
+const copyTextMock = vi.hoisted(() => vi.fn(async (_text: string) => true));
+vi.mock("../util/clipboard", () => ({
+  copyText: (text: string) => copyTextMock(text),
+  readText: async () => null,
+}));
+
 vi.mock("../api", () => ({
   tableOpen: (...args: unknown[]) => mockOpen(...args),
   tableSave: (...args: unknown[]) => mockSave(...args),
@@ -130,6 +137,7 @@ beforeEach(() => {
   localStorage.clear();
   mockOpen.mockReset();
   mockSave.mockReset();
+  copyTextMock.mockClear();
 });
 
 afterEach(() => {
@@ -471,6 +479,50 @@ describe("keyboard navigation", () => {
     fireEvent.doubleClick(cellAt(view, 0, 1)); // editing starts on (row 0, col 1)
     fireEvent.keyDown(gridOf(view), { key: "ArrowDown" }); // would move selection — guard drops it
     expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 }); // unchanged
+  });
+
+  // Fix #24: Ctrl+C copies the selected cell's current value as one CSV field.
+
+  it("fix #24: Ctrl+C copies the selected cell value", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1)); // select "alice"
+    fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("alice");
+  });
+
+  it("fix #24: Ctrl+C copies the top of the edit stack, CSV-quoted when needed", async () => {
+    const view = await renderLoaded();
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "car, 3" } });
+    fireEvent.keyDown(input, { key: "Enter" }); // commits — selection stays on the cell
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+    fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith('"car, 3"');
+  });
+
+  it("fix #24: Ctrl+C on a NULL cell copies an empty field", async () => {
+    const view = await renderLoaded([[1, null]]);
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("");
+  });
+
+  it("fix #24: Ctrl+C copies an insert-row draft", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    fireEvent.keyDown(gridOf(view), { key: "x" }); // seeded edit
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "zed" } });
+    fireEvent.keyDown(input, { key: "Enter" }); // commits into the insert row
+    fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
+    expect(copyTextMock).toHaveBeenCalledWith("zed");
+  });
+
+  it("fix #24: Ctrl+C with no selection copies nothing", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
+    expect(copyTextMock).not.toHaveBeenCalled();
   });
 });
 
