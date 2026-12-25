@@ -61,6 +61,7 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
 function spyActions(): MenuActions {
   return {
     newConnection: vi.fn(),
+    newQuery: vi.fn(),
     openManager: vi.fn(),
     openSettings: vi.fn(),
     openPalette: vi.fn(),
@@ -188,6 +189,7 @@ describe("File menu", () => {
     expect(file.commands.map((c) => c.id)).toEqual([
       "file.new",
       "file.manager",
+      "file.newQuery",
       "file.sep1",
       "file.open",
       "file.saveAs",
@@ -210,6 +212,18 @@ describe("File menu", () => {
     expect(actions.openManager).toHaveBeenCalledTimes(1);
     find(sections, "file.exit").run!();
     expect(actions.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  // Audit #43: File > New query — palette parity, selection-gated.
+  it("New query is gated on a selected connection and runs newQuery", () => {
+    const cmd = find(sections, "file.newQuery");
+    expect(cmd.label).toBe(en.menu.newQuery);
+    expect(cmd.enabled).toBe(false); // no selection in baseState
+    const selected = buildMenu(baseState({ selectedConnectionId: "c1" }), actions, en);
+    const cmdOn = find(selected, "file.newQuery");
+    expect(cmdOn.enabled).toBe(true);
+    cmdOn.run!();
+    expect(actions.newQuery).toHaveBeenCalledTimes(1);
   });
 
   it("Open file is gated on a selected connection and runs openFile", () => {

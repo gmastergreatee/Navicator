@@ -51,6 +51,8 @@ export interface MenuSection {
  *  pass spies. Keeping them injected makes buildMenu fully pure. */
 export interface MenuActions {
   newConnection: () => void;
+  /** Audit #43: File > New query — create a query tab on the selection. */
+  newQuery: () => void;
   openManager: () => void;
   openSettings: () => void;
   openPalette: () => void;
@@ -120,6 +122,14 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           run: actions.newConnection,
         },
         { id: "file.manager", label: t.menu.connectionManager, run: actions.openManager },
+        // Audit #43: File > New query (SSMS parity). Gated on a selected
+        // connection exactly like File > Open — the tab belongs to it.
+        {
+          id: "file.newQuery",
+          label: t.menu.newQuery,
+          enabled: hasSelection,
+          run: actions.newQuery,
+        },
         { id: "file.sep1", role: "separator" },
         // SSMS parity: File > Open / Save file (.sql round-trip). Open needs a
         // selected connection (the tab belongs to it); Save file needs a

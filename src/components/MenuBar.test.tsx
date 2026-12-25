@@ -23,6 +23,7 @@ import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
+import { resetWorkspace, workspace } from "../editor/workspace";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -145,6 +146,7 @@ describe("MenuBar mouse interaction", () => {
     expect(menuItems(container).map((m) => m.querySelector(".nv-menu-label")?.textContent)).toEqual([
       en.menu.newConnection,
       en.menu.connectionManager,
+      en.menu.newQuery,
       en.menu.openFile,
       en.menu.saveFile,
       en.menu.exit,
@@ -225,6 +227,36 @@ describe("MenuBar mouse interaction", () => {
     expect(store.getState().editingId).toBeNull();
     expect(container.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
+  });
+
+  // Audit #43: File > New query — selection-gated, creates a real workspace tab.
+  it("New query creates a query tab for the selected connection", () => {
+    resetWorkspace();
+    store.set({ selectedConnectionId: "c1" });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const nq = menuItems(container).find(
+      (el) => el.querySelector(".nv-menu-label")?.textContent === en.menu.newQuery,
+    );
+    expect(nq).toBeDefined();
+    fireEvent.click(nq!);
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs.map((t) => t.connectionId)).toEqual(["c1"]);
+    expect(tabs[0].kind).toBe("editor");
+    expect((tabs[0] as { sqlText: string }).sqlText).toBe("");
+  });
+
+  it("New query is disabled without a selection and clicking does nothing", () => {
+    resetWorkspace();
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const nq = menuItems(container).find(
+      (el) => el.querySelector(".nv-menu-label")?.textContent === en.menu.newQuery,
+    );
+    expect(nq).toBeDefined();
+    expect((nq as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(nq!); // disabled button swallows the click
+    expect(Object.keys(workspace.getState().tabs)).toHaveLength(0);
   });
 });
 
@@ -317,16 +349,17 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
-    // new(0) manager(1) open(2) saveAs(3) exit(4) — open/saveAs are disabled
-    // without a selected connection / mounted editor in this test state.
+    // new(0) manager(1) newQuery(2) open(3) saveAs(4) exit(5) — newQuery/
+    // open/saveAs are disabled without a selected connection / mounted editor
+    // in this test state.
     fireEvent.keyDown(bar, { key: "ArrowDown" }); // parked -> first runnable
     expect(activeItemIndex(container)).toBe(0);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
     expect(activeItemIndex(container)).toBe(1);
 
-    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + disabled open/saveAs
-    expect(activeItemIndex(container)).toBe(4);
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + 3 disabled
+    expect(activeItemIndex(container)).toBe(5);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over them
     expect(activeItemIndex(container)).toBe(1);
@@ -336,7 +369,7 @@ describe("MenuBar keyboard interaction", () => {
 
     // Wrap: up from the first item lands on the last runnable.
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(4);
+    expect(activeItemIndex(container)).toBe(5);
   });
 
   it("ArrowUp from a parked cursor lands on the last runnable item", () => {
@@ -345,7 +378,7 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(4); // Exit is the last runnable
+    expect(activeItemIndex(container)).toBe(5); // Exit is the last runnable
   });
 
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {

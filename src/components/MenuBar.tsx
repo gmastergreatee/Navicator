@@ -54,6 +54,7 @@ import {
   toggleCommentActive,
   undoActive,
 } from "../editor/actions";
+import { newTab } from "../editor/workspace";
 import { openSqlFile, saveSqlFile } from "../editor/fileActions";
 import { useActiveEditor } from "../editor/activeEditor";
 import { useGridStore } from "../editor/gridStore";
@@ -121,6 +122,16 @@ export default function MenuBar() {
   const actions: MenuActions = useMemo(
     () => ({
       newConnection: () => openManager(null),
+      // Audit #43: File > New query — same body as the palette entry (create a
+      // tab on the selection, surface the editor panel). Reads through the
+      // store at click time so the memo can't go stale.
+      newQuery: () => {
+        const id = store.getState().selectedConnectionId;
+        if (id !== null) {
+          newTab(id);
+          dockActivate(PANEL_ID.queryEditor);
+        }
+      },
       openManager: () => openManager(null),
       openSettings: () => openSettings(),
       openPalette: () => openPalette(),
@@ -264,7 +275,9 @@ export default function MenuBar() {
   // the bar are left to onBarKeyDown, and Alt+modifier chords (AltGr, Ctrl+Alt)
   // plus auto-repeats are ignored so held keys never steal focus back.
   useEffect(() => {
-    function onGlobalKey(e: KeyboardEvent): void {
+    // NB: `KeyboardEvent` is React's generic type in this module (imported
+    // above) — the window listener gets the DOM global explicitly.
+    function onGlobalKey(e: globalThis.KeyboardEvent): void {
       const k = e.key;
       if (k !== "F10" && !(k === "Alt" && !e.ctrlKey && !e.metaKey)) return;
       if (e.repeat) return;

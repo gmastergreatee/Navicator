@@ -476,6 +476,8 @@ export const en = {
     window: "Window",
     help: "Help",
     newConnection: "New connection…",
+    // Audit #43: File > New query (SSMS parity; palette keeps its own key).
+    newQuery: "New query",
     connectionManager: "Connection manager…",
     openFile: "Open file…",
     saveFile: "Save file…",
