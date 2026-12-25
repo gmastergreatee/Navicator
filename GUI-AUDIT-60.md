@@ -23,7 +23,7 @@ delete this file when all 60 are done.
 | 57 | ResultGrid | "Copy all rows" omits the header row while Export dialog offers include-headers — inconsistent | open |
 | 58 | Sidebar | Connection list has no filter/search box (tree has type-ahead only) | fixed |
 | 59 | Settings | History cap number input accepts 0/NaN on every keystroke (min=1/max=5000 declared, never enforced on change) | fixed |
-| 60 | Settings | Scheme delete is a single click with no confirm — every other destructive action is two-step | open |
+| 60 | Settings | Scheme delete is a single click with no confirm — every other destructive action is two-step | fixed |
 | 61 | Updates | Help ▸ Check for updates stacks native alerts — re-triggering while the "up to date" modal is open queues another dialog ("stuck") | fixed |
 | 62 | Query log | ⟳ refresh button is a bare glyph — no aria-label/title (export/clear/search all labelled) | open |
 | 63 | Query log | Category filter options are hardcoded lowercase English (`editor`/`grid`/`internal`) — i18n gap + inconsistent casing | open |

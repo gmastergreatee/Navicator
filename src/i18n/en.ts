@@ -106,6 +106,8 @@ export const en = {
     schemeName: "Scheme name",
     applyScheme: "Apply",
     deleteScheme: "Delete",
+    // Fix #60: two-step destructive confirm on scheme delete.
+    deleteSchemeConfirm: "Click again to confirm",
     fonts: "Fonts",
     uiFont: "UI font",
     editorFont: "Editor font",

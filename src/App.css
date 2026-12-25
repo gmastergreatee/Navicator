@@ -442,6 +442,12 @@ html[data-motion="off"] *::after {
   background: color-mix(in srgb, var(--nv-danger) 14%, transparent);
 }
 
+/* GUI fix #60: same armed treatment for the scheme-delete button. */
+.nv-btn.danger.armed {
+  background: color-mix(in srgb, var(--nv-danger) 20%, transparent);
+  box-shadow: inset 0 0 0 1px var(--nv-danger);
+}
+
 /* --- boot screen -------------------------------------------------------- */
 
 .nv-boot {

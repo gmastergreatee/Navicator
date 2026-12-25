@@ -271,3 +271,65 @@ describe("history cap input clamping (audit #59)", () => {
     expect(mirrors).toHaveLength(0);
   });
 });
+
+describe("scheme delete confirm (audit #60)", () => {
+  function mountWithSchemes(): void {
+    resetStore();
+    const settings = store.getState().settings;
+    store.set({
+      settings: {
+        ...settings,
+        theme: {
+          ...settings.theme,
+          schemes: [
+            { id: "s1", name: "Alpha scheme", tokens: {} },
+            { id: "s2", name: "Beta scheme", tokens: {} },
+          ],
+        },
+      },
+    });
+    mount();
+  }
+
+  /** The trash buttons in list order (one per scheme). */
+  function trashBtns(): HTMLElement[] {
+    return Array.from(document.querySelectorAll("li > button.nv-btn.danger"));
+  }
+
+  it("first click arms, second click deletes", async () => {
+    mountWithSchemes();
+    const [first] = trashBtns();
+
+    fireEvent.click(first);
+    expect(store.getState().settings.theme.schemes).toHaveLength(2);
+    expect(first.getAttribute("aria-label")).toBe("Click again to confirm");
+    expect(first.className).toContain("armed");
+
+    fireEvent.click(first);
+    await waitFor(() =>
+      expect(store.getState().settings.theme.schemes).toHaveLength(1),
+    );
+    expect(store.getState().settings.theme.schemes[0].id).toBe("s2");
+  });
+
+  it("arming another scheme disarms the first", () => {
+    mountWithSchemes();
+    const [a, b] = trashBtns();
+    fireEvent.click(a);
+    fireEvent.click(b);
+    expect(a.getAttribute("aria-label")).toBe("Delete");
+    expect(a.className).not.toContain("armed");
+    expect(b.getAttribute("aria-label")).toBe("Click again to confirm");
+    expect(store.getState().settings.theme.schemes).toHaveLength(2);
+  });
+
+  it("an armed scheme clicked once more after losing focus re-arms, not deletes", () => {
+    mountWithSchemes();
+    const [a, b] = trashBtns();
+    fireEvent.click(a); // arm a
+    fireEvent.click(b); // arm b, disarm a
+    fireEvent.click(a); // a is disarmed → arms again, no delete
+    expect(store.getState().settings.theme.schemes).toHaveLength(2);
+    expect(a.getAttribute("aria-label")).toBe("Click again to confirm");
+  });
+});

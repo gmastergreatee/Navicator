@@ -63,6 +63,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [modeName, setModeName] = useState("");
   // Fix #35: two-step reset confirm (destructive: schemes + overrides go too).
   const [confirmReset, setConfirmReset] = useState(false);
+  // Fix #60: two-step confirm per scheme delete (one armed row at a time).
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // Fix #59: the history-cap number input keeps a local draft string so the
   // committed clamp (1..5000) never fights typing; sanitised on blur/Enter.
   const [capDraft, setCapDraft] = useState<string | null>(null);
@@ -262,9 +264,28 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     {t.theme.applyScheme}
                   </button>
                   <button
-                    className="nv-btn danger sm"
-                    onClick={() => void deleteScheme(scheme.id)}
-                    aria-label={t.theme.deleteScheme}
+                    className={
+                      "nv-btn danger sm" +
+                      (confirmDeleteId === scheme.id ? " armed" : "")
+                    }
+                    onClick={() => {
+                      if (confirmDeleteId !== scheme.id) {
+                        setConfirmDeleteId(scheme.id);
+                        return;
+                      }
+                      setConfirmDeleteId(null);
+                      void deleteScheme(scheme.id);
+                    }}
+                    aria-label={
+                      confirmDeleteId === scheme.id
+                        ? t.theme.deleteSchemeConfirm
+                        : t.theme.deleteScheme
+                    }
+                    title={
+                      confirmDeleteId === scheme.id
+                        ? t.theme.deleteSchemeConfirm
+                        : t.theme.deleteScheme
+                    }
                   >
                     <Icon name="trash" size={12} />
                   </button>
