@@ -1725,6 +1725,34 @@ html[data-motion="off"] *::after {
   left: 0;
 }
 
+/* GUI fix #41: collapsed state becomes a full-height vertical title strip
+   (Visual-Studio style) — chevron on top, panel name written vertically,
+   so the hidden panel is labelled instead of a bare orphan chevron. */
+.nv-body[data-sidebar-collapsed] .nv-edge-toggle.nv-edge-collapsed {
+  top: 0;
+  transform: none;
+  height: 100%;
+  width: 24px;
+  border-radius: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.nv-edge-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--nv-text-muted);
+}
+
+.nv-edge-toggle.nv-edge-collapsed:hover .nv-edge-label {
+  color: var(--nv-text);
+}
+
 .nv-sidebar-head {
   display: flex;
   align-items: center;

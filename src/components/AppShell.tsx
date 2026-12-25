@@ -279,7 +279,7 @@ export default function AppShell() {
       <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
         {sidebarDocked && (
           <button
-            className="nv-edge-toggle"
+            className={collapsed ? "nv-edge-toggle nv-edge-collapsed" : "nv-edge-toggle"}
             onClick={() => toggleSidebarEdge()}
             title={collapsed ? t.sidebar.expand : t.sidebar.collapse}
             aria-label={collapsed ? t.sidebar.expand : t.sidebar.collapse}
@@ -287,6 +287,9 @@ export default function AppShell() {
             aria-controls="nv-connection-list"
           >
             <Icon name={collapsed ? "chevronRight" : "chevronLeft"} />
+            {/* GUI fix #41: while collapsed the rail becomes a VS-style
+                vertical title strip so it says what is hidden behind it. */}
+            {collapsed && <span className="nv-edge-label">{t.connections.title}</span>}
           </button>
         )}
 

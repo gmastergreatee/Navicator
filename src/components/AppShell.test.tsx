@@ -179,6 +179,9 @@ describe("AppShell sidebar collapse", () => {
     expect(toggle.getAttribute("aria-controls")).toBe("nv-connection-list");
     expect(toggle.getAttribute("title")).toBe(t.sidebar.expand);
     expect(toggle.getAttribute("aria-label")).toBe(t.sidebar.expand);
+    // GUI fix #41: the collapsed rail is a labelled VS-style vertical strip.
+    expect(toggle.className).toContain("nv-edge-collapsed");
+    expect(toggle.querySelector(".nv-edge-label")?.textContent).toBe(t.connections.title);
   });
 
   it.each(["normal", "advanced"])("the %s mode renders an expanded sidebar", (modeId) => {
@@ -191,6 +194,9 @@ describe("AppShell sidebar collapse", () => {
     const toggle = view.container.querySelector(".nv-edge-toggle")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.getAttribute("title")).toBe(t.sidebar.collapse);
+    // GUI fix #41: the expanded rail stays a bare edge chevron (no strip).
+    expect(toggle.className).not.toContain("nv-edge-collapsed");
+    expect(toggle.querySelector(".nv-edge-label")).toBeNull();
   });
 
   it("an unknown mode id falls back to Minimal (collapsed)", () => {
