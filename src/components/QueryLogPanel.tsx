@@ -2,15 +2,12 @@
 /**
  * Query Log panel (M8 Stage C).
  *
- * Lists the process-wide in-memory query log — EVERY statement this app sent
+ * Lists the process-wide query log — EVERY statement this app has sent
  * this session (editor runs, grid open/save, and internal browse/DDL/completion
  * traffic) — newest first, with size-capped result snapshots. The backend owns
  * filtering (category, search) and the ring-buffer cap; this component
  * re-queries when a search is submitted (Enter), a filter changes, or the
  * user hits refresh. Typing alone does not hit the log.
- *
- * The log is memory-only: it starts empty on every app start and no table
- * exists for it — the panel says so instead of implying persistence.
  *
  * Per-row actions:
  * - re-run → a NEW unsaved editor tab on that entry's connection with the
@@ -18,16 +15,22 @@
  * - copy → statement text to the clipboard;
  * - clear all → two-step inline confirm (no browser dialog inside Tauri).
  *
+ * Toolbar export (fix #29): saves the currently visible rows as RFC4180 CSV
+ * through the native Save dialog + backend write path — the same plumbing as
+ * File > Save file, so it works on Windows and Linux alike.
+ *
  * The connection filter is client-side: the wire command filters category and
  * search only, and the entry count is capped, so narrowing here never misses
  * entries the server would have returned.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
 import { en as t } from "../i18n/en";
-import { queryLogClear, queryLogList } from "../api";
+import { queryLogClear, queryLogList, writeTextFile } from "../api";
 import type { QueryLogEntry } from "../api";
 import { copyText } from "../util/clipboard";
+import { rowToCsv } from "../util/rowCopy";
 import { newTab, setText } from "../editor/workspace";
 import { useApp } from "../state/store";
 
@@ -55,6 +58,10 @@ export default function QueryLogPanel() {
   const [connectionId, setConnectionId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Fix #29: export state — the native Save dialog result and the post-export
+  // notice ("Exported N entries."). A failed write lands in `error`.
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   // Re-query token: bump only when the user submits a search (Enter), changes
   // a filter, or asks for a refresh — typing never hits the log per keystroke.
   const [queryTick, setQueryTick] = useState(0);
@@ -106,6 +113,33 @@ export default function QueryLogPanel() {
     setText(tab.id, entry.sql);
   }, []);
 
+  /** Fix #29: save the visible rows as CSV via the native Save dialog. */
+  const onExport = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const path = await save({
+        defaultPath: "query-log.csv",
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      });
+      if (path === null) return; // dialog cancelled — nothing written
+      const header = ["seq", "category", "connection_id", "database", "status", "duration_ms", "sql"];
+      const csv = [
+        header.join(","),
+        ...visible.map((r) =>
+          rowToCsv([r.seq, r.category, r.connection_id, r.database, r.status, r.duration_ms, r.sql]),
+        ),
+      ].join("\r\n");
+      await writeTextFile(path, `${csv}\r\n`);
+      setNotice(t.queryLog.exportDone(visible.length));
+      setError(null);
+    } catch (e) {
+      if (mounted.current) setError(errText(e));
+    } finally {
+      if (mounted.current) setExporting(false);
+    }
+  }, [visible, exporting]);
+
   return (
     <div className="nv-querylog">
       <div className="nv-querylog-toolbar">
@@ -147,6 +181,14 @@ export default function QueryLogPanel() {
         <button type="button" className="nv-btn sm" onClick={() => setQueryTick((n) => n + 1)}>
           ⟳
         </button>
+        <button
+          type="button"
+          className="nv-btn sm"
+          disabled={exporting}
+          onClick={() => void onExport()}
+        >
+          {t.queryLog.export}
+        </button>
         {confirmClear ? (
           <span className="nv-querylog-confirm">
             <button type="button" className="nv-btn danger sm" onClick={() => void onClear()}>
@@ -163,6 +205,7 @@ export default function QueryLogPanel() {
         )}
       </div>
       <p className="nv-hint nv-querylog-memory">{t.queryLog.persistedNote}</p>
+      {notice !== null && <p className="nv-hint nv-querylog-notice">{notice}</p>}
       {error !== null && <p className="nv-form-error">{error}</p>}
       <ul className="nv-querylog-list">
         {visible.map((r) => (

@@ -17,9 +17,13 @@
  *   and empties the list; canceling does nothing.
  * - The persistence hint is always shown (GUI fix #13: the log survives
  *   restarts via the SQLite-backed store).
+ * - Export (GUI fix #29): the native Save dialog yields a path; the visible
+ *   rows are written as RFC4180 CSV through `write_text_file` and a
+ *   "Exported N entries." notice appears. Cancelling writes nothing; a
+ *   failing write surfaces the error.
  * - A failing query surfaces the error text.
  *
- * The Tauri command layer and clipboard are mocked.
+ * The Tauri command layer, the save dialog and the clipboard are mocked.
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -34,6 +38,8 @@ import type { ConnectionSummary, QueryLogEntry } from "../api";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+const saveMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveMock }));
 vi.mock("../util/clipboard", () => ({ copyText: vi.fn(async () => true) }));
 vi.mock("../theme/engine", () => ({
   DEFAULT_FONTS: { ui: "system-ui", editor: "monospace", editorSize: 13, lineHeight: 1.5 },
@@ -304,5 +310,82 @@ describe("QueryLogPanel", () => {
     invokeMock.mockRejectedValue(new Error("log exploded"));
     render(<QueryLogPanel />);
     expect(await screen.findByText("log exploded")).toBeTruthy();
+  });
+});
+
+describe("export (fix #29)", () => {
+  const exportBtn = (): HTMLElement =>
+    screen.getByRole("button", { name: t.queryLog.export });
+  const writeCalls = (): Array<{ path: string; contents: string }> =>
+    invokeMock.mock.calls
+      .filter((c) => c[0] === "write_text_file")
+      .map((c) => c[1] as { path: string; contents: string });
+
+  beforeEach(() => {
+    saveMock.mockReset();
+    // A real connection so the filter select has a matching option (jsdom
+    // coerces a value with no option back to "").
+    resetStore({ connections: [makeConnection("c2", "C2")] });
+  });
+
+  it("writes the visible rows as CSV and announces the count", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "query_log_list" ? [makeEntry(1), makeEntry(2)] : undefined,
+    );
+    saveMock.mockResolvedValue("C:/out/log.csv");
+    render(<QueryLogPanel />);
+    await screen.findByText(makeEntry(1).sql);
+    fireEvent.click(exportBtn());
+    await waitFor(() => expect(writeCalls()).toHaveLength(1));
+    const w = writeCalls()[0];
+    expect(w.path).toBe("C:/out/log.csv");
+    expect(w.contents).toContain("seq,category,connection_id,database,status,duration_ms,sql");
+    expect(w.contents).toContain("1,editor,c1,TestDb,ok,42,SELECT 1");
+    expect(w.contents).toContain("2,editor,c1,TestDb,ok,42,SELECT 2");
+    expect(screen.getByText(t.queryLog.exportDone(2))).toBeTruthy();
+  });
+
+  it("cancelling the dialog writes nothing", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "query_log_list" ? [makeEntry(1)] : undefined,
+    );
+    saveMock.mockResolvedValue(null);
+    render(<QueryLogPanel />);
+    await screen.findByText(makeEntry(1).sql);
+    fireEvent.click(exportBtn());
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1));
+    expect(writeCalls()).toHaveLength(0);
+    expect(screen.queryByText(t.queryLog.exportDone(1))).toBeNull();
+  });
+
+  it("exports only the rows the connection filter shows", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "query_log_list"
+        ? [makeEntry(1, { connection_id: "c1" }), makeEntry(2, { connection_id: "c2" })]
+        : undefined,
+    );
+    saveMock.mockResolvedValue("C:/out/log.csv");
+    const view = render(<QueryLogPanel />);
+    await screen.findByText(makeEntry(1).sql);
+    const selects = view.container.querySelectorAll("select");
+    fireEvent.change(selects[1], { target: { value: "c2" } }); // connection filter
+    fireEvent.click(exportBtn());
+    await waitFor(() => expect(writeCalls()).toHaveLength(1));
+    expect(writeCalls()[0].contents).toContain("SELECT 2");
+    expect(writeCalls()[0].contents).not.toContain("SELECT 1");
+    expect(screen.getByText(t.queryLog.exportDone(1))).toBeTruthy();
+  });
+
+  it("a failing write surfaces the error", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "query_log_list") return [makeEntry(1)];
+      throw new Error("disk full");
+    });
+    saveMock.mockResolvedValue("C:/out/log.csv");
+    render(<QueryLogPanel />);
+    await screen.findByText(makeEntry(1).sql);
+    fireEvent.click(exportBtn());
+    expect(await screen.findByText("disk full")).toBeTruthy();
+    expect(screen.queryByText(t.queryLog.exportDone(1))).toBeNull();
   });
 });
