@@ -25,7 +25,7 @@ delete this file when all 60 are done.
 | 59 | Settings | History cap number input accepts 0/NaN on every keystroke (min=1/max=5000 declared, never enforced on change) | fixed |
 | 60 | Settings | Scheme delete is a single click with no confirm — every other destructive action is two-step | fixed |
 | 61 | Updates | Help ▸ Check for updates stacks native alerts — re-triggering while the "up to date" modal is open queues another dialog ("stuck") | fixed |
-| 62 | Query log | ⟳ refresh button is a bare glyph — no aria-label/title (export/clear/search all labelled) | open |
+| 62 | Query log | ⟳ refresh button is a bare glyph — no aria-label/title (export/clear/search all labelled) | fixed |
 | 63 | Query log | Category filter options are hardcoded lowercase English (`editor`/`grid`/`internal`) — i18n gap + inconsistent casing | open |
 | 64 | Menu bar | Dropdown items highlight via `data-active` only — no focus/aria-activedescendant on the open list | open |
 | 65 | i18n | ResultsPane export summaries and SnippetsPanel export/import status strings are hardcoded English | open |
@@ -60,7 +60,7 @@ delete this file when all 60 are done.
 | 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | open |
 | 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | open |
 | 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | open |
-| 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | open |
+| 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | fixed (in #76) |
 | 98 | Grids | ResultGrid/CrudGrid data rows lack role=row/gridcell + aria-rowcount/aria-rowindex — only header divs have role=row; virtualized rows are unstructured divs | open |
 | 99 | Status bar | StatusBar shows static "Ready" while a run is in flight — no busy indicator (run summary is hidden during runs) | open |
 | 100 | Grids | Grid filter inputs (ResultGrid + CrudGrid) give no match count / zero-match feedback — empty grid after filtering is indistinguishable from "no matches" | open |

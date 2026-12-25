@@ -178,7 +178,13 @@ export default function QueryLogPanel() {
             </option>
           ))}
         </select>
-        <button type="button" className="nv-btn sm" onClick={() => setQueryTick((n) => n + 1)}>
+        <button
+          type="button"
+          className="nv-btn sm"
+          title={t.queryLog.refresh}
+          aria-label={t.queryLog.refresh}
+          onClick={() => setQueryTick((n) => n + 1)}
+        >
           ⟳
         </button>
         <button

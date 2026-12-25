@@ -302,7 +302,11 @@ describe("QueryLogPanel", () => {
     await screen.findByText(t.queryLog.empty);
     expect(listCalls()).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "⟳" }));
+    // Audit #62: the glyph button carries an accessible name.
+    const btn = screen.getByRole("button", { name: t.queryLog.refresh });
+    expect(btn.getAttribute("title")).toBe(t.queryLog.refresh);
+
+    fireEvent.click(btn);
     await waitFor(() => expect(listCalls()).toHaveLength(2));
   });
 

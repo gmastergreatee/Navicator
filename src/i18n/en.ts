@@ -210,6 +210,7 @@ export const en = {
   queryLog: {
     title: "Query Log",
     search: "Search statements…",
+    refresh: "Refresh",
     allCategories: "All categories",
     allConnections: "All connections",
     clear: "Clear log",
