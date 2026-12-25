@@ -457,7 +457,15 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
           const label = columnLabel(col.name, ci);
           const dir = sort !== null && sort.column === col.name ? sort.direction : null;
           return (
-            <div key={`${ci}:${col.name}`} className="nv-grid-th" title={`${label} (${col.type_tag})`}>
+            <div
+              key={`${ci}:${col.name}`}
+              className="nv-grid-th"
+              // Audit #67: every data header cell is a real columnheader and
+              // publishes the sort state (ARIA grid semantics).
+              role="columnheader"
+              aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}
+              title={`${label} (${col.type_tag})`}
+            >
               <button
                 type="button"
                 className="nv-grid-th-sort"

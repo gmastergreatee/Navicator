@@ -147,6 +147,28 @@ describe("ResultGrid rendering", () => {
     expect(rows[0].textContent).toContain("a");
   });
 
+  it("data headers are columnheaders that publish aria-sort (audit #67)", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(1),
+    );
+
+    const ths = [...view.container.querySelectorAll<HTMLElement>(".nv-grid-th")];
+    expect(ths.every((th) => th.getAttribute("role") === "columnheader")).toBe(true);
+    // Unsorted columns announce aria-sort="none".
+    expect(ths[1].getAttribute("aria-sort")).toBe("none");
+    expect(ths[2].getAttribute("aria-sort")).toBe("none");
+
+    const sortBtn = ths[1].querySelector<HTMLButtonElement>("button")!;
+    fireEvent.click(sortBtn); // unsorted -> asc
+    await waitFor(() => expect(ths[1].getAttribute("aria-sort")).toBe("ascending"));
+    fireEvent.click(sortBtn); // asc -> desc
+    await waitFor(() => expect(ths[1].getAttribute("aria-sort")).toBe("descending"));
+    fireEvent.click(sortBtn); // desc -> unsorted
+    await waitFor(() => expect(ths[1].getAttribute("aria-sort")).toBe("none"));
+  });
+
   it("renders NULL ghosts and right-aligns numeric strings", async () => {
     queryPageMock.mockResolvedValue(page([[42, null], ["7", "text"]]));
     const view = render(<ResultGrid resultId="r1" />);
