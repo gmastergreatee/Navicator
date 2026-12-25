@@ -51,6 +51,15 @@ pub fn connections_delete(storage: State<'_, Storage>, id: String) -> Result<(),
     storage.delete_connection(&id).map_err(err)
 }
 
+/// GUI fix #40: persist the sidebar drag order and return the new list.
+#[tauri::command]
+pub fn connections_reorder(
+    storage: State<'_, Storage>,
+    ids: Vec<String>,
+) -> Result<Vec<ConnectionSummary>, String> {
+    storage.reorder_connections(&ids).map_err(err)
+}
+
 /// Result of the connection-manager "Test" button: connect, run
 /// `SELECT @@VERSION`, report server version + round-trip latency
 /// (M1 acceptance: create -> test -> save -> reconnect).

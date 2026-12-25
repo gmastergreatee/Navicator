@@ -1767,6 +1767,15 @@ html[data-motion="off"] *::after {
   background: var(--nv-bg-sunken);
 }
 
+/* GUI fix #40: sidebar drag-reorder affordances. */
+.nv-conn-row.dragging {
+  opacity: 0.45;
+}
+
+.nv-dragging .nv-conn-row:hover {
+  box-shadow: inset 0 2px 0 0 var(--nv-accent);
+}
+
 .nv-conn-main {
   display: flex;
   align-items: center;

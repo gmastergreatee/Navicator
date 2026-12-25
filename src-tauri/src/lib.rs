@@ -140,6 +140,7 @@ pub fn run() {
             commands::connections_list,
             commands::connections_save,
             commands::connections_delete,
+            commands::connections_reorder,
             commands::connections_connect,
             commands::connections_test_config,
             commands::engines_list,

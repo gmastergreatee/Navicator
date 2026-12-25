@@ -297,6 +297,24 @@ export function selectConnection(id: string | null): void {
   if (id !== null) void bootstrapConnection(id);
 }
 
+/** GUI fix #40: persist the sidebar drag order. Optimistic: the list reorders
+ *  immediately (unknown ids dropped client-side too) and reverts on failure. */
+export async function reorderConnections(ids: string[]): Promise<void> {
+  const s = store.getState();
+  const byId = new Map(s.connections.map((c) => [c.id, c]));
+  const optimistic = ids
+    .map((id) => byId.get(id))
+    .filter((c): c is ConnectionSummary => c !== undefined);
+  store.set({ connections: optimistic });
+  try {
+    const connections = await api.connectionsReorder(ids);
+    store.set({ connections });
+  } catch (e) {
+    store.set({ connections: s.connections });
+    throw e;
+  }
+}
+
 /** Test a saved connection (reconnect path, M1 acceptance). */
 export async function testConnection(id: string): Promise<ConnectTest> {
   store.set({ busy: true });

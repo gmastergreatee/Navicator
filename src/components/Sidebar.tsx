@@ -12,12 +12,14 @@ import {
   deleteConnection,
   openManager,
   refreshConnection,
+  reorderConnections,
   selectConnection,
   testConnection,
   useApp,
 } from "../state/store";
 import { withShortcut } from "../util/platform";
 import ContextMenu from "./ContextMenu";
+import { moveId } from "./connectionOrder";
 import { Icon } from "./icons";
 import Tree from "./Tree";
 
@@ -34,6 +36,19 @@ export default function Sidebar() {
   const [busyId, setBusyId] = useState<string | null>(null);
   // Fix #12: right-click context menu state (one row at a time).
   const [ctx, setCtx] = useState<ConnCtx | null>(null);
+  // GUI fix #40: HTML5 drag reorder of the connection rows.
+  const [dragId, setDragId] = useState<string | null>(null);
+
+  function applyDrag(targetId: string): void {
+    const source = dragId;
+    setDragId(null);
+    if (source === null || source === targetId) return;
+    const current = state.connections.map((c) => c.id);
+    const next = moveId(current, source, targetId);
+    if (next.join("\u0000") === current.join("\u0000")) return;
+    // Failures revert inside the store action (testResults stay untouched).
+    void reorderConnections(next).catch(() => undefined);
+  }
 
   const openCtx = (e: MouseEvent<HTMLLIElement>): void => {
     const id = (e.currentTarget as HTMLLIElement).dataset.connId;
@@ -81,7 +96,7 @@ export default function Sidebar() {
         <p className="nv-sidebar-empty">{withShortcut(t.connections.empty)}</p>
       )}
 
-      <ul className="nv-conn-list">
+      <ul className={dragId !== null ? "nv-conn-list nv-dragging" : "nv-conn-list"}>
         {state.connections.map((c) => {
           const selectedRow = c.id === state.selectedConnectionId;
           const result = state.testResults[c.id];
@@ -89,7 +104,27 @@ export default function Sidebar() {
             <li
               key={c.id}
               data-conn-id={c.id}
-              className={selectedRow ? "nv-conn-row selected" : "nv-conn-row"}
+              className={
+                (selectedRow ? "nv-conn-row selected" : "nv-conn-row") +
+                (dragId === c.id ? " dragging" : "")
+              }
+              draggable
+              onDragStart={(e) => {
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                setDragId(c.id);
+              }}
+              onDragOver={(e) => {
+                if (dragId !== null) {
+                  e.preventDefault();
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+                }
+              }}
+              onDrop={(e) => {
+                if (dragId === null) return;
+                e.preventDefault();
+                applyDrag(c.id);
+              }}
+              onDragEnd={() => setDragId(null)}
               onContextMenu={openCtx}
             >
               <button

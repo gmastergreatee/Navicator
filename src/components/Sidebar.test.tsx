@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+/**
+ * Sidebar drag-reorder contract (GUI fix #40): dragging a connection row and
+ * dropping it on another row persists the new order through
+ * `connections_reorder` (optimistic update, revert on failure); dropping onto
+ * the row itself never calls the backend. The store is real and reset per
+ * test; only the Tauri command layer is mocked.
+ */
+
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Sidebar from "./Sidebar";
+import { applyTheme, store, type AppState } from "../state/store";
+import type { ConnectionSummary } from "../api";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
+function conn(id: string, name: string): ConnectionSummary {
+  return {
+    id,
+    name,
+    engine: "mssql",
+    host: "localhost",
+    port: 1433,
+    database: "master",
+    user: null,
+    auth_mode: "windows",
+    tls: true,
+    color: null,
+    note: null,
+    has_password: false,
+    created_at: 1,
+    updated_at: 1,
+    config: {} as ConnectionSummary["config"],
+  };
+}
+
+/** Baseline store with three connections in a known order. */
+function resetStore(): void {
+  invokeMock.mockReset();
+  invokeMock.mockImplementation((cmd: string, args?: { ids?: string[] }) => {
+    if (cmd === "connections_reorder") {
+      const byId = new Map(base.map((c) => [c.id, c]));
+      return Promise.resolve((args?.ids ?? []).map((id) => byId.get(id)!));
+    }
+    return Promise.resolve(undefined);
+  });
+  store.set({
+    loaded: true,
+    loadError: null,
+    connections: base,
+    selectedConnectionId: null,
+    testResults: {},
+    busy: false,
+    trees: {},
+    sessionsOpen: {},
+    selectedNode: null,
+    nodeDdl: {},
+    nodeDdlLoading: {},
+    nodeDdlError: {},
+  } satisfies Partial<AppState>);
+  applyTheme(store.getState());
+}
+
+const base = [conn("a", "Alpha"), conn("b", "Beta"), conn("c", "Charlie")];
+
+function rowEl(id: string): HTMLElement {
+  const el = document.querySelector(`[data-conn-id="${id}"]`);
+  if (!el) throw new Error(`row ${id} not rendered`);
+  return el as HTMLElement;
+}
+
+function dataTransfer(): unknown {
+  return { setData: vi.fn(), getData: vi.fn(() => ""), effectAllowed: "", dropEffect: "" };
+}
+
+const order = (): string[] => store.getState().connections.map((c) => c.id);
+
+const reorderCalls = (): unknown[][] =>
+  invokeMock.mock.calls.filter((c) => c[0] === "connections_reorder");
+
+beforeEach(() => {
+  resetStore();
+  render(<Sidebar />);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("sidebar drag reorder", () => {
+  it("dragging a row onto another persists the new order", async () => {
+    fireEvent.dragStart(rowEl("a"), { dataTransfer: dataTransfer() });
+    expect(rowEl("a").className).toContain("dragging");
+    fireEvent.dragOver(rowEl("c"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("c"), { dataTransfer: dataTransfer() });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    expect(reorderCalls()[0][1]).toEqual({ ids: ["b", "a", "c"] });
+    expect(order()).toEqual(["b", "a", "c"]);
+  });
+
+  it("dropping onto the row itself never calls the backend", () => {
+    fireEvent.dragStart(rowEl("b"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("b"), { dataTransfer: dataTransfer() });
+    expect(reorderCalls()).toHaveLength(0);
+    expect(order()).toEqual(["a", "b", "c"]);
+    expect(rowEl("b").className).not.toContain("dragging");
+  });
+
+  it("a failed reorder reverts the optimistic order", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "connections_reorder" ? Promise.reject(new Error("boom")) : Promise.resolve(undefined),
+    );
+    fireEvent.dragStart(rowEl("c"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("a"), { dataTransfer: dataTransfer() });
+
+    await waitFor(() => expect(reorderCalls()).toHaveLength(1));
+    await waitFor(() => expect(order()).toEqual(["a", "b", "c"]));
+  });
+
+  it("dragEnd clears the drag state even without a drop", () => {
+    fireEvent.dragStart(rowEl("a"), { dataTransfer: dataTransfer() });
+    fireEvent.dragEnd(rowEl("a"), { dataTransfer: dataTransfer() });
+    expect(rowEl("a").className).not.toContain("dragging");
+    fireEvent.drop(rowEl("c"), { dataTransfer: dataTransfer() });
+    expect(reorderCalls()).toHaveLength(0);
+  });
+
+  it("rows outside a drag ignore drop events", () => {
+    fireEvent.drop(rowEl("b"), { dataTransfer: dataTransfer() });
+    expect(reorderCalls()).toHaveLength(0);
+  });
+});

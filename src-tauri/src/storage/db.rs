@@ -28,7 +28,20 @@ use crate::storage::{
 /// 3: added `history.database` (M8 Stage A). Pre-existing databases get the
 /// column via the `ALTER TABLE` migration in `open_with`; fresh ones get it
 /// from SCHEMA_SQL directly.
-const SCHEMA_VERSION: i64 = 3;
+/// 4: added `connections.sort_order` (GUI fix #40, sidebar drag order).
+/// 0 = automatic (name order); a drag writes 1..N over every row. Migrations
+/// are guarded by a column-exists check so hybrid databases (SCHEMA_SQL ran
+/// before the ALTER) do not hit "duplicate column".
+const SCHEMA_VERSION: i64 = 4;
+
+/// True when `table` has a column named `column` (migration guard).
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"
+    ))?;
+    stmt.query_row(params![column], |r| r.get::<_, i64>(0))
+        .map(|count| count > 0)
+}
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS connections (
@@ -45,7 +58,8 @@ CREATE TABLE IF NOT EXISTS connections (
     note        TEXT,
     config_json TEXT NOT NULL,
     created_at  INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL
+    updated_at  INTEGER NOT NULL,
+    sort_order  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS history (
@@ -379,8 +393,14 @@ impl Storage {
         // already have every column from SCHEMA_SQL above.
         let version =
             conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
-        if version > 0 && version < SCHEMA_VERSION {
+        if version > 0 && version < 3 && !table_has_column(&conn, "history", "database")? {
             conn.execute("ALTER TABLE history ADD COLUMN database TEXT", [])?;
+        }
+        if version > 0 && version < SCHEMA_VERSION && !table_has_column(&conn, "connections", "sort_order")? {
+            conn.execute(
+                "ALTER TABLE connections ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
         }
         // Record the schema version (future migrations read this).
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -482,11 +502,14 @@ impl Storage {
             .ok_or_else(|| StorageError::Invalid(format!("connection {id} vanished after save")))
     }
 
-    /// All connections, ordered by name (case-insensitive), then id.
+    /// All connections: manually dragged rows first (by their persisted
+    /// `sort_order`, GUI fix #40), then everything still on the automatic
+    /// (name, case-insensitive) ordering.
     pub fn list_connections(&self) -> Result<Vec<ConnectionSummary>, StorageError> {
         let conn = self.lock();
-        let mut stmt =
-            conn.prepare("SELECT id FROM connections ORDER BY name COLLATE NOCASE, id")?;
+        let mut stmt = conn.prepare(
+            "SELECT id FROM connections ORDER BY sort_order, name COLLATE NOCASE, id",
+        )?;
         let ids: Vec<String> = stmt
             .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -527,6 +550,26 @@ impl Storage {
         conn.execute("DELETE FROM connections WHERE id = ?1", params![id])?;
         drop(conn);
         self.secrets.delete(&secret_key_for(id))
+    }
+
+    /// GUI fix #40: persist the sidebar drag order. Each supplied id gets its
+    /// 1-based position as `sort_order` (0 keeps the automatic name order);
+    /// ids missing from the list keep their previous values and unknown ids
+    /// are ignored (the UI sends the full visible list). Atomic; returns the
+    /// reordered list through the same path as `list_connections`.
+    pub fn reorder_connections(&self, ids: &[String]) -> Result<Vec<ConnectionSummary>, StorageError> {
+        {
+            let conn = self.lock();
+            let tx = conn.unchecked_transaction()?;
+            for (pos, id) in ids.iter().enumerate() {
+                tx.execute(
+                    "UPDATE connections SET sort_order = ?1 WHERE id = ?2",
+                    params![(pos as i64) + 1, id],
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.list_connections()
     }
 
     fn connection_summary(&self, id: &str) -> Option<ConnectionSummary> {
@@ -1331,6 +1374,102 @@ mod tests {
         let list = storage.list_connections().expect("list");
         let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Alpha", "beta", "charlie"]);
+    }
+
+    #[test]
+    fn reorder_persists_drag_order_and_ignores_garbage() {
+        let (storage, _dir) = store("reorder");
+        let mut ids = Vec::new();
+        for name in ["alpha", "beta", "gamma"] {
+            let s = storage
+                .save_connection(&save_req(None, name, &mssql_sql_cfg(), None))
+                .expect("save");
+            ids.push(s.id);
+        }
+
+        // Full reorder: the supplied order wins, persisted and returned.
+        let reordered = storage
+            .reorder_connections(&[ids[2].clone(), ids[0].clone(), ids[1].clone()])
+            .expect("reorder");
+        let got: Vec<&str> = reordered.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(got, vec![ids[2].as_str(), ids[0].as_str(), ids[1].as_str()]);
+        // And the next plain list agrees (no cache, same query path).
+        let again = storage.list_connections().expect("list");
+        assert_eq!(
+            again.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            vec![ids[2].clone(), ids[0].clone(), ids[1].clone()]
+        );
+
+        // Unknown ids match no row: nothing moves.
+        let after = storage.reorder_connections(&["ghost".into()]).expect("unknown ignored");
+        let after_ids: Vec<&str> = after.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(after_ids, vec![ids[2].as_str(), ids[0].as_str(), ids[1].as_str()]);
+        // Empty list is a no-op.
+        let noop = storage.reorder_connections(&[]).expect("empty");
+        assert_eq!(noop.len(), 3);
+        // Duplicate ids do not error; the last position wins for that row:
+        // alpha's final assignment is 2 (its first, 1, is overwritten), gamma
+        // gets 3; beta keeps its old 3 and wins the name tiebreak against
+        // gamma at the same value.
+        let dup = storage
+            .reorder_connections(&[ids[0].clone(), ids[0].clone(), ids[2].clone()])
+            .expect("duplicates");
+        let dup_ids: Vec<&str> = dup.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(dup_ids, vec![ids[0].as_str(), ids[1].as_str(), ids[2].as_str()]);
+    }
+
+    #[test]
+    fn connections_migration_from_v3_adds_sort_order() {
+        let dir = TempDir::new("conn-migration");
+        {
+            // Seed a v3-era database: connections WITHOUT sort_order (one row)
+            // and user_version = 3, exactly what the previous release wrote.
+            let conn = Connection::open(dir.0.join("navicator.db")).expect("open raw");
+            let cfg_json = serde_json::to_string(&mssql_sql_cfg()).expect("cfg json");
+            conn.execute_batch(&format!(
+                "CREATE TABLE connections (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    engine      TEXT NOT NULL,
+                    host        TEXT,
+                    port        INTEGER,
+                    database    TEXT,
+                    \"user\"      TEXT,
+                    auth_mode   TEXT NOT NULL DEFAULT 'windows',
+                    tls         INTEGER NOT NULL DEFAULT 1,
+                    color       TEXT,
+                    note        TEXT,
+                    config_json TEXT NOT NULL,
+                    created_at  INTEGER NOT NULL,
+                    updated_at  INTEGER NOT NULL
+                 );
+                 INSERT INTO connections
+                    (id, name, engine, host, port, database, \"user\", auth_mode, tls,
+                     config_json, created_at, updated_at)
+                 VALUES ('c1', 'Legacy', 'mssql', 'localhost', 1433, 'master', 'sa',
+                         'sql', 1, '{cfg_json}', 100, 100);
+                 PRAGMA user_version = 3;"
+            ))
+            .expect("seed v3 db");
+        }
+        let storage = Storage::open(&dir.0).expect("open migrated");
+        let list = storage.list_connections().expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "Legacy", "the migrated row survives");
+        let order: i64 = storage
+            .lock()
+            .query_row("SELECT sort_order FROM connections WHERE id = 'c1'", [], |r| r.get(0))
+            .expect("sort_order");
+        assert_eq!(order, 0, "migrated rows default to the automatic order");
+
+        // Dragging now works on the migrated database too.
+        let after = storage.reorder_connections(&["c1".into()]).expect("reorder");
+        assert_eq!(after.len(), 1);
+        let version: i64 = storage
+            .lock()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("pragma");
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]

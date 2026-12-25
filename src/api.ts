@@ -154,6 +154,11 @@ export async function connectionsDelete(id: string): Promise<void> {
   await invoke<void>("connections_delete", { id });
 }
 
+/** GUI fix #40: persist the sidebar drag order; returns the reordered list. */
+export async function connectionsReorder(ids: string[]): Promise<ConnectionSummary[]> {
+  return invoke<ConnectionSummary[]>("connections_reorder", { ids });
+}
+
 export async function connectionsConnect(id: string): Promise<ConnectTest> {
   return invoke<ConnectTest>("connections_connect", { id });
 }
