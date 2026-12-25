@@ -614,3 +614,31 @@ describe("focus restore (audit #82)", () => {
     trigger.remove();
   });
 });
+
+describe("step indicator a11y (audit #84)", () => {
+  const stepLis = (view: ReturnType<typeof mount>) =>
+    [...overlay(view).querySelectorAll<HTMLElement>(".import-steps li")];
+
+  it("marks only the current step with aria-current=step", async () => {
+    const view = mount();
+    const lis = stepLis(view);
+    expect(lis).toHaveLength(3);
+    expect(lis[0]!.getAttribute("aria-current")).toBe("step");
+    expect(lis[1]!.hasAttribute("aria-current")).toBe(false);
+    expect(lis[2]!.hasAttribute("aria-current")).toBe(false);
+
+    await toMapping(view);
+    const lis2 = stepLis(view);
+    expect(lis2[0]!.hasAttribute("aria-current")).toBe(false);
+    expect(lis2[1]!.getAttribute("aria-current")).toBe("step");
+    expect(lis2[2]!.hasAttribute("aria-current")).toBe(false);
+
+    // toRun() restarts from step 1, so advance manually from here.
+    fireEvent.click(btn(view, t.import.next)!);
+    await waitFor(() => expect(btn(view, t.import.run)).not.toBeUndefined());
+    const lis3 = stepLis(view);
+    expect(lis3[0]!.hasAttribute("aria-current")).toBe(false);
+    expect(lis3[1]!.hasAttribute("aria-current")).toBe(false);
+    expect(lis3[2]!.getAttribute("aria-current")).toBe("step");
+  });
+});

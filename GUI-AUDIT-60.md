@@ -47,7 +47,7 @@ delete this file when all 60 are done.
 | 81 | Settings | Settings dialog gets no initial focus on open — every other dialog autoFocuses (Manager name, Palette input, Export first field) | fixed |
 | 82 | A11y | No dialog restores focus to its trigger element on close (no restoreFocus/previouslyFocused anywhere) | fixed |
 | 83 | A11y | Focus trap missing in Settings/ConnectionManager/CommandPalette/About — Tab escapes to background; ExportDialog traps correctly (reference) | fixed |
-| 84 | Import wizard | Step indicator is data-active/data-done only (ImportWizard 344–356) — no aria-current for screen readers | open |
+| 84 | Import wizard | Step indicator is data-active/data-done only (ImportWizard 344–356) — no aria-current for screen readers | fixed |
 | 85 | Manager | No "Duplicate connection" action — manager has new/edit/delete/test only (Navicat parity) | open |
 | 86 | CrudGrid | No Ctrl+A select-all — Ctrl+C copy exists, no select chord | open |
 | 87 | Menu bar | Dropdown type-ahead missing — typing a letter in an open menu does not jump to the matching item | open |

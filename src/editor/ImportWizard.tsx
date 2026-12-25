@@ -355,6 +355,9 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
                 key={label}
                 data-active={i === stepIndex ? "" : undefined}
                 data-done={i < stepIndex ? "" : undefined}
+                // Audit #84: screen readers need the current step announced —
+                // data-* attributes are invisible to the a11y tree.
+                aria-current={i === stepIndex ? "step" : undefined}
               >
                 {label}
               </li>
