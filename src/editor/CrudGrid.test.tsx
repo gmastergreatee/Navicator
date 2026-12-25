@@ -745,6 +745,19 @@ describe("spreadsheet focus model (M4 Stage D3)", () => {
     expect(docState().draftText).toBeNull();
   });
 
+  it("the context menu clamps to the viewport and closes on Escape (audit #68)", async () => {
+    const view = await renderLoaded();
+    fireEvent.contextMenu(gridOf(view), { clientX: 5000, clientY: 5000 });
+    const menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
+    expect(menu).not.toBeNull();
+    // The shared ContextMenu measures + clamps inside the jsdom viewport.
+    expect(parseInt(menu.style.left, 10)).toBeLessThanOrEqual(window.innerWidth);
+    expect(parseInt(menu.style.top, 10)).toBeLessThanOrEqual(window.innerHeight);
+    // Escape closes it from anywhere (shared window-level contract).
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
   it("a printable key is ignored while the long-value modal is open", async () => {
     const view = await renderLoaded([[1, "hello world"]], longMeta());
     fireEvent.click(cellAt(view, 0, 1));

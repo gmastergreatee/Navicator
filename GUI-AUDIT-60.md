@@ -31,7 +31,7 @@ delete this file when all 60 are done.
 | 65 | i18n | ResultsPane export summaries and SnippetsPanel export/import status strings are hardcoded English | fixed |
 | 66 | Settings | Segmented controls (theme variant/density/motion) are role=group with plain buttons — no aria-pressed | fixed |
 | 67 | ResultGrid | Data column headers lack role="columnheader"/aria-sort (only the gutter cell has them) | fixed |
-| 68 | CrudGrid | Context menu bypasses shared ContextMenu — raw left/top, no viewport edge clamp | open |
+| 68 | CrudGrid | Context menu bypasses shared ContextMenu — raw left/top, no viewport edge clamp | fixed |
 | 69 | Tree | No expand-all/collapse-all affordance anywhere | open |
 | 70 | Node inspector | "Open in editor" still missing — comment says M3, M3 shipped | open |
 | 71 | Import wizard | Live progress readout has no aria-live/role=status — silent to screen readers | open |

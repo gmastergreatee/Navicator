@@ -38,6 +38,7 @@ import {
 import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
 import ColResizeHandle from "../components/ColResizeHandle";
+import ContextMenu from "../components/ContextMenu";
 import { Icon } from "../components/icons";
 import { columnLabel } from "../util/columnLabel";
 import { copyText, readText } from "../util/clipboard";
@@ -1293,22 +1294,20 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         </button>
       </div>
       {ctxMenu !== null && (
-        <>
-          {/* Full-screen scrim: any click outside the menu closes it. */}
-          <div className="nv-ctx-backdrop" onClick={() => setCtxMenu(null)} />
-          <div className="nv-ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} role="menu">
-            <button
-              type="button"
-              className="nv-ctx-item"
-              role="menuitemcheckbox"
-              aria-checked={identityAllowed}
-              onClick={onToggleIdentity}
-            >
-              <span className="nv-ctx-check">{identityAllowed ? <Icon name="check" size={12} /> : null}</span>
-              {t.grid.allowIdentityEditing}
-            </button>
-          </div>
-        </>
+        // Audit #68: shared ContextMenu — viewport-edge clamping + Escape
+        // handling, same contract as every other in-app context menu.
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>
+          <button
+            type="button"
+            className="nv-ctx-item"
+            role="menuitemcheckbox"
+            aria-checked={identityAllowed}
+            onClick={onToggleIdentity}
+          >
+            <span className="nv-ctx-check">{identityAllowed ? <Icon name="check" size={12} /> : null}</span>
+            {t.grid.allowIdentityEditing}
+          </button>
+        </ContextMenu>
       )}
       {longText !== null && (
         // Long-value modal editor (Stage D): textarea for long-form columns.
