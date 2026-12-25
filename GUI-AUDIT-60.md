@@ -35,7 +35,7 @@ delete this file when all 60 are done.
 | 69 | Tree | No expand-all/collapse-all affordance anywhere | fixed |
 | 70 | Node inspector | "Open in editor" still missing — comment says M3, M3 shipped | fixed |
 | 71 | Import wizard | Live progress readout has no aria-live/role=status — silent to screen readers | fixed |
-| 72 | Palette | Result list is plain buttons — no role=listbox/option + aria-activedescendant | open |
+| 72 | Palette | Result list is plain buttons — no role=listbox/option + aria-activedescendant | fixed |
 | 73 | Sidebar | Connection reorder is drag-only — no keyboard alternative | fixed |
 | 74 | Dock | Split bar (DockRenderer ~252) is role=separator + aria-orientation but has NO tabIndex/aria-label/keyboard resize — unlike SplitHandle/ColResizeHandle which are fully keyboard-accessible | fixed |
 | 75 | Dock | Floating panel re-dock unreachable: `dockBack` (dockStore 183) exported + tested but never used in UI; the floating panel's "Float panel" button is a no-op | fixed |

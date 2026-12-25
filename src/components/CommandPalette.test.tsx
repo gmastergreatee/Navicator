@@ -291,6 +291,46 @@ describe("keyboard operation", () => {
   });
 });
 
+describe("listbox semantics (audit #72)", () => {
+  it("the results are a listbox of options with groups and one selection", () => {
+    const view = mount();
+    const listbox = view.container.querySelector(".nv-palette-results")!;
+    expect(listbox.getAttribute("role")).toBe("listbox");
+    expect(listbox.getAttribute("aria-label")).toBe(t.palette.resultsList);
+
+    const groups = [...view.container.querySelectorAll(".nv-palette-section")];
+    expect(groups.length).toBeGreaterThan(0);
+    expect(groups.every((g) => g.getAttribute("role") === "group")).toBe(true);
+
+    const options = [...view.container.querySelectorAll<HTMLElement>(".nv-palette-item")];
+    expect(options.length).toBeGreaterThan(1);
+    expect(options.every((o) => o.getAttribute("role") === "option")).toBe(true);
+    expect(options.filter((o) => o.getAttribute("aria-selected") === "true")).toHaveLength(1);
+    // The selected option is the highlighted one.
+    const selected = options.find((o) => o.getAttribute("aria-selected") === "true")!;
+    expect(selected.className).toContain("active");
+  });
+
+  it("aria-activedescendant tracks the highlighted option", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+    expect(input.getAttribute("aria-activedescendant")).toBe("nv-palette-opt-0");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("nv-palette-opt-1");
+    const opt1 = view.container.querySelector("#nv-palette-opt-1")!;
+    expect(opt1.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("an empty result set publishes no activedescendant", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+    fireEvent.change(input, { target: { value: "zzzqx" } });
+    expect(itemButtons(view)).toHaveLength(0);
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+});
+
 describe("fuzzy filtering", () => {
   it("narrows to fuzzy matches only ('paper' selects the Paper theme alone)", () => {
     const view = mount();

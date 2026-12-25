@@ -124,6 +124,8 @@ export const en = {
   },
   palette: {
     title: "Command palette",
+    // Audit #72: accessible name for the results listbox.
+    resultsList: "Results",
     placeholder: "Type a command or search…",
     hint: "↑↓ navigate · Enter run · Esc close",
     recent: "Recent",

@@ -326,16 +326,21 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={onKeyDown}
             placeholder={t.palette.placeholder}
+            // Audit #72: the listbox pattern — the input publishes the active
+            // option so screen readers announce it while typing/navigating.
+            aria-activedescendant={
+              filtered.length > 0 ? `nv-palette-opt-${active}` : undefined
+            }
           />
         </div>
 
-        <div className="nv-palette-results">
+        <div className="nv-palette-results" role="listbox" aria-label={t.palette.resultsList}>
           {filtered.length === 0 && <p className="nv-palette-empty">{t.palette.noResults}</p>}
           {sections.map((section) => {
             const rows = filtered.filter((item) => item.section === section);
             if (rows.length === 0) return null;
             return (
-              <div key={section} className="nv-palette-section">
+              <div key={section} className="nv-palette-section" role="group" aria-label={t.palette[section]}>
                 <div className="nv-palette-section-title">{t.palette[section]}</div>
                 {rows.map((item) => {
                   const index = filtered.indexOf(item);
@@ -343,6 +348,10 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
                     <button
                       key={item.key}
                       data-palette-index={index}
+                      // Audit #72: real listbox options with selection state.
+                      role="option"
+                      id={`nv-palette-opt-${index}`}
+                      aria-selected={index === active}
                       className={index === active ? "nv-palette-item active" : "nv-palette-item"}
                       style={{ "--i": index } as CSSProperties}
                       onClick={() => runItem(item)}
