@@ -172,11 +172,39 @@ describe("SnippetsPanel", () => {
     expect(calls("snippet_delete")).toHaveLength(0);
     expect(screen.queryByText("Snippet s1")).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText(t.snippets.delete));
+    // Audit #115: the armed row's accessible name flips to the confirm text.
+    expect(screen.getByLabelText(t.snippets.confirmDelete)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(t.snippets.confirmDelete));
 
     await waitFor(() => expect(screen.queryByText("Snippet s1")).toBeNull());
     expect(calls("snippet_delete")).toEqual([{ id: "s1" }]);
     expect(screen.getByRole("button", { name: t.snippets.save })).toBeTruthy(); // back to create mode
+  });
+
+  // Audit #115: aria-label tracks the armed state per row; arming another
+  // row returns the first to the plain delete label.
+  it("arming one row flips only that row's delete label back when another arms", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "snippets_list" ? [makeSnippet("s1"), makeSnippet("s2")] : undefined,
+    );
+    render(<SnippetsPanel />);
+    await screen.findByText("Snippet s1");
+    const delButtons = () => screen.getAllByLabelText(t.snippets.delete);
+    expect(delButtons()).toHaveLength(2);
+
+    // Arm the second row (index 1): its label flips, the first stays plain.
+    fireEvent.click(delButtons()[1]);
+    const confirmBtn = screen.getByLabelText(t.snippets.confirmDelete);
+    expect(confirmBtn.closest("li")?.textContent).toContain("Snippet s2");
+    expect(screen.getAllByLabelText(t.snippets.delete)).toHaveLength(1);
+
+    // Arm the first row: the second returns to the plain label.
+    fireEvent.click(delButtons()[0]);
+    expect(screen.getAllByLabelText(t.snippets.confirmDelete)).toHaveLength(1);
+    expect(screen.getAllByLabelText(t.snippets.delete)).toHaveLength(1);
+    expect(
+      screen.getByLabelText(t.snippets.confirmDelete).closest("li")?.textContent,
+    ).toContain("Snippet s1");
   });
 
   it("insert is disabled without an editor, applies SQL at cursor with one", async () => {

@@ -229,7 +229,11 @@ export default function SnippetsPanel() {
               type="button"
               className={confirmDeleteId === s.id ? "nv-icon-btn danger armed" : "nv-icon-btn"}
               title={confirmDeleteId === s.id ? t.snippets.confirmDelete : t.snippets.delete}
-              aria-label={t.snippets.delete}
+              // Audit #115: the accessible name must follow the armed state —
+              // screen-reader users need "Delete?" announced on the armed row.
+              aria-label={
+                confirmDeleteId === s.id ? t.snippets.confirmDelete : t.snippets.delete
+              }
               onClick={() => onDeleteClick(s.id)}
             >
               ✕

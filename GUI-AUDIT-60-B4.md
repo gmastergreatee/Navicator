@@ -25,7 +25,7 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 112 | Grid dirty state | Adding a row (`.nv-grid-row.insert`) does not mark the grid tab dirty â€” no unsaved dot, unlike code tabs | live: tabDot=false with insert pending **FIXED** |
 | 113 | Menu mnemonics | Alt+<letter> never opens the matching top menu (no altKey handler); native expectation is Alt+F opens File | live: Alt+F â†’ menuOpen=false **FIXED** |
 | 114 | Small window | Inspector column cut off at 460Ã—330 window | live screenshot **FIXED** |
-| 115 | Snippets | Delete button aria-label stays "Delete snippet" when armed (never becomes "Confirm delete") | SnippetsPanel.tsx:228 |
+| 115 | Snippets | Delete button aria-label stays "Delete snippet" when armed (never becomes "Confirm delete") | SnippetsPanel.tsx:228 **FIXED** |
 | 116 | ConnectionManager | `deleteConnection` promise without catch (line 541) â€” failure silently lost | code audit |
 | 117 | MenuBar | confirm-open IIFE without catch (164â€“167) | code audit |
 | 118 | SqlEditor | Monaco dynamic import: no catch, no loading state (85â€“142) | code audit |
