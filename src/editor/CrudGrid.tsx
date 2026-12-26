@@ -316,6 +316,15 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
+  // Audit #136: a keyboard-driven editor close unmounts the overlay and drops
+  // focus to BODY — arrows/typing go dead until the next click. Every such
+  // close returns focus to the grid container (spreadsheet convention).
+  // Blur-driven commits deliberately do NOT call this: the user clicked
+  // somewhere else and that element keeps focus.
+  const refocusGrid = useCallback((): void => {
+    scrollRef.current?.focus({ preventScroll: true });
+  }, []);
+
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
   useEffect(() => {
     void openDoc(connectionId, nodeId);
@@ -459,29 +468,35 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     const col = fresh.meta.columns[sel.colIndex];
     if (col === undefined || !columnEditable(fresh.meta, sel.colIndex, identityAllowed)) {
       setDocUiState(connectionId, nodeId, { draftText: null });
+      refocusGrid(); // audit #136
       return;
     }
     applyEdit(sel.rowToken, sel.colIndex, null);
     setDocUiState(connectionId, nodeId, { draftText: null });
-  }, [connectionId, nodeId, identityAllowed, applyEdit]);
+    refocusGrid(); // audit #136 — the NULL button click closes the overlay
+  }, [connectionId, nodeId, identityAllowed, applyEdit, refocusGrid]);
 
   /** Commit/cancel the long-value modal editor. Empty text on a nullable
-   *  column follows the same empty→NULL convention as the inline editors. */
+   *  column follows the same empty→NULL convention as the inline editors.
+   *  Audit #136: closing the modal returns focus to the grid container. */
   const commitLongText = useCallback((): void => {
     if (longText === null) return;
     const fresh = docAt(docKey(connectionId, nodeId));
     const col = fresh?.meta?.columns[longText.colIndex];
     if (fresh === undefined || fresh.meta === null || col === undefined) {
       setLongText(null);
+      refocusGrid();
       return;
     }
     applyEdit(longText.rowToken, longText.colIndex, commitValue(longText.text, col));
     setLongText(null);
-  }, [longText, connectionId, nodeId, applyEdit]);
+    refocusGrid();
+  }, [longText, connectionId, nodeId, applyEdit, refocusGrid]);
 
   const cancelLongText = useCallback((): void => {
     setLongText(null);
-  }, []);
+    refocusGrid();
+  }, [refocusGrid]);
 
   /** Cancel the draft (Escape). The subsequent blur sees a null draft and no-ops. */
   const cancelDraft = useCallback((): void => {
@@ -508,14 +523,22 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   }, []);
 
   /** Commit the checked changes (Stage E). The dialog closes; committed
-   *  changes leave the buffer, unchecked ones stay for the next save. */
+   *  changes leave the buffer, unchecked ones stay for the next save.
+   *  Audit #136: the dialog close returns focus to the grid container. */
   const onReviewCommit = useCallback(
     (checked: GridChange[]): void => {
       setReview(null);
+      refocusGrid();
       void saveChanges(connectionId, nodeId, checked, false);
     },
-    [connectionId, nodeId],
+    [connectionId, nodeId, refocusGrid],
   );
+
+  /** Close the review dialog without committing (Cancel / scrim click). */
+  const closeReview = useCallback((): void => {
+    setReview(null);
+    refocusGrid(); // audit #136
+  }, [refocusGrid]);
 
   /** Conflict follow-ups (Stage E): re-send the full buffer — Retry as-is,
    *  Force with key-only WHERE conditions (overwrites conflicting rows). */
@@ -974,9 +997,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         if (ev.key === "Enter") {
           ev.preventDefault();
           commitDraft();
+          refocusGrid(); // audit #136 — keep the spreadsheet flow alive
         } else if (ev.key === "Escape") {
           ev.preventDefault();
           cancelDraft();
+          refocusGrid(); // audit #136
         }
       }}
       onBlur={() => commitDraft()}
@@ -995,12 +1020,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       onChange={(ev) => {
         applyEdit(token, ci, ev.target.checked);
         setDocUiState(connectionId, nodeId, { draftText: null });
+        refocusGrid(); // audit #136 — the toggle closes the overlay
       }}
       onKeyDown={(ev) => {
         ev.stopPropagation();
         if (ev.key === "Escape") {
           ev.preventDefault();
           cancelDraft();
+          refocusGrid(); // audit #136
         }
       }}
       onBlur={() => setDocUiState(connectionId, nodeId, { draftText: null })}
@@ -1023,6 +1050,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
           applyEdit(token, ci, v);
           setDocUiState(connectionId, nodeId, { draftText: null });
+          refocusGrid(); // audit #136 — the complete date closes the overlay
         }
       }}
       onKeyDown={(ev) => {
@@ -1030,9 +1058,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         if (ev.key === "Enter") {
           ev.preventDefault();
           commitDraft();
+          refocusGrid(); // audit #136 — keep the spreadsheet flow alive
         } else if (ev.key === "Escape") {
           ev.preventDefault();
           cancelDraft();
+          refocusGrid(); // audit #136
         }
       }}
       onBlur={() => commitDraft()}
@@ -1455,7 +1485,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           const opLabel = (op: GridChange["op"]): string =>
             op === "update" ? t.grid.reviewUpdate : op === "insert" ? t.grid.reviewInsert : t.grid.reviewDelete;
           return (
-            <div className="nv-overlay nv-modal-overlay" onClick={() => setReview(null)}>
+            <div className="nv-overlay nv-modal-overlay" onClick={closeReview}>
               <div
                 className="nv-modal-card nv-review-card"
                 role="dialog"
@@ -1514,7 +1544,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                   <span className="nv-review-selected">
                     {t.grid.reviewSelected.replace("{a}", String(checked.length)).replace("{b}", String(changes.length))}
                   </span>
-                  <button type="button" className="nv-btn" onClick={() => setReview(null)}>
+                  <button type="button" className="nv-btn" onClick={closeReview}>
                     {t.editor.cancel}
                   </button>
                   <button

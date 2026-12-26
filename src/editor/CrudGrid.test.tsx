@@ -2185,3 +2185,113 @@ describe("column resize handles (I-1)", () => {
     expect(document.activeElement).toBe(view.container.querySelector(".nv-result-grid"));
   });
 });
+
+// Audit #136: Enter/F2/Escape closed the inline editors and dropped focus to
+// BODY — arrows and typing went dead until the next click. Every keyboard-driven
+// editor close must hand focus back to the grid container.
+describe("editor close refocus (audit #136)", () => {
+  function gridOf(view: ReturnType<typeof render>): HTMLElement {
+    return view.container.querySelector(".nv-result-grid") as HTMLElement;
+  }
+
+  /** Select a cell and seed an inline draft with "x" (type-to-edit). */
+  function seedDraft(view: ReturnType<typeof render>): void {
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+  }
+
+  it("Enter commit returns focus to the grid container", async () => {
+    const view = await renderLoaded();
+    seedDraft(view);
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().draftText).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("Escape cancel returns focus to the grid container", async () => {
+    const view = await renderLoaded();
+    seedDraft(view);
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(docState().draftText).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("blur-driven commit does NOT steal focus back (the click target keeps it)", async () => {
+    const view = await renderLoaded();
+    seedDraft(view);
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    fireEvent.blur(input); // committing via blur must respect the new focus
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: ["x"] });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it("bit toggle commit returns focus to the grid container", async () => {
+    const view = await renderLoaded(
+      [[1, true]],
+      meta({ columns: [column("id", { identity: true }), column("flag", { type_tag: "bit" })] }),
+    );
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const box = view.container.querySelector(".nv-grid-bit-input") as HTMLInputElement;
+    expect(box.type).toBe("checkbox");
+    // React normalizes checkbox onChange to the click event — a real toggle
+    // click is how a user commits (and how the existing bit tests toggle).
+    fireEvent.click(box);
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("long-text modal Save returns focus to the grid container", async () => {
+    const view = await renderLoaded(
+      [[1, "hello"]],
+      meta({ columns: [column("id", { identity: true }), column("doc", { type_tag: "text" })] }),
+    );
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    fireEvent.click(buttonsByLabel(view, t.grid.save)[buttonsByLabel(view, t.grid.save).length - 1]);
+    expect(view.container.querySelector(".nv-grid-text-card")).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("long-text modal Escape returns focus to the grid container", async () => {
+    const view = await renderLoaded(
+      [[1, "hello"]],
+      meta({ columns: [column("id", { identity: true }), column("doc", { type_tag: "text" })] }),
+    );
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const area = view.container.querySelector(".nv-grid-text-area") as HTMLTextAreaElement;
+    fireEvent.keyDown(area, { key: "Escape" });
+    expect(view.container.querySelector(".nv-grid-text-card")).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("review dialog Cancel returns focus to the grid container", async () => {
+    const view = await renderLoaded();
+    seedDraft(view);
+    fireEvent.keyDown(view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement, { key: "Enter" });
+    fireEvent.click(buttonsByLabel(view, t.grid.save)[0]); // open the review dialog
+    expect(view.container.querySelector(".nv-review-card")).not.toBeNull();
+    fireEvent.click(buttonsByLabel(view, t.editor.cancel)[0]);
+    expect(view.container.querySelector(".nv-review-card")).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+
+  it("review dialog commit returns focus to the grid container", async () => {
+    const view = await renderLoaded();
+    seedDraft(view);
+    fireEvent.keyDown(view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement, { key: "Enter" });
+    fireEvent.click(buttonsByLabel(view, t.grid.save)[0]);
+    // The review dialog's primary button carries a count-aware label; pick it
+    // from inside the review card.
+    const reviewSave = Array.from(view.container.querySelectorAll(".nv-review-foot button")).find(
+      (b) => b.textContent === t.grid.reviewSaveOne,
+    ) as HTMLButtonElement;
+    expect(reviewSave).toBeDefined();
+    fireEvent.click(reviewSave);
+    expect(view.container.querySelector(".nv-review-card")).toBeNull();
+    expect(document.activeElement).toBe(gridOf(view));
+  });
+});
