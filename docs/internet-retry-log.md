@@ -134,3 +134,16 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
   (`999c3fe..f8ebc24`) to `Github master`; queue verified empty (0 ahead).
   Watcher automation removed.
 
+
+## 2026-12-26T18:27Z - websearch unavailable (PENDING)
+
+- websearch tool returned tool.execution error (no results) while identifying the Windows
+  file-dialog 'Path does not exist' message source during batch-4 GUI probe.
+- Retried later; no impact on app code (message is OS-level, not app strings).
+
+
+## 2026-12-26T19:05Z - docs.rs fetch failed (PENDING)
+
+- webfetch of https://docs.rs/tiberius/latest/tiberius/enum.Error.html failed (tool.error unknown)
+  while confirming the tiberius Error Display format for audit #151. No impact: the fix
+  parses the SQL Server 515 text with an engine-agnostic regex and tests cover it.
