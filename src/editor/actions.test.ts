@@ -19,11 +19,25 @@ vi.mock("./runs", () => ({ runScript: (...a: unknown[]) => runScriptMock(...a) }
 
 const saveNowMock = vi.hoisted(() => vi.fn());
 const closeTabMock = vi.hoisted(() => vi.fn());
-const workspaceTabs = vi.hoisted(() => ({ current: {} as Record<string, { dirty: boolean }> }));
+const saveDocMock = vi.hoisted(() => vi.fn());
+vi.mock("./gridStore", () => ({ saveDoc: (...a: unknown[]) => saveDocMock(...a) }));
+
+interface FakeTab {
+  id: string;
+  kind: "editor" | "grid";
+  dirty: boolean;
+  connectionId: string;
+  nodeId: string;
+}
+const workspaceTabs = vi.hoisted(() => ({ current: {} as Record<string, FakeTab> }));
+const workspaceActive = vi.hoisted(() => ({ current: {} as Record<string, string | null> }));
 vi.mock("./workspace", () => ({
   saveNow: (...a: unknown[]) => saveNowMock(...a),
   closeTab: (...a: unknown[]) => closeTabMock(...a),
-  workspace: { getState: () => ({ tabs: workspaceTabs.current }) },
+  isGridTab: (t: { kind?: string }) => t.kind === "grid",
+  workspace: {
+    getState: () => ({ tabs: workspaceTabs.current, activeByConnection: workspaceActive.current }),
+  },
 }));
 
 const editMocks = vi.hoisted(() => ({
@@ -177,6 +191,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetActiveEditor();
   resetStore();
+  workspaceTabs.current = {};
+  workspaceActive.current = {};
 });
 
 describe("empty registry — every action is a silent no-op", () => {
@@ -331,6 +347,10 @@ describe("runAll", () => {
 
 describe("saveActiveTab / closeActiveTab", () => {
   it("target the registered tab id", () => {
+    workspaceTabs.current = {
+      t7: { id: "t7", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
+    };
+    workspaceActive.current = { c1: "t7" };
     setActiveEditor(fakeInstance({ model: null }), "c1", "t7");
 
     saveActiveTab();
@@ -342,8 +362,38 @@ describe("saveActiveTab / closeActiveTab", () => {
     expect(closeTabMock.mock.calls[0]).toEqual(["t7"]);
   });
 
+  it("the registry wins over the workspace fallback even when they disagree", () => {
+    workspaceTabs.current = {
+      t7: { id: "t7", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
+      g1: { id: "g1", kind: "grid", dirty: false, connectionId: "c1", nodeId: "n1" },
+    };
+    workspaceActive.current = { c1: "g1" };
+    setActiveEditor(fakeInstance({ model: null }), "c1", "t7");
+
+    closeActiveTab();
+
+    expect(closeTabMock).toHaveBeenCalledTimes(1);
+    expect(closeTabMock.mock.calls[0]).toEqual(["t7"]);
+  });
+
+  it("a registry entry with no workspace tab falls back to the workspace", () => {
+    workspaceTabs.current = {
+      g1: { id: "g1", kind: "grid", dirty: false, connectionId: "c1", nodeId: "n1" },
+    };
+    workspaceActive.current = { c1: "g1" };
+    setActiveEditor(fakeInstance({ model: null }), "c1", "ghost");
+
+    closeActiveTab();
+
+    expect(closeTabMock).toHaveBeenCalledTimes(1);
+    expect(closeTabMock.mock.calls[0]).toEqual(["g1"]);
+  });
+
   it("a dirty tab asks the workspace (event) instead of closing", () => {
-    workspaceTabs.current = { t8: { dirty: true } };
+    workspaceTabs.current = {
+      t8: { id: "t8", kind: "editor", dirty: true, connectionId: "c1", nodeId: "" },
+    };
+    workspaceActive.current = { c1: "t8" };
     setActiveEditor(fakeInstance({ model: null }), "c1", "t8");
     const seen: Array<{ detail?: unknown }> = [];
     vi.stubGlobal("window", {
@@ -359,10 +409,94 @@ describe("saveActiveTab / closeActiveTab", () => {
     } finally {
       vi.unstubAllGlobals();
       workspaceTabs.current = {};
+      workspaceActive.current = {};
     }
     expect(closeTabMock).not.toHaveBeenCalled();
     expect(seen).toHaveLength(1);
     expect(seen[0].detail).toEqual({ tabId: "t8" });
+  });
+});
+
+describe("grid-tab fallback — no Monaco instance mounted (audit #104/#148/#152)", () => {
+  /** The registry only holds Monaco instances, so a grid tab must resolve
+   *  through workspace.activeByConnection or Ctrl+W/Ctrl+S stay dead on it. */
+  const gridTab = (id: string, conn: string, node: string): FakeTab => ({
+    id,
+    kind: "grid",
+    dirty: false,
+    connectionId: conn,
+    nodeId: node,
+  });
+
+  it("closeActiveTab closes the active grid tab with an empty registry", () => {
+    workspaceTabs.current = { g1: gridTab("g1", "c1", "n1") };
+    workspaceActive.current = { c1: "g1" };
+
+    closeActiveTab();
+
+    expect(closeTabMock).toHaveBeenCalledTimes(1);
+    expect(closeTabMock.mock.calls[0]).toEqual(["g1"]);
+    expect(saveDocMock).not.toHaveBeenCalled();
+  });
+
+  it("saveActiveTab commits the grid buffer through saveDoc, never saveNow", () => {
+    workspaceTabs.current = { g1: gridTab("g1", "c1", "n1") };
+    workspaceActive.current = { c1: "g1" };
+
+    saveActiveTab();
+
+    expect(saveDocMock).toHaveBeenCalledTimes(1);
+    expect(saveDocMock.mock.calls[0]).toEqual(["c1", "n1", false]);
+    expect(saveNowMock).not.toHaveBeenCalled();
+    expect(closeTabMock).not.toHaveBeenCalled();
+  });
+
+  it("an editor tab reached through the fallback keeps the Monaco save path", () => {
+    workspaceTabs.current = {
+      e1: { id: "e1", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
+    };
+    workspaceActive.current = { c1: "e1" };
+
+    saveActiveTab();
+    closeActiveTab();
+
+    expect(saveNowMock).toHaveBeenCalledWith("e1");
+    expect(closeTabMock).toHaveBeenCalledWith("e1");
+    expect(saveDocMock).not.toHaveBeenCalled();
+  });
+
+  it("the selected connection wins over another connection's active tab", () => {
+    workspaceTabs.current = {
+      a1: gridTab("a1", "cA", "nA"),
+      b1: gridTab("b1", "cB", "nB"),
+    };
+    workspaceActive.current = { cA: "a1", cB: "b1" };
+
+    store.set({ selectedConnectionId: "cB" });
+    closeActiveTab();
+    expect(closeTabMock.mock.calls[0]).toEqual(["b1"]);
+
+    store.set({ selectedConnectionId: "cA" });
+    closeActiveTab();
+    expect(closeTabMock.mock.calls[1]).toEqual(["a1"]);
+  });
+
+  it("still a silent no-op with an empty registry AND empty workspace", () => {
+    expect(() => saveActiveTab()).not.toThrow();
+    expect(() => closeActiveTab()).not.toThrow();
+    expect(saveNowMock).not.toHaveBeenCalled();
+    expect(closeTabMock).not.toHaveBeenCalled();
+    expect(saveDocMock).not.toHaveBeenCalled();
+  });
+
+  it("a selected connection with no active tab falls through to any active tab", () => {
+    workspaceTabs.current = { a1: gridTab("a1", "cA", "nA") };
+    workspaceActive.current = { c1: null, cA: "a1" };
+
+    saveActiveTab();
+
+    expect(saveDocMock).toHaveBeenCalledTimes(1);
+    expect(saveDocMock.mock.calls[0]).toEqual(["cA", "nA", false]);
   });
 });
 

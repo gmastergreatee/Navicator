@@ -22,8 +22,10 @@ import {
   undoEdit,
 } from "./editCommands";
 import { formatInstance } from "./formatScope";
+import { saveDoc } from "./gridStore";
 import { runScript } from "./runs";
-import { closeTab, saveNow, workspace } from "./workspace";
+import { closeTab, isGridTab, saveNow, workspace } from "./workspace";
+import type { EditorTabState } from "./workspace";
 
 /** Database context for a connection (null = server default). */
 function databaseFor(connectionId: string): string | null {
@@ -90,27 +92,64 @@ export function runAll(): void {
   void runScript(active.connectionId, model.getValue(), databaseFor(active.connectionId));
 }
 
-/** Save the active tab now (Ctrl+S). */
-export function saveActiveTab(): void {
+/**
+ * Audit #104/#148/#152: the Monaco registry only holds SQL-editor tabs — on a
+ * grid tab `getActiveEditor()` is null and every registry-gated action was a
+ * silent no-op (Ctrl+W closed nothing, Ctrl+S saved nothing, the whole Edit
+ * menu rendered disabled). This resolver keeps the registry as the primary
+ * source (it carries the live instance) and falls back to the workspace's
+ * per-connection active tab, preferring the app's selected connection so
+ * multi-connection setups resolve the tab the user is actually looking at.
+ */
+function resolveActiveTab(): EditorTabState | null {
   const active = getActiveEditor();
-  if (active === null) return;
-  void saveNow(active.tabId);
+  if (active !== null) {
+    const tab = workspace.getState().tabs[active.tabId];
+    if (tab !== undefined) return tab;
+  }
+  const state = workspace.getState();
+  const selected = store.getState().selectedConnectionId;
+  if (selected !== null) {
+    const selId = state.activeByConnection?.[selected];
+    if (selId !== null && selId !== undefined) {
+      const tab = state.tabs[selId];
+      if (tab !== undefined) return tab;
+    }
+  }
+  for (const activeId of Object.values(state.activeByConnection ?? {})) {
+    if (activeId === null || activeId === undefined) continue;
+    const tab = state.tabs[activeId];
+    if (tab !== undefined) return tab;
+  }
+  return null;
+}
+
+/** Save the active tab now (Ctrl+S). Grid tabs have no Monaco document —
+ *  their pending edit buffer commits through gridStore.saveDoc instead. */
+export function saveActiveTab(): void {
+  const tab = resolveActiveTab();
+  if (tab === null) return;
+  if (isGridTab(tab)) {
+    void saveDoc(tab.connectionId, tab.nodeId, false);
+    return;
+  }
+  void saveNow(tab.id);
 }
 
 /** Close the active tab (Ctrl+W). A DIRTY tab asks first: the workspace
  *  listens for `nv-editor-close-request` and shows its inline confirm —
- *  callers outside the workspace (palette) get the same guard for free. */
+ *  callers outside the workspace (palette) get the same guard for free.
+ *  Grid tabs are ephemeral and never dirty, so they close directly. */
 export function closeActiveTab(): void {
-  const active = getActiveEditor();
-  if (active === null) return;
-  const tab = workspace.getState().tabs[active.tabId];
-  if (tab !== undefined && tab.dirty) {
+  const tab = resolveActiveTab();
+  if (tab === null) return;
+  if (tab.dirty) {
     window.dispatchEvent(
-      new CustomEvent("nv-editor-close-request", { detail: { tabId: active.tabId } }),
+      new CustomEvent("nv-editor-close-request", { detail: { tabId: tab.id } }),
     );
     return;
   }
-  void closeTab(active.tabId);
+  void closeTab(tab.id);
 }
 
 /** Format the current selection (menu/palette only — no shortcut by design). */
