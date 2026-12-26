@@ -124,6 +124,9 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const [fullLoading, setFullLoading] = useState(false);
   // Fix #38: keyboard cell selection (row/col are display-space indices).
   const [sel, setSel] = useState<{ row: number; col: number } | null>(null);
+  // Audit #121: bumping this re-runs the load effect — the Retry button on
+  // the error branch (CrudGrid parity).
+  const [reloadNonce, setReloadNonce] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const inflight = useRef<Set<number>>(new Set());
@@ -159,7 +162,7 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [resultId]);
+  }, [resultId, reloadNonce]);
 
   // Fix #23: View ▸ Filter Grid Rows / palette "Filter Grid…" opens the
   // overlay and focuses it (same nv-grid-filter event the CRUD grid uses).
@@ -325,13 +328,28 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
 
   /** Fix #20: copy every row of the result set as CSV (fetches all pages).
    *  Audit #57: the clipboard copy now leads with the column-name header —
-   *  matching the Export dialog's default (header row on), RFC4180-escaped. */
+   *  matching the Export dialog's default (header row on), RFC4180-escaped.
+   *  Audit #120: the copyText result is no longer discarded — a success
+   *  flashes "Copied" in the footer's aria-live region (StatusBar pattern),
+   *  a failure leaves the footer untouched (the copy simply didn't happen). */
+  const [copiedFlash, setCopiedFlash] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
   const copyAllRows = useCallback(async (): Promise<void> => {
     const c = cacheRef.current;
     if (c === null) return;
     const all = await fetchAllRows(resultId, c.totalRows);
     const header = c.columns.map((col) => csvField(col.name)).join(",");
-    void copyText([header, ...all.map((r) => rowToCsv(r))].join("\n"));
+    const ok = await copyText([header, ...all.map((r) => rowToCsv(r))].join("\n"));
+    if (!ok) return;
+    setCopiedFlash(true);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedFlash(false), 1500);
   }, [resultId]);
 
   /** Fix #23: in-memory filtered rows (null when no filter is active). */
@@ -443,7 +461,20 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   );
 
   if (loadError !== null) {
-    return <div className="nv-grid-error">{loadError}</div>;
+    // Audit #121: a load failure gets a Retry (CrudGrid parity) — the bump
+    // re-runs the load effect, which clears the error and refetches page 0.
+    return (
+      <div className="nv-grid-error">
+        <Icon name="alert" size={12} /> {loadError}{" "}
+        <button
+          type="button"
+          className="nv-btn sm"
+          onClick={() => setReloadNonce((n) => n + 1)}
+        >
+          {t.grid.retry}
+        </button>
+      </div>
+    );
   }
   if (cache === null) {
     return <div className="nv-grid-note">{t.editor.loadingResults}</div>;
@@ -583,11 +614,13 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
           one). While filtering: match count of the total. While the full-row
           load for filtering is in flight: the loading note. */}
       <div className="nv-grid-footer" role="status" aria-live="polite">
-        {filtering && fullLoading
-          ? t.editor.filterLoading
-          : filtering && displayRows !== null
-            ? t.editor.filterMatchCount(displayRows.length, cache.totalRows)
-            : t.editor.rowCount(cache.totalRows)}
+        {copiedFlash
+          ? t.status.copied
+          : filtering && fullLoading
+            ? t.editor.filterLoading
+            : filtering && displayRows !== null
+              ? t.editor.filterMatchCount(displayRows.length, cache.totalRows)
+              : t.editor.rowCount(cache.totalRows)}
       </div>
       {ctxMenu !== null && (
         // Fix #20/#22: shared clamped menu shell + copy-all-rows entry.

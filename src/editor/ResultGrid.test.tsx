@@ -201,6 +201,35 @@ describe("ResultGrid rendering", () => {
     expect(view.container.textContent).toContain("result not found (evicted)");
   });
 
+  it("audit #121: load error offers a Retry that refetches and recovers", async () => {
+    queryPageMock
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-error")).not.toBeNull());
+    const btn = [...view.container.querySelectorAll<HTMLButtonElement>(".nv-grid-error button")]
+      .find((b) => b.textContent === t.grid.retry);
+    expect(btn).toBeTruthy();
+    fireEvent.click(btn!);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(1),
+    );
+    expect(view.container.querySelector(".nv-grid-error")).toBeNull();
+    // Two attempts: the failed one plus the retry's refetch of page 0.
+    expect(queryPageMock).toHaveBeenCalledTimes(2);
+    expect(queryPageMock).toHaveBeenLastCalledWith("r1", 0, PAGE_SIZE);
+  });
+
+  it("audit #121: a retry that fails again re-surfaces the error", async () => {
+    queryPageMock.mockRejectedValue(new Error("still down"));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-error")).not.toBeNull());
+    fireEvent.click(view.container.querySelector(".nv-grid-error button")!);
+    await waitFor(() => expect(queryPageMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-error")).not.toBeNull());
+    expect(view.container.textContent).toContain("still down");
+  });
+
   it("shows a no-rows note for empty result sets", async () => {
     queryPageMock.mockResolvedValue(page([], 0));
     const view = render(<ResultGrid resultId="r1" />);
@@ -428,6 +457,40 @@ describe("row context menu (I-3)", () => {
       expect(copyTextMock).toHaveBeenCalledWith(`id,name\n1,O'Brien\n2,"x,y"`),
     );
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("audit #120: a successful copy-all flashes Copied in the footer", async () => {
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(t.status.copied),
+    );
+  });
+
+  it("audit #120: a failed copy leaves the footer on the row count", async () => {
+    copyTextMock.mockResolvedValueOnce(false);
+    const view = await loadedView();
+    fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalled());
+    await flush();
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(
+      t.editor.rowCount(2),
+    );
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).not.toBe(t.status.copied);
+  });
+
+  it("audit #120: repeated successful copies keep re-flashing the footer", async () => {
+    const view = await loadedView();
+    for (let i = 0; i < 2; i++) {
+      fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
+      fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    }
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(t.status.copied),
+    );
   });
 
   it("audit #57: header names with commas/quotes are RFC4180-escaped", async () => {
