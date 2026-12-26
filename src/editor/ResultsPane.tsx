@@ -52,6 +52,9 @@ export default function ResultsPane({
   const tabs = resultTabsFor(st.outcomes);
   const [active, setActive] = useState<string>("messages");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // Audit #122: true while runExport is in flight — the toolbar export
+  // buttons disable so a double-click can't queue two exports.
+  const [exporting, setExporting] = useState(false);
   // Non-null while the export options dialog is open: which result ids to
   // export (one = single-set export, many = export all) + the save dialog's
   // suggested file name.
@@ -82,38 +85,43 @@ export default function ResultsPane({
     defaultName: string,
   ): Promise<void> => {
     setExportStatus(null);
-    let path: string | null;
+    setExporting(true);
     try {
-      path = await save({ defaultPath: defaultName });
-    } catch (e) {
-      setExportStatus(errText(e));
-      return;
-    }
-    if (path === null) return; // dialog cancelled
-
-    const targets =
-      queue.length === 1
-        ? queue.map((resultId) => ({ resultId, path }))
-        : queue.map((resultId, i) => ({ resultId, path: `${dirOf(path)}result-${i + 1}.csv` }));
-
-    let rows = 0;
-    try {
-      for (const { resultId, path: p } of targets) {
-        rows += await resultExportCsv(resultId, p, opts);
+      let path: string | null;
+      try {
+        path = await save({ defaultPath: defaultName });
+      } catch (e) {
+        setExportStatus(errText(e));
+        return;
       }
-    } catch (e) {
-      setExportStatus(errText(e));
-      return;
+      if (path === null) return; // dialog cancelled
+
+      const targets =
+        queue.length === 1
+          ? queue.map((resultId) => ({ resultId, path }))
+          : queue.map((resultId, i) => ({ resultId, path: `${dirOf(path)}result-${i + 1}.csv` }));
+
+      let rows = 0;
+      try {
+        for (const { resultId, path: p } of targets) {
+          rows += await resultExportCsv(resultId, p, opts);
+        }
+      } catch (e) {
+        setExportStatus(errText(e));
+        return;
+      }
+      setExportStatus(
+        // Fix #2 pluralization; audit #65 wording through the catalog.
+        targets.length === 1
+          ? t.editor.exportedRows(pluralCount(rows, "row"))
+          : t.editor.exportAllDone(
+              pluralCount(targets.length, "result set"),
+              pluralCount(rows, "row"),
+            ),
+      );
+    } finally {
+      setExporting(false);
     }
-    setExportStatus(
-      // Fix #2 pluralization; audit #65 wording through the catalog.
-      targets.length === 1
-        ? t.editor.exportedRows(pluralCount(rows, "row"))
-        : t.editor.exportAllDone(
-            pluralCount(targets.length, "result set"),
-            pluralCount(rows, "row"),
-          ),
-    );
   };
 
   const messages = buildMessages(st.outcomes);
@@ -211,6 +219,7 @@ export default function ResultsPane({
                   <button
                     type="button"
                     className="nv-export-btn"
+                    disabled={exporting}
                     onClick={() =>
                       setExportQueue({
                         resultIds: [tab.resultId],
@@ -224,6 +233,7 @@ export default function ResultsPane({
                     <button
                       type="button"
                       className="nv-export-btn"
+                      disabled={exporting}
                       onClick={() =>
                         setExportQueue({
                           resultIds: tabs.map((x) => x.resultId),

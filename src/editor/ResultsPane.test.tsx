@@ -461,6 +461,56 @@ describe("CSV export", () => {
     const multi = await mountWithResults(2);
     expect(multi.container.querySelectorAll(".nv-export-btn")).toHaveLength(2);
   });
+
+  const exportBtns = (view: ReturnType<typeof render>): HTMLButtonElement[] =>
+    [...view.container.querySelectorAll<HTMLButtonElement>(".nv-export-btn")];
+
+  it("audit #122: export buttons disable in flight and re-enable on success", async () => {
+    let releaseSave: ((p: string) => void) | null = null;
+    saveMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseSave = resolve;
+        }),
+    );
+    resultExportCsvMock.mockResolvedValue(3);
+    const view = await mountWithResults(2);
+
+    await confirmExport(view, true);
+    await waitFor(() => expect(saveMock).toHaveBeenCalled());
+    // Both buttons are dead while the export command is pending.
+    expect(exportBtns(view)).toHaveLength(2);
+    expect(exportBtns(view).every((b) => b.disabled)).toBe(true);
+
+    act(() => releaseSave?.("C:\\out\\result-1.csv"));
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")).not.toBeNull(),
+    );
+    expect(exportBtns(view).every((b) => !b.disabled)).toBe(true);
+  });
+
+  it("audit #122: a cancelled save dialog re-enables the buttons", async () => {
+    saveMock.mockResolvedValue(null);
+    const view = await mountWithResults(1);
+
+    await confirmExport(view);
+    await waitFor(() => expect(saveMock).toHaveBeenCalled());
+    await flush();
+    expect(exportBtns(view).every((b) => !b.disabled)).toBe(true);
+    expect(view.container.querySelector(".nv-export-status")).toBeNull();
+  });
+
+  it("audit #122: an export failure re-enables the buttons", async () => {
+    saveMock.mockResolvedValue("C:\\out\\result-1.csv");
+    resultExportCsvMock.mockRejectedValue(new Error("disk full"));
+    const view = await mountWithResults(1);
+
+    await confirmExport(view);
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-export-status")?.textContent).toBe("disk full"),
+    );
+    expect(exportBtns(view).every((b) => !b.disabled)).toBe(true);
+  });
 });
 
 describe("hasRunContent", () => {
