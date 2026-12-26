@@ -186,6 +186,8 @@ export const en = {
     rerun: "Re-run in a new tab",
     copy: "Copy SQL",
     delete: "Delete entry",
+    // Audit #89: two-step single-row delete — the armed state asks to confirm.
+    deleteConfirm: "Delete this entry?",
     loadError: "Could not load history.",
     // Audit #95: translated status labels in the row meta line.
     statusOk: "OK",

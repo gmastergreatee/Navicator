@@ -52,7 +52,7 @@ delete this file when all 60 are done.
 | 86 | CrudGrid | No Ctrl+A select-all — Ctrl+C copy exists, no select chord | fixed |
 | 87 | Menu bar | Dropdown type-ahead missing — typing a letter in an open menu does not jump to the matching item | fixed |
 | 88 | Menu bar | No Home/End keys in an open dropdown to jump to first/last runnable item | fixed |
-| 89 | History | Single-row delete is one click with no confirm — clear-all is two-step (inconsistent) | open |
+| 89 | History | Single-row delete is one click with no confirm — clear-all is two-step (inconsistent) | fixed |
 | 90 | ER diagram | DiagramPanel nodes are mouse-only — no keyboard access, no ARIA roles anywhere in the panel | open |
 | 91 | CrudGrid | No Ctrl+D row duplicate (Navicat parity) | open |
 | 92 | ResultGrid | No row-count/truncation indicator — total_rows vs loaded count invisible; user cannot tell a truncated result is truncated | open |

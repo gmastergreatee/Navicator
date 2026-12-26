@@ -56,6 +56,10 @@ export default function HistoryPanel() {
   const [connectionId, setConnectionId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Audit #89: single-row delete is two-step like clear-all — the first click
+  // arms that one row (danger/armed), the second deletes it. Arming another
+  // row moves the arm; any list refresh disarms.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   // Re-query token: bump only when the user submits a search (Enter) or
   // changes the connection filter — typing never hits SQLite per keystroke.
   const [queryTick, setQueryTick] = useState(0);
@@ -78,6 +82,7 @@ export default function HistoryPanel() {
       if (mounted.current) {
         setRows(list);
         setError(null);
+        setConfirmDeleteId(null);
       }
     } catch (e) {
       if (mounted.current) setError(errText(e));
@@ -88,20 +93,29 @@ export default function HistoryPanel() {
     void refresh();
   }, [queryTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onDelete = useCallback(async (id: number) => {
-    try {
-      await historyDelete(id);
-      setRows((r) => r.filter((row) => row.id !== id));
-    } catch (e) {
-      if (mounted.current) setError(errText(e));
-    }
-  }, []);
+  const onDelete = useCallback(
+    async (id: number) => {
+      if (confirmDeleteId !== id) {
+        setConfirmDeleteId(id);
+        return;
+      }
+      setConfirmDeleteId(null);
+      try {
+        await historyDelete(id);
+        setRows((r) => r.filter((row) => row.id !== id));
+      } catch (e) {
+        if (mounted.current) setError(errText(e));
+      }
+    },
+    [confirmDeleteId],
+  );
 
   const onClearAll = useCallback(async () => {
     try {
       await historyClear(null);
       setRows([]);
       setConfirmClear(false);
+      setConfirmDeleteId(null);
     } catch (e) {
       if (mounted.current) setError(errText(e));
     }
@@ -189,9 +203,11 @@ export default function HistoryPanel() {
               </button>
               <button
                 type="button"
-                className="nv-icon-btn"
-                title={t.history.delete}
-                aria-label={t.history.delete}
+                className={`nv-icon-btn${confirmDeleteId === r.id ? " danger armed" : ""}`}
+                title={confirmDeleteId === r.id ? t.history.deleteConfirm : t.history.delete}
+                aria-label={
+                  confirmDeleteId === r.id ? t.history.deleteConfirm : t.history.delete
+                }
                 onClick={() => void onDelete(r.id)}
               >
                 ✕

@@ -233,11 +233,76 @@ describe("HistoryPanel", () => {
     render(<HistoryPanel />);
     expect(await screen.findByText("SELECT 1")).toBeTruthy();
 
-    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]);
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]); // arm
+    fireEvent.click(screen.getAllByLabelText(t.history.deleteConfirm)[0]); // confirm
 
     await waitFor(() => expect(screen.queryByText("SELECT 1")).toBeNull());
     expect(screen.getByText("SELECT 2")).toBeTruthy();
     expect(invokeMock).toHaveBeenCalledWith("history_delete", { id: 1 });
+  });
+
+  // Audit #89: single-row delete is a two-step inline confirm, matching
+  // clear-all (one click arms, the second deletes).
+  it("audit #89: first click arms the row without deleting", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1), makeRecord(2)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]);
+
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "history_delete")).toHaveLength(0);
+    expect(screen.queryByText("SELECT 1")).toBeTruthy(); // still listed
+    const armed = screen.getAllByLabelText(t.history.deleteConfirm)[0];
+    expect(armed.className).toContain("armed");
+  });
+
+  it("audit #89: the second click on the armed row deletes it", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1), makeRecord(2)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]); // arm
+    fireEvent.click(screen.getAllByLabelText(t.history.deleteConfirm)[0]); // confirm
+
+    await waitFor(() => expect(screen.queryByText("SELECT 1")).toBeNull());
+    expect(invokeMock).toHaveBeenCalledWith("history_delete", { id: 1 });
+  });
+
+  it("audit #89: arming another row moves the arm (first row disarms)", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1), makeRecord(2)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]); // arm row 1
+    fireEvent.click(screen.getAllByLabelText(t.history.delete)[0]); // arm row 2
+
+    expect(screen.getAllByLabelText(t.history.deleteConfirm)).toHaveLength(1);
+    fireEvent.click(screen.getAllByLabelText(t.history.deleteConfirm)[0]); // confirm row 2
+    await waitFor(() => expect(screen.queryByText("SELECT 2")).toBeNull());
+    expect(screen.getByText("SELECT 1")).toBeTruthy(); // row 1 survived
+    expect(invokeMock).toHaveBeenCalledWith("history_delete", { id: 2 });
+  });
+
+  it("audit #89: a re-query disarms the pending row", async () => {
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "history_list" ? [makeRecord(1)] : undefined,
+    );
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 1")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(t.history.delete)); // arm
+    expect(screen.getAllByLabelText(t.history.deleteConfirm)).toHaveLength(1);
+
+    fireEvent.keyDown(screen.getByPlaceholderText(t.history.search), { key: "Enter" });
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    expect(screen.queryAllByLabelText(t.history.deleteConfirm)).toHaveLength(0);
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "history_delete")).toHaveLength(0);
   });
 
   it("clear-all is two-step: confirm wipes, cancel does nothing", async () => {
