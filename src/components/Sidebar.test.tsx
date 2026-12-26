@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Sidebar from "./Sidebar";
 import { applyTheme, store, type AppState } from "../state/store";
 import type { ConnectionSummary } from "../api";
+import { en as t } from "../i18n/en";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -243,5 +244,64 @@ describe("sidebar keyboard reorder (audit #73)", () => {
 
     await waitFor(() => expect(reorderCalls()).toHaveLength(1));
     await waitFor(() => expect(order()).toEqual(["a", "b", "c"]));
+  });
+});
+
+// Audit #135: delete failures used to be swallowed — the row silently stayed.
+describe("sidebar delete failure surfacing (audit #135)", () => {
+  function armDelete(id: string): void {
+    fireEvent.click(rowEl(id).querySelector('[aria-label="' + t.connections.delete + '"]')!);
+  }
+  function confirmDelete(): void {
+    fireEvent.click(document.querySelector<HTMLElement>(".nv-confirm .nv-btn.danger")!);
+  }
+  function failDeletes(msg: string): void {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "connections_delete" ? Promise.reject(new Error(msg)) : Promise.resolve(undefined),
+    );
+  }
+  function succeedDeletes(): void {
+    invokeMock.mockImplementation(() => Promise.resolve(undefined));
+  }
+
+  it("a failed delete keeps the row and shows the error under it", async () => {
+    failDeletes("row locked");
+    armDelete("b");
+    confirmDelete();
+    await waitFor(() => expect(document.body.textContent).toContain("row locked"));
+    expect(order()).toEqual(["a", "b", "c"]); // nothing removed
+    expect(rowEl("b").querySelector(".nv-conn-result.err")).not.toBeNull();
+  });
+
+  it("a successful delete removes the row and shows no error", async () => {
+    armDelete("b");
+    confirmDelete();
+    await waitFor(() => expect(order()).toEqual(["a", "c"]));
+    expect(document.body.textContent).not.toContain("row locked");
+  });
+
+  it("the error is scoped to the failed row only", async () => {
+    invokeMock.mockImplementation((cmd: string, args?: { id?: string }) =>
+      cmd === "connections_delete" && args?.id === "b"
+        ? Promise.reject(new Error("row locked"))
+        : Promise.resolve(undefined),
+    );
+    armDelete("b");
+    confirmDelete();
+    await waitFor(() => expect(document.body.textContent).toContain("row locked"));
+    expect(rowEl("a").querySelector(".nv-conn-result.err")).toBeNull();
+    expect(rowEl("c").querySelector(".nv-conn-result.err")).toBeNull();
+  });
+
+  it("a later successful delete clears the previous error", async () => {
+    failDeletes("row locked");
+    armDelete("b");
+    confirmDelete();
+    await waitFor(() => expect(document.body.textContent).toContain("row locked"));
+    succeedDeletes();
+    armDelete("c");
+    confirmDelete();
+    await waitFor(() => expect(order()).toEqual(["a", "b"]));
+    expect(document.body.textContent).not.toContain("row locked");
   });
 });

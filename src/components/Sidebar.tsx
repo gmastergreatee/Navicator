@@ -30,6 +30,13 @@ interface ConnCtx {
   id: string;
 }
 
+/** Audit #135: the error-text coercion shared by the app's inline errors. */
+function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
 export default function Sidebar() {
   const state = useApp();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -42,6 +49,8 @@ export default function Sidebar() {
   // insensitive substring); the drag/drop machinery keeps working on the
   // filtered list because rows key on connection id, not position.
   const [filter, setFilter] = useState("");
+  // Audit #135: a failed delete keeps its row and shows the error below it.
+  const [deleteError, setDeleteError] = useState<{ id: string; msg: string } | null>(null);
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (q === "") return state.connections;
@@ -100,10 +109,14 @@ export default function Sidebar() {
   }
 
   async function runDelete(id: string) {
+    // Audit #135: delete failures used to be swallowed silently — the error
+    // now renders under the row (same visual as a failed test) and clears
+    // on the next delete attempt.
+    setDeleteError(null);
     try {
       await deleteConnection(id);
-    } catch {
-      // Keep the row; the error surfaces via the store on next load.
+    } catch (e) {
+      setDeleteError({ id, msg: errText(e) });
     }
     setConfirmingId(null);
   }
@@ -251,6 +264,12 @@ export default function Sidebar() {
                       {t.settings.close}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {deleteError !== null && deleteError.id === c.id && (
+                <div className="nv-conn-result err">
+                  <Icon name="alert" size={12} /> {deleteError.msg}
                 </div>
               )}
 
