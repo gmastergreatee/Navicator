@@ -19,6 +19,7 @@ import {
   requestClosePalette,
   requestCloseSettings,
   requestCloseImport,
+  selectNode,
   startSystemWatch,
   store,
   useApp,
@@ -174,6 +175,9 @@ export default function App() {
         else if (s.settingsOpen && !s.settingsClosing) requestCloseSettings();
         else if (s.paletteOpen && !s.paletteClosing) requestClosePalette();
         else if (s.managerOpen && !s.managerClosing) requestCloseManager();
+        // Audit #150: last resort — with no overlay open, Escape dismisses the
+        // node detail pane (which covers the entire workspace) back to tabs.
+        else if (s.selectedNode !== null) selectNode(null);
       }
     }
     window.addEventListener("keydown", onKeyDown, true);

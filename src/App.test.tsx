@@ -305,6 +305,39 @@ describe("global keyboard shortcuts", () => {
     expect(s.aboutOpen).toBe(false);
   });
 
+  // Audit #150: NodeDetail covers the whole workspace — Escape dismisses it.
+
+  it("Escape dismisses the node detail pane when no overlay is open (#150)", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({
+        selectedNode: { id: "table:db:dbo:T", kind: "table", label: "T", has_children: false, meta: {} },
+      });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(store.getState().selectedNode).toBeNull();
+  });
+
+  it("an open overlay outranks the node detail — Escape keeps the node (#150)", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({
+        aboutOpen: true,
+        selectedNode: { id: "table:db:dbo:T", kind: "table", label: "T", has_children: false, meta: {} },
+      });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    const s = store.getState();
+    expect(s.aboutOpen).toBe(false);
+    expect(s.selectedNode).not.toBeNull();
+  });
+
   it("unrelated keys leave every overlay untouched", async () => {
     render(<App />);
     await flush();

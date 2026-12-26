@@ -325,6 +325,8 @@ export const en = {
     getDdl: "Get DDL",
     // Audit #70: header action that loads the node DDL into an editor tab.
     openInEditor: "Open in editor",
+    // Audit #150: dismiss the detail pane back to the workspace.
+    closeDetail: "Close detail pane",
     loadingDdl: "Loading DDL…",
     copyDdl: "Copy DDL",
     kindDatabase: "Database",

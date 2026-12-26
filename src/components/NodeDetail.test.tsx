@@ -161,6 +161,30 @@ describe("NodeDetail — header", () => {
       `synonym · ${CONNECTION.name}`,
     );
   });
+
+  // Audit #150: the pane covers the workspace, so it carries its own dismissal.
+
+  it("audit #150: the close button clears the selected node", () => {
+    const selected = node("table", "Users", { qualified_name: "dbo.Users" });
+    store.set({ selectedNode: selected });
+    const view = render(<NodeDetail connection={CONNECTION} node={selected} />);
+
+    const btn = view.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${t.node.closeDetail}"]`,
+    )!;
+    expect(btn).not.toBeNull();
+    fireEvent.click(btn);
+
+    expect(store.getState().selectedNode).toBeNull();
+  });
+
+  it("audit #150: kinds without a DDL section still get the close button", () => {
+    const view = render(<NodeDetail connection={CONNECTION} node={node("synonym", "s_x")} />);
+
+    expect(
+      view.container.querySelector(`button[aria-label="${t.node.closeDetail}"]`),
+    ).not.toBeNull();
+  });
 });
 
 describe("NodeDetail — column properties", () => {

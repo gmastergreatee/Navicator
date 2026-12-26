@@ -11,7 +11,7 @@
 import { Fragment, useState } from "react";
 import type { ConnectionSummary, TreeNode } from "../api";
 import { en as t } from "../i18n/en";
-import { loadNodeDdl, nodeDdlKey, selectConnection, useApp } from "../state/store";
+import { loadNodeDdl, nodeDdlKey, selectConnection, selectNode, useApp } from "../state/store";
 import { openDdlTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
 import { Icon, kindIcon } from "./icons";
@@ -183,6 +183,17 @@ export default function NodeDetail({
             <Icon name="code" size={12} /> {t.node.openInEditor}
           </button>
         )}
+        {/* Audit #150: dismissal — the pane covers the whole workspace, so it
+            needs its own way back (Escape in App.tsx is the keyboard path). */}
+        <button
+          type="button"
+          className="nv-icon-btn"
+          onClick={() => selectNode(null)}
+          title={t.node.closeDetail}
+          aria-label={t.node.closeDetail}
+        >
+          <Icon name="x" />
+        </button>
       </div>
 
       {rows.length > 0 && (
