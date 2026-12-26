@@ -37,6 +37,7 @@ import {
   reloadDoc,
   resetGridStore,
   rowToken,
+  scalarEquals,
   saveDoc,
   setCellEdit,
   setDocUiState,
@@ -140,10 +141,45 @@ describe("isDirtyCell / cellValue", () => {
     expect(cellValue("a", edit)).toBe("a");
   });
 
-  it("strict equality: 1 vs \"1\" is dirty (wire types differ)", () => {
-    expect(isDirtyCell({ original: 1, stack: ["1"] })).toBe(true);
+  it("audit #111: numeric-vs-string drift is NOT dirty (no phantom \"1 → 1\")", () => {
+    expect(isDirtyCell({ original: 1, stack: ["1"] })).toBe(false);
+    expect(isDirtyCell({ original: "1", stack: [1] })).toBe(false);
     expect(isDirtyCell({ original: null, stack: [null] })).toBe(false);
     expect(isDirtyCell({ original: false, stack: [false] })).toBe(false);
+    expect(isDirtyCell({ original: 1, stack: ["2"] })).toBe(true); // real change stays dirty
+  });
+});
+
+describe("scalarEquals (audit #111)", () => {
+  it("number vs equivalent numeric string: equal, both directions", () => {
+    expect(scalarEquals(1, "1")).toBe(true);
+    expect(scalarEquals("1", 1)).toBe(true);
+    expect(scalarEquals(1, " 1 ")).toBe(true); // trimmed
+    expect(scalarEquals(1, "+1")).toBe(true);
+    expect(scalarEquals(-3, "-3")).toBe(true);
+  });
+
+  it("different values, shapes and types: not equal", () => {
+    expect(scalarEquals(1, "2")).toBe(false);
+    expect(scalarEquals(1, "1.0")).toBe(false); // not a plain integer
+    expect(scalarEquals(1, "abc")).toBe(false);
+    expect(scalarEquals(1, "")).toBe(false);
+    expect(scalarEquals(1.5, "1.5")).toBe(false); // non-integer number side
+    expect(scalarEquals(true, 1)).toBe(false);
+    expect(scalarEquals(null, "")).toBe(false);
+    expect(scalarEquals(1e21, "1e21")).toBe(false); // exponent form: regex rejects
+  });
+
+  it("identical primitives: equal via strict equality", () => {
+    expect(scalarEquals("a", "a")).toBe(true);
+    expect(scalarEquals(1, 1)).toBe(true);
+    expect(scalarEquals(null, null)).toBe(true);
+    expect(scalarEquals(false, false)).toBe(true);
+  });
+
+  it("integers beyond 2^53 compare exactly via BigInt", () => {
+    expect(scalarEquals(9007199254740992, "9007199254740992")).toBe(true);
+    expect(scalarEquals(9007199254740992, "9007199254740993")).toBe(false);
   });
 });
 
@@ -206,6 +242,11 @@ describe("hasPendingChanges", () => {
 
   it("clean edit stacks do not count", () => {
     const d = { ...blankProbe(), edits: new Map([["[1]", new Map([[0, { original: "a", stack: [] }]])]]), deleted: new Set<string>(), inserts: [] };
+    expect(hasPendingChanges(d)).toBe(false);
+  });
+
+  it("audit #111: a committed-equal numeric edit counts as clean", () => {
+    const d = { ...blankProbe(), edits: new Map([["[1]", new Map([[0, { original: 1, stack: ["1"] }]])]]), deleted: new Set<string>(), inserts: [] };
     expect(hasPendingChanges(d)).toBe(false);
   });
 });
@@ -277,6 +318,12 @@ describe("buildChanges", () => {
   it("clean edits emit no update at all", () => {
     const d = loadedDoc([[1, "alice"]]);
     setCellEditRaw(d, "[1]", 1, "alice"); // same as original
+    expect(buildChanges(d)).toEqual([]);
+  });
+
+  it("audit #111: committing the loaded numeric value emits no update", () => {
+    const d = loadedDoc([[1, "alice"]]);
+    setCellEditRaw(d, "[1]", 0, "1"); // typed text for int 1 — renders identically
     expect(buildChanges(d)).toEqual([]);
   });
 
@@ -450,6 +497,31 @@ describe("setCellEdit / undoCellEdit", () => {
     await openDoc("c1", "n1");
     setCellEdit("c1", "n1", "pos:0:0", 1, "ALICE");
     expect(doc()?.edits.get("pos:0:0")?.get(1)).toMatchObject({ original: "alice", stack: ["ALICE"] });
+  });
+
+  it("audit #111: committing the loaded numeric value creates no entry", async () => {
+    await withDoc([[1, "alice"]]);
+    setCellEdit("c1", "n1", "[1]", 0, "1"); // typed text for int 1
+    expect(doc()?.edits.size).toBe(0);
+    expect(hasPendingChanges(doc() ?? blankProbe())).toBe(false);
+  });
+
+  it("audit #111: reverting a numeric cell to its original pops the entry", async () => {
+    await withDoc([[1, "alice"]]);
+    setCellEdit("c1", "n1", "[1]", 0, "2");
+    setCellEdit("c1", "n1", "[1]", 0, "1"); // == original 1 → pop
+    const edit = doc()?.edits.get("[1]")?.get(0);
+    expect(edit).toMatchObject({ original: 1, stack: [] });
+    expect(isDirtyCell(edit)).toBe(false);
+  });
+
+  it("audit #111: a real numeric change still records and dirties", async () => {
+    await withDoc([[1, "alice"]]);
+    setCellEdit("c1", "n1", "[1]", 0, "2");
+    const edit = doc()?.edits.get("[1]")?.get(0);
+    expect(edit).toMatchObject({ original: 1, stack: ["2"] });
+    expect(isDirtyCell(edit)).toBe(true);
+    expect(buildChanges({ ...(doc() as GridDoc) }).map((c) => c.op)).toEqual(["update"]);
   });
 });
 

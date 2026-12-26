@@ -143,10 +143,34 @@ export function rowToken(meta: GridMeta, offset: number, rowIndex: number, row: 
   return `pos:${offset}:${rowIndex}`;
 }
 
-/** True when a cell edit is dirty (stack non-empty, top !== original). */
+/** Audit #111: scalar equality with numeric-vs-numeric-string tolerance. The
+ *  wire delivers integral numerics as JSON numbers, but a committed cell edit
+ *  stays a string (coerceForColumn only rewrites bit columns), so strict
+ *  equality marks a committed-as-typed value dirty even when it renders
+ *  identically to the loaded value — the phantom "Id: 1 → 1" review entry and
+ *  the enabled-with-no-edits Save button. Only plain-integer pairs are
+ *  compared numerically (BigInt — exact beyond 2^53); everything else falls
+ *  back to strict equality. */
+export function scalarEquals(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const num = typeof a === "number" ? a : typeof b === "number" ? b : null;
+  const str = typeof a === "string" ? a : typeof b === "string" ? b : null;
+  if (num === null || str === null) return false;
+  if (!Number.isInteger(num)) return false;
+  const trimmed = str.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return false;
+  try {
+    return BigInt(trimmed) === BigInt(num);
+  } catch {
+    return false;
+  }
+}
+
+/** True when a cell edit is dirty (stack non-empty, top differs from the
+ *  original — audit #111: number-vs-numeric-string drift does not count). */
 export function isDirtyCell(edit: CellEdit | undefined): boolean {
   if (edit === undefined || edit.stack.length === 0) return false;
-  return edit.stack[edit.stack.length - 1] !== edit.original;
+  return !scalarEquals(edit.stack[edit.stack.length - 1], edit.original);
 }
 
 /** Current value of a cell: top of the edit stack, else the original. */
@@ -380,7 +404,10 @@ export async function applySort(
 }
 
 /** Set one cell's edited value (pushes onto the edit stack). Setting a value
- *  equal to the ORIGINAL pops it off — restoring any intermediate value below. */
+ *  equal to the ORIGINAL pops it off — restoring any intermediate value below.
+ *  Audit #111: equality is representation-tolerant (scalarEquals), and
+ *  committing the loaded value on a never-edited cell creates NO entry — a
+ *  pristine buffer stays pristine (no phantom review entry, Save stays off). */
 export function setCellEdit(
   connectionId: string,
   nodeId: string,
@@ -396,12 +423,16 @@ export function setCellEdit(
 
   const cells = new Map(doc.edits.get(token) ?? new Map<number, CellEdit>());
   const existing = cells.get(colIndex);
-  if (existing !== undefined && value === existing.original) {
+  if (existing !== undefined && scalarEquals(value, existing.original)) {
     // Reverted to original: pop this entry, keeping intermediate history.
     const stack = existing.stack.slice(0, -1);
     cells.set(colIndex, { original: existing.original, stack });
   } else if (existing !== undefined) {
     cells.set(colIndex, { original: existing.original, stack: [...existing.stack, value] });
+  } else if (scalarEquals(value, original.value)) {
+    // Audit #111: committing the loaded value is a no-op — leave the buffer
+    // untouched (do not create an entry that only ever renders identically).
+    return;
   } else {
     cells.set(colIndex, { original: original.value, stack: [value] });
   }

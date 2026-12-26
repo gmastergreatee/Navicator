@@ -385,7 +385,31 @@ describe("NodeDetail — Open in editor (audit #70)", () => {
     expect(tabs[0].name).toBe("Users");
     expect((tabs[0] as { sqlText: string }).sqlText).toBe("cached ddl");
     expect((tabs[0] as { dirty: boolean }).dirty).toBe(false);
-    expect(invokeMock).not.toHaveBeenCalled();
+    // Audit #110: selectConnection bootstraps the tree root once
+    // (catalog_browse); the DDL itself stays cached — no object_ddl round
+    // trip, which is what this test is about.
+    const cmds = invokeMock.mock.calls.map((c) => c[0]);
+    expect(cmds.filter((cmd) => cmd !== "catalog_browse")).toEqual([]);
+    expect(cmds).not.toContain("object_ddl");
+  });
+
+  // Audit #110: after opening, the selected node is cleared so NodeDetail
+  // (which covers the tab strip) unmounts and the new tab is visible.
+  it("clears the selected tree node after opening (audit #110)", async () => {
+    const table = node("table", "Users");
+    resetStore({
+      nodeDdl: { ["conn1\u0000table:x"]: "cached ddl" },
+      selectedNode: table,
+    });
+    const view = render(<NodeDetail connection={CONNECTION} node={table} />);
+
+    act(() => {
+      fireEvent.click(openButton(view.container)!);
+    });
+    await flush();
+
+    expect(store.getState().selectedNode).toBeNull(); // selection cleared
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1); // tab created
   });
 
   it("fetches the DDL first when nothing is cached", async () => {

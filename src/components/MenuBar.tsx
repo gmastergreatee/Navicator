@@ -32,6 +32,7 @@ import {
   openPalette,
   openSettings,
   selectActiveMode,
+  selectConnection,
   setMode,
   store,
   testConnection,
@@ -134,10 +135,13 @@ export default function MenuBar() {
       newConnection: () => openManager(null),
       // Audit #43: File > New query — same body as the palette entry (create a
       // tab on the selection, surface the editor panel). Reads through the
-      // store at click time so the memo can't go stale.
+      // store at click time so the memo can't go stale. Audit #110: also
+      // clear a selected tree node so the workspace/tab strip is visible —
+      // NodeDetail would otherwise cover the brand-new tab.
       newQuery: () => {
         const id = store.getState().selectedConnectionId;
         if (id !== null) {
+          selectConnection(id);
           newTab(id);
           dockActivate(PANEL_ID.queryEditor);
         }

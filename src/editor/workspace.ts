@@ -430,6 +430,18 @@ export function openGridTab(connectionId: string, nodeId: string, name: string):
   return tab;
 }
 
+/** Audit #112: mirror a grid document's pending state (edits/inserts/deletes)
+ *  into the tab's dirty flag — the unsaved dot and the dirty-close confirm
+ *  then behave exactly as on code tabs. Grid saves run through gridStore's own
+ *  pipeline (never the workspace autosave chain), so this one-way sync, driven
+ *  by EditorWorkspace on every gridStore change, is the only bridge. No-op for
+ *  editor tabs, unknown ids, and unchanged flags. */
+export function setGridTabDirty(id: string, dirty: boolean): void {
+  const tab = workspace.getState().tabs[id];
+  if (!tab || !isGridTab(tab) || tab.dirty === dirty) return;
+  workspace.patchTab(id, { dirty });
+}
+
 /** Close a tab: cancels its autosave and deletes the persisted row. Grid
  *  tabs are ephemeral — no backend delete; the edit buffer in gridStore.ts
  *  is KEPT so reopening the same node restores unsaved edits. */

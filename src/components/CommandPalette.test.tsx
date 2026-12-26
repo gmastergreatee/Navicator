@@ -209,6 +209,18 @@ describe("New query command", () => {
     const view = mount();
     expect(itemButtons(view).map((b) => b.textContent)).not.toContain(t.palette.newQuery);
   });
+
+  // Audit #110: clears the selected tree node — NodeDetail covers the tab
+  // strip, so without this the brand-new tab is invisible.
+  it("clears the selected tree node so the new tab is visible", () => {
+    store.set({
+      selectedNode: { id: "table:x", kind: "table", label: "T", has_children: false, meta: {} },
+    });
+    const view = mount();
+    fireEvent.click(findByLabel(view, t.palette.newQuery));
+    expect(store.getState().selectedNode).toBeNull(); // selection cleared
+    expect(Object.keys(workspace.getState().tabs)).toHaveLength(1); // tab still created
+  });
 });
 
 describe("click behaviour", () => {

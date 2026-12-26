@@ -250,6 +250,25 @@ describe("MenuBar mouse interaction", () => {
     expect((tabs[0] as { sqlText: string }).sqlText).toBe("");
   });
 
+  // Audit #110: New query clears the selected tree node — NodeDetail covers
+  // the tab strip, so without this the brand-new tab is invisible.
+  it("New query clears a selected tree node so the tab strip is visible", () => {
+    resetWorkspace();
+    store.set({
+      selectedConnectionId: "c1",
+      selectedNode: { id: "table:x", kind: "table", label: "T", has_children: false, meta: {} },
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const nq = menuItems(container).find(
+      (el) => el.querySelector(".nv-menu-label")?.textContent === en.menu.newQuery,
+    );
+    expect(nq).toBeDefined();
+    fireEvent.click(nq!);
+    expect(store.getState().selectedNode).toBeNull(); // selection cleared
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1); // tab still created
+  });
+
   it("New query is disabled without a selection and clicking does nothing", () => {
     resetWorkspace();
     const { bar, container } = renderBar();

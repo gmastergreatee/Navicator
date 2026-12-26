@@ -11,7 +11,7 @@
 import { Fragment, useState } from "react";
 import type { ConnectionSummary, TreeNode } from "../api";
 import { en as t } from "../i18n/en";
-import { loadNodeDdl, nodeDdlKey, useApp } from "../state/store";
+import { loadNodeDdl, nodeDdlKey, selectConnection, useApp } from "../state/store";
 import { openDdlTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
 import { Icon, kindIcon } from "./icons";
@@ -142,13 +142,17 @@ export default function NodeDetail({
   /** Audit #70: open this node's DDL in a fresh editor tab. Uses the cached
    *  DDL when present, otherwise fetches it first (the section's own loading
    *  state covers the wait); a failed fetch opens nothing — the error surface
-   *  below offers retry. */
+   *  below offers retry. Audit #110: switch to the workspace afterwards so the
+   *  new tab is actually visible — this pane covers the tab strip. */
   const onOpenInEditor = (): void => {
     setOpening(true);
     void (async () => {
       try {
         const text = ddl ?? (await loadNodeDdl(connection.id, node));
-        if (text !== null) openDdlTab(connection.id, node.label, text);
+        if (text !== null) {
+          openDdlTab(connection.id, node.label, text);
+          selectConnection(connection.id);
+        }
       } finally {
         setOpening(false);
       }

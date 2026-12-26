@@ -140,6 +140,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         label: t.palette.newQuery,
         icon: "plus",
         run: () => {
+          // Audit #110: clear a selected tree node first — NodeDetail covers
+          // the tab strip, so the new tab would otherwise be invisible.
+          selectConnection(connId);
           newTab(connId);
           dockActivate(PANEL_ID.queryEditor);
         },

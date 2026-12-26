@@ -1286,6 +1286,91 @@ describe("grid tab hosting (M4 Stage C)", () => {
     expect(view.container.textContent).toContain("id");
   });
 
+  // --- audit #112: grid edits surface as the tab unsaved dot ---------------
+  function gridResponse(): GridOpenResult {
+    return {
+      meta: {
+        columns: [
+          { name: "id", type_tag: "Int", nullable: false, identity: true, computed: false, default: null },
+          { name: "name", type_tag: "Nvarchar", nullable: true, identity: false, computed: false, default: null },
+        ],
+        key_columns: [0],
+        read_only_reason: null,
+      },
+      page: {
+        columns: [
+          { name: "id", type_tag: "Int" },
+          { name: "name", type_tag: "Nvarchar" },
+        ],
+        rows: [[1, "alice"]],
+        total_rows: 1,
+        warning: null,
+      },
+    };
+  }
+
+  it("Add row lights the unsaved dot, routes close through the dirty confirm", async () => {
+    gridOpenResponse = gridResponse();
+    seedGridTab();
+    const view = await mount();
+
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-th")).not.toBeNull());
+    const gridTab = () =>
+      [...view.container.querySelectorAll(".nv-editor-tab")].find((el) =>
+        el.textContent?.includes("Users"),
+      )!;
+    expect(gridTab().querySelector(".nv-unsaved-dot")).toBeNull(); // clean on open
+
+    // Real click on Add row (the only editable-gated toolbar button).
+    const addBtn = [...view.container.querySelectorAll("button")].find(
+      (b) => b.textContent === t.grid.addRow,
+    )!;
+    expect(addBtn.disabled).toBe(false);
+    fireEvent.click(addBtn);
+
+    // The one-way gridStore→tab sync lights the dot.
+    await waitFor(() => expect(gridTab().querySelector(".nv-unsaved-dot")).not.toBeNull());
+
+    // Dirty tab → inline close confirm instead of an immediate close.
+    fireEvent.click(gridTab().querySelector(".nv-tab-close")!);
+    await waitFor(() => expect(gridTab().querySelector(".nv-tab-confirm")).not.toBeNull());
+    const keepBtn = [...view.container.querySelectorAll(".nv-tab-confirm button")].find(
+      (b) => b.textContent === t.editor.closeKeep,
+    )!;
+    fireEvent.click(keepBtn);
+    await flush();
+    expect(gridTab().querySelector(".nv-tab-confirm")).toBeNull();
+    expect(view.container.querySelectorAll(".nv-editor-tab")).toHaveLength(1); // still open
+    expect(gridTab().querySelector(".nv-unsaved-dot")).not.toBeNull(); // still dirty
+  });
+
+  it("a clean grid tab closes with no confirm", async () => {
+    gridOpenResponse = gridResponse();
+    seedGridTab();
+    const view = await mount();
+
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-th")).not.toBeNull());
+    expect(view.container.querySelectorAll(".nv-editor-tab")).toHaveLength(1);
+    fireEvent.click(view.container.querySelector(".nv-editor-tab .nv-tab-close")!);
+    await flush();
+    expect(view.container.querySelectorAll(".nv-editor-tab")).toHaveLength(0);
+  });
+
+  it("the sync effect churns nothing while state is already consistent", async () => {
+    gridOpenResponse = gridResponse();
+    seedGridTab();
+    const view = await mount();
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-th")).not.toBeNull());
+
+    let calls = 0;
+    const unsub = workspace.subscribe(() => {
+      calls += 1;
+    });
+    await flush(); // any post-load renders settle
+    expect(calls).toBe(0); // consistent flags never re-patch (no loop)
+    unsub();
+  });
+
   it("tab icons follow the tab kind", async () => {
     tabRows = [row({ id: "a", name: "Query A" })];
     seedGridTab();

@@ -37,6 +37,7 @@ import {
   resetWorkspace,
   saveNow,
   selectTab,
+  setGridTabDirty,
   setViewState,
   setText,
   tabsFor,
@@ -435,5 +436,35 @@ describe("openGridTab workspace surfacing (F-11)", () => {
     mockActivateType.mockClear();
     openGridTab("conn-1", "table:db:dbo:T", "T"); // existing path
     expect(mockActivateType).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("setGridTabDirty (audit #112)", () => {
+  it("toggles a grid tab's dirty flag both ways", () => {
+    const tab = openGridTab("conn-1", "table:db:dbo:T", "T");
+    setGridTabDirty(tab.id, true);
+    expect(state().tabs[tab.id]).toMatchObject({ dirty: true });
+    setGridTabDirty(tab.id, false);
+    expect(state().tabs[tab.id]).toMatchObject({ dirty: false });
+  });
+
+  it("is a no-op for editor tabs and unknown ids", () => {
+    const tab = newTab("conn-1");
+    setGridTabDirty(tab.id, true);
+    expect(state().tabs[tab.id]).toMatchObject({ dirty: false }); // editor tab untouched
+    setGridTabDirty("nope", true); // must not throw
+  });
+
+  it("does not notify subscribers when the flag already matches", () => {
+    const tab = openGridTab("conn-1", "table:db:dbo:T2", "T2");
+    let calls = 0;
+    const unsub = workspace.subscribe(() => {
+      calls += 1;
+    });
+    setGridTabDirty(tab.id, false); // already false — early return
+    expect(calls).toBe(0);
+    setGridTabDirty(tab.id, true);
+    expect(calls).toBe(1);
+    unsub();
   });
 });

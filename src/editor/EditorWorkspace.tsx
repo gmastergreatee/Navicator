@@ -37,6 +37,7 @@ import {
   newTab,
   renameTab,
   selectTab,
+  setGridTabDirty,
   setViewState,
   setText,
   tabsFor,
@@ -44,6 +45,7 @@ import {
   workspace,
   type EditorTabState,
 } from "./workspace";
+import { docKey, hasPendingChanges, useGridStore } from "./gridStore";
 import { applyTabOrder, loadTabOrder, moveBefore, saveTabOrder } from "./tabOrder";
 import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import ContextMenu from "../components/ContextMenu";
@@ -116,6 +118,20 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   useEffect(() => {
     void loadTabs(connection.id);
   }, [connection.id]);
+
+  // Audit #112: grid tabs mirror their document's pending state (edits,
+  // inserts, deletes) into tab.dirty, so the unsaved dot and the dirty-close
+  // confirm behave exactly as on code tabs. Grid saves bypass the workspace
+  // autosave chain, so this one-way sync is the only bridge; setGridTabDirty
+  // is a no-op when the flag already matches, so it cannot loop.
+  const gridDocs = useGridStore().docs;
+  useEffect(() => {
+    for (const tab of Object.values(ws.tabs)) {
+      if (!isGridTab(tab)) continue;
+      const doc = gridDocs[docKey(tab.connectionId, tab.nodeId)];
+      setGridTabDirty(tab.id, doc !== undefined && doc.meta !== null && hasPendingChanges(doc));
+    }
+  }, [gridDocs, ws.tabs]);
 
   // Autocomplete context (Stage E): schema metadata is cached per
   // connection+database; switching either creates a fresh cache key.
