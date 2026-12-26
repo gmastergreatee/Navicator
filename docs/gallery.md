@@ -85,7 +85,7 @@ with one click.
 
 **SQL editor & results** — multi-batch T-SQL execution: per-statement result
 tabs, a messages transcript with per-batch outcomes, live progress and cancel,
-keyset-paged result grid and CSV export.
+keyset-paged result grid with a row-count footer and CSV export.
 
 ## CRUD data grid (M4)
 
