@@ -48,7 +48,7 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 135 | Sidebar | runDelete swallows errors (102) | code audit **FIXED** |
 | 136 | Grid keyboard | Enter/F2 commit leaves focus on BODY â€” arrows/typing dead until re-click (spreadsheet flow broken after commit) | live: ArrowDown no-op after Enter commit **FIXED** |
 | 137 | Settings schemes | Enter in "Scheme name" input doesn't save (button-only); label ends "â€¦" implying a dialog that never opens | live probe **FIXED** |
-| 138 | Import wizard small-window | At 460Ã—330 wizard body doesn't scroll: footer Cancel/Next overlaps Delimiter row; Encoding clipped; card still right-pinned | screenshot t10 |
+| 138 | Import wizard small-window | At 460Ã—330 wizard body doesn't scroll: footer Cancel/Next overlaps Delimiter row; Encoding clipped; card still right-pinned | screenshot t10 **FIXED** |
 | 139 | Window menu | "Close window" never closes: closeâ†’CloseRequestedâ†’preventâ†’flushâ†’`w.destroy()` but `core:window:allow-destroy` missing from capabilities/default.json â†’ ACL error swallowed | live: invoke destroy â†’ "not allowed by ACL"; process alive **FIXED** |
 | 140 | Sidebar a11y | Connection list has no arrow-key selection nav â€” only Tab between buttons; Alt+Arrow reorders only while focused | Sidebar.tsx:174-178 (moveBy=reorder) |
 | 141 | Grid filter | Escape in "Filter loaded rows" input does not clear the filter (must reselect+delete text) | live: val stays "zzz", rows 0 |

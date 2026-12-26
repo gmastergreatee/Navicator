@@ -376,9 +376,14 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
           )}
         </ol>
 
-        {step === "file" && (
-          <>
-            <fieldset className="nv-fieldset">
+        {/* Audit #138: one scrollable body region between the pinned header
+            (title + step pills) and the pinned footer. At 460×330 the old
+            per-fieldset overflow crushed the rows and the footer overlapped
+            the Delimiter row. */}
+        <div className="import-body">
+          {step === "file" && (
+            <>
+              <fieldset className="nv-fieldset">
               <legend>{t.import.targetTable}</legend>
               <div className="nv-field">
                 {tables === null ? (
@@ -638,6 +643,7 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
             )}
           </fieldset>
         )}
+        </div>
 
         <footer className="nv-slide-foot">
           <button type="button" className="nv-btn" onClick={requestCloseImport}>

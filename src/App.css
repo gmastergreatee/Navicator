@@ -1425,9 +1425,29 @@ html[data-motion="off"] *::after {
   color: var(--nv-text);
 }
 
-.import-wizard-card > fieldset {
-  overflow: auto;
+/* Audit #138: one scrollable body region between the pinned header (title +
+   step pills) and the pinned footer. The old per-fieldset overflow crushed
+   every row at 460×330 and let the footer overlap the Delimiter row. */
+
+.import-wizard-card > .import-body {
+  flex: 1 1 auto;
   min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.import-wizard-card > .import-wizard-title {
+  flex: 0 0 auto;
+}
+
+.import-wizard-card > .import-steps {
+  flex: 0 0 auto;
+}
+
+.import-wizard-card > .nv-slide-foot {
+  flex: 0 0 auto;
 }
 
 .import-path {

@@ -681,3 +681,38 @@ describe("step indicator a11y (audit #84)", () => {
     expect(lis3[2]!.getAttribute("aria-current")).toBe("step");
   });
 });
+
+// Audit #138: one scrollable body region sits between the pinned header and
+// the pinned footer, so a 460x330 window scrolls instead of letting the
+// footer overlap the Delimiter row.
+describe("scrollable body contract (audit #138)", () => {
+  it("the file step keeps one .import-body holding every fieldset", async () => {
+    const view = mount();
+    await waitFor(() => expect(overlay(view).querySelector(".import-body")).not.toBeNull());
+    const bodies = overlay(view).querySelectorAll(".import-body");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.querySelectorAll("fieldset")).toHaveLength(3);
+    const footer = overlay(view).querySelector("footer")!;
+    // The footer is pinned OUTSIDE the body: a sibling of the card content.
+    expect(bodies[0]!.contains(footer)).toBe(false);
+    expect(footer.parentElement?.className).toContain("import-wizard-card");
+  });
+
+  it("the mapping step renders its fieldset inside the same body region", async () => {
+    const view = mount();
+    await toMapping(view);
+    const bodies = overlay(view).querySelectorAll(".import-body");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.querySelector(".import-mapping-table")).not.toBeNull();
+    expect(bodies[0]!.contains(overlay(view).querySelector("footer"))).toBe(false);
+  });
+
+  it("the run step renders its fieldset inside the body region", async () => {
+    const view = mount();
+    await toRun(view);
+    const bodies = overlay(view).querySelectorAll(".import-body");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.querySelectorAll("fieldset")).toHaveLength(1);
+    expect(bodies[0]!.contains(overlay(view).querySelector("footer"))).toBe(false);
+  });
+});

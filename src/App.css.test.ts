@@ -472,3 +472,28 @@ describe("App.css: the fixed-viewport shell (audit #106)", () => {
     expect(root).toMatch(/overscroll-behavior:\s*contain;/);
   });
 });
+
+describe("App.css: the import wizard scrolls as one body region (audit #138)", () => {
+  /**
+   * At a 460×330 window the old per-fieldset `overflow:auto` crushed every
+   * fieldset to its min-content and the footer overlapped the Delimiter row.
+   * The fix gives the wizard one scrollable `.import-body` between a pinned
+   * header (title + step pills) and a pinned footer.
+   */
+  it("the body region scrolls and shrinks; header and footer are pinned", () => {
+    const body = ruleBlock(stripped, "\n.import-wizard-card > .import-body {");
+    expect(body).toMatch(/overflow:\s*auto;/);
+    expect(body).toMatch(/min-height:\s*0;/);
+    expect(body).toMatch(/flex:\s*1 1 auto;/);
+    const pinned = ruleBlock(stripped, "\n.import-wizard-card > .nv-slide-foot {");
+    expect(pinned).toMatch(/flex:\s*0 0 auto;/);
+    const title = ruleBlock(stripped, "\n.import-wizard-card > .import-wizard-title {");
+    expect(title).toMatch(/flex:\s*0 0 auto;/);
+    const steps = ruleBlock(stripped, "\n.import-wizard-card > .import-steps {");
+    expect(steps).toMatch(/flex:\s*0 0 auto;/);
+  });
+
+  it("the old per-fieldset overflow rule is gone", () => {
+    expect(stripped).not.toMatch(/\.import-wizard-card > fieldset \{/);
+  });
+});
