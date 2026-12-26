@@ -1,4 +1,4 @@
-﻿# Batch 4 â€” GUI audit with real user input (issues #102+)
+# Batch 4 â€” GUI audit with real user input (issues #102+)
 
 Rules: fix each issue with multiple edge-case tests + individual commit; delete this file when done;
 run full gates (vitest Ã—6+, tsc, eslint 0 errors, cargo test, clippy); push to `Github` master.
@@ -28,7 +28,7 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 115 | Snippets | Delete button aria-label stays "Delete snippet" when armed (never becomes "Confirm delete") | SnippetsPanel.tsx:228 **FIXED** |
 | 116 | ConnectionManager | `deleteConnection` promise without catch (line 541) â€” failure silently lost | code audit **FIXED** |
 | 117 | MenuBar | confirm-open IIFE without catch (164â€“167) | code audit **FIXED** |
-| 118 | SqlEditor | Monaco dynamic import: no catch, no loading state (85â€“142) | code audit |
+| 118 | SqlEditor | Monaco dynamic import: no catch, no loading state (85â€“142) | code audit **FIXED** |
 | 119 | fileActions | `openSqlFile` swallows file read errors (38â€“40) | code audit |
 | 120 | ResultGrid | copyAllRows gives no user feedback | code audit |
 | 121 | ResultGrid | load error has no Retry (445) while CrudGrid (898) does | code audit |

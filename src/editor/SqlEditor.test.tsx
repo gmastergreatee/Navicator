@@ -9,9 +9,8 @@
  * change that lands before the async import resolves), and dispose-on-unmount.
  */
 
-import { describe, expect, it, beforeEach, vi } from "vitest";
-import { act, render } from "@testing-library/react";
-import { waitFor } from "@testing-library/react";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 interface FakeEditor {
   getValue(): string;
@@ -66,7 +65,10 @@ vi.mock("./monaco-setup", () => ({
 import SqlEditor, {
   TSQL_LANGUAGE_ID,
   resetLanguageRegistration,
+  resetMonacoLoader,
+  setMonacoLoader,
 } from "./SqlEditor";
+import { en as t } from "../i18n/en";
 
 /** Shared call log so cross-mock ordering (define before create) is checkable. */
 let callLog: string[] = [];
@@ -262,5 +264,90 @@ describe("unmount", () => {
     view.unmount();
     await act(async () => {});
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+/** Full fake module matching the vi.mock factory shape (audit #118 loader). */
+type FakeMonaco = typeof import("monaco-editor");
+function fakeMonacoModule(): FakeMonaco {
+  return {
+    editor: {
+      create: (...args: unknown[]) => mockCreate(...args),
+      defineTheme: (...args: unknown[]) => mockDefineTheme(...args),
+      setTheme: (...args: unknown[]) => mockSetTheme(...args),
+    },
+    languages: {
+      register: (...args: unknown[]) => mockRegister(...args),
+      setMonarchTokensProvider: (...args: unknown[]) => mockSetMonarch(...args),
+      registerCompletionItemProvider: (...args: unknown[]) =>
+        mockRegisterCompletion(...args),
+      registerSignatureHelpProvider: (...args: unknown[]) =>
+        mockRegisterSignatures(...args),
+    },
+  } as unknown as FakeMonaco;
+}
+
+// Audit #118: the lazy Monaco import had no catch and no loading state — a
+// failed chunk load was an unhandled rejection with a blank pane forever.
+describe("lazy import failure + retry (audit #118)", () => {
+  afterEach(() => {
+    resetMonacoLoader();
+    cleanup(); // no auto-cleanup in this project — drop leaked containers
+  });
+
+  it("shows a loading note while the import is pending", async () => {
+    let release: ((m: FakeMonaco) => void) | null = null;
+    setMonacoLoader(
+      () => new Promise<FakeMonaco>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const view = render(<SqlEditor value="SELECT 1" onChange={vi.fn()} dark />);
+    expect(view.getByRole("status").textContent).toBe(t.editor.monacoLoading);
+    expect(mockCreate).not.toHaveBeenCalled();
+    act(() => release?.(fakeMonacoModule()));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(view.queryByRole("status")).toBeNull());
+  });
+
+  it("surfaces a retryable error when the import fails", async () => {
+    setMonacoLoader(async () => {
+      throw new Error("chunk missing");
+    });
+    const view = render(<SqlEditor value="SELECT 1" onChange={vi.fn()} dark />);
+    const alert = await view.findByRole("alert");
+    expect(alert.textContent).toContain(t.editor.monacoLoadFailed);
+    expect(view.getByRole("button", { name: t.editor.retry })).toBeTruthy();
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(view.queryByRole("status")).toBeNull();
+  });
+
+  it("retry re-runs the import and recovers", async () => {
+    let calls = 0;
+    setMonacoLoader(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("chunk missing");
+      return fakeMonacoModule();
+    });
+    const view = render(<SqlEditor value="SELECT 1" onChange={vi.fn()} dark />);
+    const retry = await view.findByRole("button", { name: t.editor.retry });
+    fireEvent.click(retry);
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(view.queryByRole("status")).toBeNull());
+  });
+
+  it("a setup throw after a successful import also surfaces the error", async () => {
+    setMonacoLoader(async () => fakeMonacoModule());
+    mockCreate.mockImplementationOnce(() => {
+      throw new Error("dom not ready");
+    });
+    const view = render(<SqlEditor value="SELECT 1" onChange={vi.fn()} dark />);
+    const alert = await view.findByRole("alert");
+    expect(alert.textContent).toContain(t.editor.monacoLoadFailed);
+    // The retry button exists and a second attempt goes through.
+    fireEvent.click(view.getByRole("button", { name: t.editor.retry }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
   });
 });

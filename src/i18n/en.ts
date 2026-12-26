@@ -366,6 +366,11 @@ export const en = {
     closeAllConfirmOne: "Close all tabs? 1 unsaved tab will lose its edits.",
     unsaved: "Unsaved changes",
     saveError: "Autosave failed — edits will retry on the next change",
+    // Audit #118: the lazy Monaco import had no loading state and no catch —
+    // a failed chunk load left a blank pane and an unhandled rejection.
+    monacoLoading: "Loading editor…",
+    monacoLoadFailed: "Editor failed to load",
+    retry: "Retry",
     loadingTabs: "Loading tabs…",
     emptyTitle: "No query tabs yet",
     emptyHint: "Create a new query to start writing T-SQL. Tabs are saved automatically.",

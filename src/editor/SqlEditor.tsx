@@ -14,8 +14,10 @@
  * workspace (Stage F) on the same instance.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
+import { en as t } from "../i18n/en";
+import { Icon } from "../components/icons";
 import { configureMonacoWorkers } from "./monaco-setup";
 import { registerTsqlCompletion } from "./completion";
 import { registerTsqlSignatures } from "./signatures";
@@ -38,6 +40,20 @@ export function resetLanguageRegistration(): void {
   languageRegistered = false;
 }
 
+/**
+ * Audit #118 test seam — override the Monaco module loader. The dynamic
+ * import is the only real failure point (a failed chunk leaves a blank pane),
+ * so tests swap the loader to force it without re-mocking the whole module.
+ */
+type MonacoModule = typeof import("monaco-editor");
+let monacoLoader: (() => Promise<MonacoModule>) | null = null;
+export function setMonacoLoader(fn: (() => Promise<MonacoModule>) | null): void {
+  monacoLoader = fn;
+}
+export function resetMonacoLoader(): void {
+  monacoLoader = null;
+}
+
 export interface SqlEditorProps {
   /** Full text of the tab being edited. */
   value: string;
@@ -53,6 +69,10 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
+  // Audit #118: loading/ready/error state for the lazy import + retry counter
+  // (each increment re-runs the create effect).
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   // Latest-callback refs: the editor is created once and must not be
   // recreated when the parent re-renders with new closures.
@@ -77,68 +97,78 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
     monaco.editor.setTheme(MONACO_THEME_ID);
   };
 
-  // Create once on mount.
+  // Create on mount; re-runs on every retry (audit #118).
   useEffect(() => {
     let cancelled = false;
     let observer: MutationObserver | null = null;
+    setLoadState("loading");
 
     void (async () => {
-      const monaco = await import("monaco-editor");
-      if (cancelled || !hostRef.current) return;
-      monacoRef.current = monaco;
-      configureMonacoWorkers();
+      try {
+        const monaco = monacoLoader
+          ? await monacoLoader()
+          : await import("monaco-editor");
+        if (cancelled || !hostRef.current) return;
+        monacoRef.current = monaco;
+        configureMonacoWorkers();
 
-      if (!languageRegistered) {
-        languageRegistered = true;
-        monaco.languages.register({ id: TSQL_LANGUAGE_ID });
-        monaco.languages.setMonarchTokensProvider(
-          TSQL_LANGUAGE_ID,
-          tsqlLanguage(),
+        if (!languageRegistered) {
+          languageRegistered = true;
+          monaco.languages.register({ id: TSQL_LANGUAGE_ID });
+          monaco.languages.setMonarchTokensProvider(
+            TSQL_LANGUAGE_ID,
+            tsqlLanguage(),
+          );
+          // Stage E: completion + signature help providers — global per
+          // language, registered once under the same guard.
+          registerTsqlCompletion(monaco);
+          registerTsqlSignatures(monaco);
+        }
+
+        const readVar = domTokenReader();
+        // Define BEFORE create so the theme id resolves at construction.
+        monaco.editor.defineTheme(
+          MONACO_THEME_ID,
+          buildMonacoTheme(readVar, darkRef.current),
         );
-        // Stage E: completion + signature help providers — global per
-        // language, registered once under the same guard.
-        registerTsqlCompletion(monaco);
-        registerTsqlSignatures(monaco);
+
+        const instance = monaco.editor.create(hostRef.current, {
+          value: valueRef.current,
+          language: TSQL_LANGUAGE_ID,
+          theme: MONACO_THEME_ID,
+          automaticLayout: true,
+          minimap: { enabled: false },
+          folding: true,
+          selectOnLineNumbers: true,
+          renderLineHighlight: "all",
+          bracketPairColorization: { enabled: true },
+          guides: { bracketPairs: true, indentation: true },
+          columnSelection: true,
+          scrollBeyondLastLine: false,
+          readOnly: false,
+          ...buildEditorOptions(readVar),
+        });
+        instanceRef.current = instance;
+
+        instance.onDidChangeModelContent(() => {
+          onChangeRef.current(instance.getValue());
+        });
+
+        // Theme tokens are rewritten on :root by the theme engine — watch and
+        // re-sync so syntax colors follow base theme x dark/light live.
+        observer = new MutationObserver(resyncTheme);
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+
+        onReadyRef.current?.(instance);
+        setLoadState("ready");
+      } catch {
+        // Audit #118: a failed import (or setup throw) used to be an unhandled
+        // rejection leaving a blank pane — show a retryable error instead.
+        if (!cancelled) setLoadState("error");
       }
-
-      const readVar = domTokenReader();
-      // Define BEFORE create so the theme id resolves at construction.
-      monaco.editor.defineTheme(
-        MONACO_THEME_ID,
-        buildMonacoTheme(readVar, darkRef.current),
-      );
-
-      const instance = monaco.editor.create(hostRef.current, {
-        value: valueRef.current,
-        language: TSQL_LANGUAGE_ID,
-        theme: MONACO_THEME_ID,
-        automaticLayout: true,
-        minimap: { enabled: false },
-        folding: true,
-        selectOnLineNumbers: true,
-        renderLineHighlight: "all",
-        bracketPairColorization: { enabled: true },
-        guides: { bracketPairs: true, indentation: true },
-        columnSelection: true,
-        scrollBeyondLastLine: false,
-        readOnly: false,
-        ...buildEditorOptions(readVar),
-      });
-      instanceRef.current = instance;
-
-      instance.onDidChangeModelContent(() => {
-        onChangeRef.current(instance.getValue());
-      });
-
-      // Theme tokens are rewritten on :root by the theme engine — watch and
-      // re-sync so syntax colors follow base theme x dark/light live.
-      observer = new MutationObserver(resyncTheme);
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style"],
-      });
-
-      onReadyRef.current?.(instance);
     })();
 
     return () => {
@@ -148,7 +178,7 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
       instanceRef.current = null;
       monacoRef.current = null;
     };
-  }, []);
+  }, [attempt]);
 
   // Dark/light variant changed: re-apply the base theme.
   useEffect(() => {
@@ -163,5 +193,26 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
     instance.setValue(value);
   }, [value]);
 
-  return <div ref={hostRef} className="nv-sql-editor" data-testid="sql-editor-host" />;
+  return (
+    <>
+      <div ref={hostRef} className="nv-sql-editor" data-testid="sql-editor-host" />
+      {loadState === "loading" && (
+        <div className="nv-editor-note" role="status">
+          {t.editor.monacoLoading}
+        </div>
+      )}
+      {loadState === "error" && (
+        <div className="nv-load-error" role="alert">
+          <Icon name="alert" size={12} /> {t.editor.monacoLoadFailed}
+          <button
+            type="button"
+            className="nv-btn sm"
+            onClick={() => setAttempt((a) => a + 1)}
+          >
+            {t.editor.retry}
+          </button>
+        </div>
+      )}
+    </>
+  );
 }
