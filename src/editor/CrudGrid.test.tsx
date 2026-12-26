@@ -582,6 +582,33 @@ describe("keyboard navigation", () => {
     expect(docState().draftText ?? null).toBeNull();
   });
 
+  // Audit #145: Edit > Paste routes through the same seeded-edit path.
+
+  it("audit #145: the nv-grid-paste event seeds the cell editor like Ctrl+V", async () => {
+    const view = await renderLoaded();
+    readTextMock.mockResolvedValue("pasted");
+    fireEvent.click(cellAt(view, 0, 1));
+    act(() => {
+      window.dispatchEvent(new CustomEvent("nv-grid-paste"));
+    });
+    await waitFor(() => expect(docState().draftText).toBe("pasted"));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input.value).toBe("pasted");
+  });
+
+  it("audit #145: nv-grid-paste with no selection never touches the clipboard", async () => {
+    await renderLoaded();
+    readTextMock.mockResolvedValue("pasted");
+    act(() => {
+      window.dispatchEvent(new CustomEvent("nv-grid-paste"));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(readTextMock).not.toHaveBeenCalled();
+    expect(docState().draftText ?? null).toBeNull();
+  });
+
   it("fix #24: Ctrl+C copies an insert-row draft", async () => {
     const view = await renderLoaded();
     fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)

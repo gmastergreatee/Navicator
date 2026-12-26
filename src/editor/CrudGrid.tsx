@@ -447,6 +447,22 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     [connectionId, nodeId, identityAllowed],
   );
 
+  // Audit #145: paste the clipboard into the selected cell (seeds the editor —
+  // Enter/Tab commits, Esc cancels). Shared by the in-grid Ctrl+V binding and
+  // the `nv-grid-paste` window event that Edit > Paste dispatches on grid tabs.
+  const pasteClipboard = useCallback((): void => {
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined) return;
+    const sel = fresh.selectedCell;
+    if (sel === null) return;
+    const token = sel.rowToken;
+    const col = sel.colIndex;
+    void readText().then((text) => {
+      if (text === null || text === "") return;
+      startEdit(token, col, text);
+    });
+  }, [connectionId, nodeId, startEdit]);
+
   /** Write one committed value into the edit buffer — insert rows go through
    *  setInsertCell, loaded rows through setCellEdit (stack semantics). */
   const applyEdit = useCallback(
@@ -685,13 +701,20 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     const onUndo = (): void => {
       undoSelection();
     };
+    // Audit #145: Edit > Paste lands here on grid tabs — same path as the
+    // in-grid Ctrl+V binding.
+    const onPaste = (): void => {
+      pasteClipboard();
+    };
     window.addEventListener("nv-grid-undo", onUndo);
+    window.addEventListener("nv-grid-paste", onPaste);
     return () => {
       window.removeEventListener("nv-grid-goto-row", onGoto);
       window.removeEventListener("nv-grid-filter", onFilter);
       window.removeEventListener("nv-grid-undo", onUndo);
+      window.removeEventListener("nv-grid-paste", onPaste);
     };
-  }, [undoSelection]);
+  }, [undoSelection, pasteClipboard]);
 
   /** Jump to an absolute row index: fetch its page and scroll it into view.
    *  Clamped to [0, totalRows-1] when the count is known; unfetched windows
@@ -924,19 +947,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       // Fix #55: Ctrl/Cmd+V pastes the clipboard text into the selected cell
       // by seeding the editor with it (Enter/Tab commits, Esc cancels) — the
       // same gated path as type-to-edit, so identity/gated columns stay
-      // no-ops and an empty clipboard is a silent no-op.
+      // no-ops and an empty clipboard is a silent no-op. Audit #145 shares
+      // this path with Edit > Paste via the nv-grid-paste event.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
         e.preventDefault();
-        if (sel === null) return;
-        const token = sel.rowToken;
-        const col = sel.colIndex;
-        void readText().then((text) => {
-          if (text === null || text === "") return;
-          startEdit(token, col, text);
-        });
+        pasteClipboard();
       }
     },
-    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review, identityAllowed],
+    [connectionId, nodeId, selectCell, startEdit, pasteClipboard, ctxMenu, longText, review, identityAllowed],
   );
 
   // --- render -------------------------------------------------------------------------

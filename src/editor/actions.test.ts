@@ -488,6 +488,43 @@ describe("grid-tab fallback — no Monaco instance mounted (audit #104/#148/#152
     workspaceActive.current = {};
   });
 
+  it("pasteActive on a grid tab dispatches nv-grid-paste, never touches Monaco", () => {
+    workspaceTabs.current = { g1: gridTab("g1", "c1", "n1") };
+    workspaceActive.current = { c1: "g1" };
+    const seen: Array<{ type: string }> = [];
+    vi.stubGlobal("window", {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: (e: Event) => {
+        seen.push(e as unknown as { type: string });
+        return true;
+      },
+    });
+    try {
+      pasteActive();
+    } finally {
+      vi.unstubAllGlobals();
+      workspaceTabs.current = {};
+      workspaceActive.current = {};
+    }
+    expect(seen.map((e) => e.type)).toEqual(["nv-grid-paste"]);
+    expect(editMocks.pasteFromClipboard).not.toHaveBeenCalled();
+  });
+
+  it("pasteActive on an editor tab keeps the Monaco paste path", () => {
+    workspaceTabs.current = {
+      e1: { id: "e1", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
+    };
+    workspaceActive.current = { c1: "e1" };
+    setActiveEditor(fakeInstance({ model: null }), "c1", "e1");
+
+    pasteActive();
+
+    expect(editMocks.pasteFromClipboard).toHaveBeenCalledTimes(1);
+    workspaceTabs.current = {};
+    workspaceActive.current = {};
+  });
+
   it("an editor tab reached through the fallback keeps the Monaco save path", () => {
     workspaceTabs.current = {
       e1: { id: "e1", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },

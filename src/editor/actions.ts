@@ -193,6 +193,13 @@ export function copyActive(): void {
 }
 
 export function pasteActive(): void {
+  // Audit #145: grid tabs have no Monaco document — route the paste through the
+  // mounted grid (same window-event pattern as undoActive / nv-grid-undo).
+  const tab = resolveActiveTab();
+  if (tab !== null && isGridTab(tab)) {
+    window.dispatchEvent(new CustomEvent("nv-grid-paste"));
+    return;
+  }
   withInstance((instance) => {
     void pasteFromClipboard(instance);
   });
