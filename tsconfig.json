@@ -16,6 +16,10 @@
 
     /* Linting */
     "strict": true,
+    /* Audit follow-up (#139 regression): window.test.ts imports node:fs /
+     * node:url; TS 6 does not auto-include @types/node globals without an
+     * explicit types entry, so name it (module imports resolve as usual). */
+    "types": ["node"],
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
