@@ -1346,9 +1346,12 @@ html[data-motion="off"] *::after {
 }
 
 /* M7 Stage C: CSV export options dialog — compact centered card with three
-   fieldsets and a slide-out footer (house modal chrome). */
+   fieldsets and a slide-out footer (house modal chrome).
+   Audit #103/#147: compound selector — see the import-overlay note; the
+   single-class rule lost the specificity tie to `.nv-overlay` and pinned the
+   dialog to the right edge. */
 
-.export-overlay {
+.nv-overlay.export-overlay {
   align-items: center;
   justify-content: center;
 }

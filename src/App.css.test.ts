@@ -226,18 +226,43 @@ describe("App.css: keyframes and shorthands", () => {
 
 describe("App.css: centered overlays outrank the .nv-overlay side-dock default", () => {
   /**
-   * Audit #102/#146: `.nv-overlay` docks slide-overs to the right
+   * Audit #102/#103/#146/#147: `.nv-overlay` docks slide-overs to the right
    * (justify-content:flex-end). A centered overlay root must therefore WIN the
    * cascade — by appearing after `.nv-overlay` in source order, or by a
    * compound selector whose specificity (0,2,0) beats the plain class
-   * (0,1,0). The old single-class `.import-overlay` rule sat BEFORE
-   * `.nv-overlay` and lost the equal-specificity tie, pinning the wizard to
-   * the right edge at every window size.
+   * (0,1,0). The old single-class `.export-overlay`/`.import-overlay` rules
+   * sat BEFORE `.nv-overlay` and lost the equal-specificity tie, pinning both
+   * dialogs to the right edge at every window size.
    */
-  it("the import overlay centers via a compound selector", () => {
-    const rule = ruleBlock(stripped, "\n.nv-overlay.import-overlay {");
-    expect(rule).toMatch(/align-items:\s*center;/);
-    expect(rule).toMatch(/justify-content:\s*center;/);
+  it("the export and import overlays center via compound selectors", () => {
+    for (const selector of ["\n.nv-overlay.export-overlay {", "\n.nv-overlay.import-overlay {"]) {
+      const rule = ruleBlock(stripped, selector);
+      expect(rule).toMatch(/align-items:\s*center;/);
+      expect(rule).toMatch(/justify-content:\s*center;/);
+    }
+  });
+
+  it("no centered overlay rule loses to .nv-overlay on order AND specificity", () => {
+    const nvAt = stripped.indexOf("\n.nv-overlay {");
+    expect(nvAt).toBeGreaterThan(-1);
+    const offenders: string[] = [];
+    for (const m of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = m[1].trim().replace(/\s+/g, " ");
+      // Only overlay ROOT rules (a token ending in "overlay"), never the
+      // [data-closing] exit rules or descendant selectors.
+      if (!/(^|\s)\.?[\w-]*overlay(\s*\{|$)/.test(`${selector} {`)) continue;
+      if (!/justify-content:\s*center/.test(m[2])) continue;
+      const classes = selector.match(/\.[\w-]+/g) ?? [];
+      const afterInSource = stripped.indexOf(selector) > nvAt;
+      if (classes.length < 2 && !afterInSource) offenders.push(selector);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it(".nv-overlay itself still docks slide-overs to the right edge", () => {
+    expect(ruleBlock(stripped, "\n.nv-overlay {")).toMatch(
+      /justify-content:\s*flex-end;/,
+    );
   });
 });
 
