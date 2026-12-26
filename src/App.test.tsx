@@ -2,8 +2,10 @@
 /**
  * App root contract (src/App.tsx): global keyboard shortcuts — Ctrl/Cmd+K and
  * Ctrl/Cmd+P open the command palette, Ctrl/Cmd+N opens the connection manager
- * for a NEW connection, Escape asks every open overlay to close through its
- * store-driven exit phase (About has no exit phase in M1 and closes at once).
+ * for a NEW connection, Escape closes ONLY the topmost overlay (audit #101):
+ * stacking is the AppShell DOM order — Import > About > Settings > Palette >
+ * Manager — skipping overlays already in their exit phase (About has no exit
+ * phase in M1 and closes at once).
  * The boot splash renders until loadAll settles; shortcut wiring is active
  * from the first render regardless of boot state.
  */
@@ -42,6 +44,7 @@ vi.mock("./theme/engine", () => ({
 
 import App from "./App";
 import { store } from "./state/store";
+import type { ConnectionSummary } from "./api";
 import { DEFAULT_SETTINGS } from "./state/settings";
 import { newTab, resetWorkspace, workspace } from "./editor/workspace";
 import { resetActiveEditor, setActiveEditor } from "./editor/activeEditor";
@@ -66,6 +69,8 @@ function resetStore(): void {
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,
+    importOpen: false,
+    importClosing: false,
     testResults: {},
     busy: false,
     trees: {},
@@ -106,6 +111,27 @@ async function flush(): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
+}
+
+/** Minimal ConnectionSummary for store-seeding tests. */
+function conn(id: string) {
+  return {
+    id,
+    name: `conn-${id}`,
+    engine: "mssql",
+    host: null,
+    port: null,
+    database: null,
+    user: null,
+    auth_mode: "password",
+    tls: false,
+    color: null,
+    note: null,
+    has_password: true,
+    created_at: 0,
+    updated_at: 0,
+    config: {} as ConnectionSummary["config"],
+  };
 }
 
 describe("global keyboard shortcuts", () => {
@@ -189,7 +215,7 @@ describe("global keyboard shortcuts", () => {
     expect(reloadMock).not.toHaveBeenCalled();
   });
 
-  it("Escape closes every open overlay through its exit phase; About closes at once", async () => {
+  it("Escape closes ONLY the topmost overlay — About outranks Settings/Palette/Manager (audit #101)", async () => {
     render(<App />);
     await flush();
     act(() => {
@@ -199,12 +225,71 @@ describe("global keyboard shortcuts", () => {
     fireEvent.keyDown(window, { key: "Escape" });
 
     const s = store.getState();
-    // Exit phase: open stays true so the element plays its exit animation.
-    expect(s.paletteClosing).toBe(true);
-    expect(s.managerClosing).toBe(true);
-    expect(s.settingsClosing).toBe(true);
-    // About has no exit phase (M1) — it closes immediately.
+    // About is topmost (import closed): no exit phase — closes immediately.
     expect(s.aboutOpen).toBe(false);
+    // Everything below stays fully open — no exit phases started.
+    expect(s.paletteClosing).toBe(false);
+    expect(s.managerClosing).toBe(false);
+    expect(s.settingsClosing).toBe(false);
+
+    // Repeated Escape unwinds one level at a time: settings, palette, manager.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().settingsClosing).toBe(true);
+    expect(store.getState().paletteClosing).toBe(false);
+    expect(store.getState().managerClosing).toBe(false);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().paletteClosing).toBe(true);
+    expect(store.getState().managerClosing).toBe(false);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().managerClosing).toBe(true);
+  });
+
+  it("the import wizard outranks everything — Escape closes it first (audit #101)", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({
+        connections: [conn("conn1")],
+        selectedConnectionId: "conn1",
+        importOpen: true,
+        aboutOpen: true,
+      });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().importClosing).toBe(true);
+    expect(store.getState().aboutOpen).toBe(true); // untouched underneath
+
+    // The exiting wizard no longer blocks: the next Escape unwinds About.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().aboutOpen).toBe(false);
+    expect(store.getState().importClosing).toBe(true); // stays as-is
+  });
+
+  it("importOpen without a selected connection is not mounted — Escape skips it", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({ importOpen: true, aboutOpen: true, selectedConnectionId: null });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().aboutOpen).toBe(false);
+    expect(store.getState().importClosing).toBe(false); // the wizard never rendered
+  });
+
+  it("an overlay already exiting is skipped — Escape reaches the next one down", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({ paletteOpen: true, paletteClosing: true, managerOpen: true });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.getState().managerClosing).toBe(true);
+    expect(store.getState().paletteClosing).toBe(true); // untouched, still exiting
   });
 
   it("Escape with nothing open is a harmless no-op", async () => {

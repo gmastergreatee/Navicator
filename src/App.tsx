@@ -3,7 +3,7 @@
  * starts the OS color-scheme watcher, and wires global keyboard shortcuts
  * (Ctrl+K / Ctrl+P palette, Ctrl+N new connection, Ctrl+O / Ctrl+Shift+S
  * file open/save, Ctrl+W close tab, Ctrl+S save tab, Ctrl+R reload,
- * Ctrl+, preferences; Escape closes overlays).
+ * Ctrl+, preferences; Escape closes the topmost overlay only (audit #101).
  * Layout itself lives in AppShell and is driven by the active UI mode.
  */
 
@@ -136,15 +136,22 @@ export default function App() {
         return;
       }
       if (e.key === "Escape") {
-        // Ask every open overlay to close through its own exit animation
-        // (store-driven closing phase, see components/overlay-motion.ts).
-        // Closed overlays: requestCloseX guards itself — no-op. The About
-        // dialog has no exit phase (M1) — it closes immediately.
-        requestCloseManager();
-        requestClosePalette();
-        requestCloseSettings();
-        requestCloseImport();
-        closeAbout();
+        // Audit #101: close ONLY the topmost overlay. Every overlay shares
+        // the .nv-overlay scrim z-index, so the visual stacking order is the
+        // AppShell DOM order: Import > About > Settings > Palette > Manager.
+        // Overlays already in their exit phase are skipped — they are fading,
+        // not the visible topmost (a double-tap unwinds two levels). The
+        // requestCloseX helpers stay self-guarded; About has no exit phase.
+        const s = store.getState();
+        const importMounted =
+          s.importOpen &&
+          !s.importClosing &&
+          s.connections.some((c) => c.id === s.selectedConnectionId);
+        if (importMounted) requestCloseImport();
+        else if (s.aboutOpen) closeAbout();
+        else if (s.settingsOpen && !s.settingsClosing) requestCloseSettings();
+        else if (s.paletteOpen && !s.paletteClosing) requestClosePalette();
+        else if (s.managerOpen && !s.managerClosing) requestCloseManager();
       }
     }
     window.addEventListener("keydown", onKeyDown, true);
