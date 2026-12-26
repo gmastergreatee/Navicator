@@ -586,6 +586,92 @@ describe("fix #38: keyboard cell selection", () => {
   });
 });
 
+describe("audit #56: PageUp/PageDown/Ctrl+Home navigation", () => {
+  /** The single highlighted cell's text (selection is always one cell). */
+  function selText(view: ReturnType<typeof render>): string {
+    return (view.container.querySelector(".nv-grid-cell-sel") as HTMLElement).textContent;
+  }
+
+  it("PageDown/PageUp jump a full viewport of rows (13 at the 320px fallback)", async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => [i, `r${i}`]);
+    queryPageMock.mockResolvedValue(page(rows, 100));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" }); // row 1
+    fireEvent.keyDown(grid, { key: "PageDown" }); // +13 → row 14
+    expect(selText(view)).toBe("14");
+    fireEvent.keyDown(grid, { key: "PageUp" }); // -13 → row 1
+    expect(selText(view)).toBe("1");
+  });
+
+  it("Ctrl+Home (and meta+Home) jumps to the first cell", async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => [i, `r${i}`]);
+    queryPageMock.mockResolvedValue(page(rows, 100));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    fireEvent.keyDown(grid, { key: "PageDown" }); // row 13
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    expect(selText(view)).toBe("0");
+    fireEvent.keyDown(grid, { key: "PageDown" }); // row 13 again
+    fireEvent.keyDown(grid, { key: "Home", metaKey: true }); // mac variant
+    expect(selText(view)).toBe("0");
+  });
+
+  it("jumps clamp at the first and last rows", async () => {
+    queryPageMock.mockResolvedValue(page([[0, "a"], [1, "b"], [2, "c"]], 3));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(3));
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" }); // row 1
+    fireEvent.keyDown(grid, { key: "PageDown" }); // clamps to last row (2)
+    expect(selText(view)).toBe("2");
+    fireEvent.keyDown(grid, { key: "PageUp" }); // back to row 0
+    expect(selText(view)).toBe("0");
+    fireEvent.keyDown(grid, { key: "PageUp" }); // stays at row 0, no crash
+    expect(selText(view)).toBe("0");
+  });
+
+  it("a far PageDown fetches the page containing the jump target", async () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => [i, `r${i}`]);
+    // Offset-correct pages: currentRow indexes rows[rowIndex - offset].
+    queryPageMock.mockImplementation(async (_id: string, offset: number) =>
+      page(rows.slice(offset, offset + PAGE_SIZE), 1000),
+    );
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    // 39 PageDowns from row 0 land on row 507 — inside page offset 500.
+    for (let i = 0; i < 39; i++) fireEvent.keyDown(grid, { key: "PageDown" });
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-grid-cell-sel")?.textContent).toBe("507"),
+    );
+    expect(queryPageMock).toHaveBeenCalledWith("r1", 500, PAGE_SIZE);
+  });
+
+  it("an empty result set ignores the page keys", async () => {
+    queryPageMock.mockResolvedValue(page([], 0));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-note")).not.toBeNull());
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+
+    fireEvent.keyDown(grid, { key: "PageDown" });
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    expect(view.container.querySelectorAll(".nv-grid-cell-sel")).toHaveLength(0);
+  });
+});
+
 describe("row-count footer (audit #92)", () => {
   it("shows the stored total row count after loading", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]]));

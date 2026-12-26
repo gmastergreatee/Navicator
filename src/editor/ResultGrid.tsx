@@ -372,6 +372,42 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         }
         return;
       }
+      // Audit #56: PageUp/PageDown jump a full viewport of rows, Ctrl/Cmd+Home
+      // jumps to the first cell. The target row is scrolled into view and its
+      // page is fetched directly — programmatic scrollTop assignment does not
+      // fire a scroll event on its own, so the windowing math is mirrored from
+      // onScroll here instead of relying on the event.
+      if (
+        e.key === "PageDown" ||
+        e.key === "PageUp" ||
+        ((e.ctrlKey || e.metaKey) && e.key === "Home")
+      ) {
+        e.preventDefault();
+        const pageRows = Math.max(1, Math.floor(viewportHeight / ROW_HEIGHT));
+        const cur = sel ?? { row: 0, col: 0 };
+        const next =
+          e.key === "PageDown"
+            ? { row: Math.min(cur.row + pageRows, totalRef.current - 1), col: cur.col }
+            : e.key === "PageUp"
+              ? { row: Math.max(cur.row - pageRows, 0), col: cur.col }
+              : { row: 0, col: 0 };
+        setSel(next);
+        const el = scrollRef.current;
+        if (el !== null) {
+          const top = HEADER_HEIGHT + next.row * ROW_HEIGHT;
+          const bottom = top + ROW_HEIGHT;
+          if (top < el.scrollTop) el.scrollTop = Math.max(0, top - HEADER_HEIGHT);
+          else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+          setScrollTop(el.scrollTop);
+          const { start, end } = visibleRange(
+            el.scrollTop,
+            Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT),
+            totalRef.current,
+          );
+          void ensure(resultId, start, end);
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C") && sel !== null) {
         const c = cacheRef.current;
         const row =
@@ -383,7 +419,7 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         if (row !== undefined && row !== null) void copyText(row.map(csvField).join(","));
       }
     },
-    [sel, displayRows],
+    [sel, displayRows, viewportHeight, ensure, resultId],
   );
 
   const onScroll = useCallback(
