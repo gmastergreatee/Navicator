@@ -265,6 +265,9 @@ export function buildFlow(
     type: "tableCard",
     position: { x: (i % cols) * CELL_X, y: Math.floor(i / cols) * CELL_Y },
     data: { table, onFocus } satisfies TableCardData,
+    // Audit #90: React Flow renders nodes with role/aria-label from this;
+    // without it every card announces only its (empty) custom-card text.
+    ariaLabel: t.diagram.nodeAria(table.schema + "." + table.name, table.columns.length),
   }));
   const known = new Set(tables.map((tb) => tb.id));
   const edges: Edge[] = graph.edges
@@ -451,6 +454,13 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
     [graph],
   );
 
+  // Audit #90: double-click and Enter share one "open this table" path.
+  const openTable = (node: Node): void => {
+    const d = node.data as TableCardData;
+    selectConnection(connId);
+    openGridTab(connId, tableNodeId(db, d.table), `${d.table.schema}.${d.table.name}`);
+  };
+
   return (
     <div className="nv-diagram" data-conn={connId}>
       <div className="nv-diagram-bar">
@@ -582,9 +592,20 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
             // Stage D task 4: open the table's grid tab, like the tree's
             // double-click. The connection is already selected (the panel
             // renders inside it), but mirror the tree for safety.
-            const d = node.data as TableCardData;
-            selectConnection(connId);
-            openGridTab(connId, tableNodeId(db, d.table), `${d.table.schema}.${d.table.name}`);
+            openTable(node);
+          }}
+          // Audit #90: keyboard parity for double-click — Enter on a focused
+          // node card opens the table's grid tab. Buttons inside the card
+          // (focus toggle) handle their own Enter click, so they are skipped.
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            const target = event.target as HTMLElement | null;
+            if (target === null || target.closest("button") !== null) return;
+            const wrapper = target.closest(".react-flow__node");
+            const id = wrapper?.getAttribute("data-id") ?? null;
+            if (id === null) return;
+            const node = nodesRef.current.find((n) => n.id === id);
+            if (node !== undefined) openTable(node);
           }}
           onEdgeClick={(_event, edge) => {
             setHlEdges((prev) => {

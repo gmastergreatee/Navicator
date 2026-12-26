@@ -290,6 +290,8 @@ export const en = {
     counts: "{tables} tables · {relations} relations",
     pk: "PK",
     notNull: "NOT NULL",
+    // Audit #90: accessible name for a table card on the diagram canvas.
+    nodeAria: (name: string, columns: number) => `Table ${name}, ${columns} columns`,
   },
   tree: {
     title: "Schema",

@@ -505,6 +505,61 @@ describe("DiagramPanel", () => {
     expect(last?.minZoom).toBeLessThan(FIT_MIN_ZOOM);
   });
 
+  it("every card carries an accessible name (audit #90)", () => {
+    const { nodes } = buildFlow(fixture());
+    expect(nodes[0]?.ariaLabel).toBe(t.diagram.nodeAria("dbo.customers", 2));
+    expect(nodes[1]?.ariaLabel).toBe(t.diagram.nodeAria("dbo.orders", 2));
+    // Names differ per card — a screen reader can tell them apart.
+    expect(nodes[0]?.ariaLabel).not.toBe(nodes[1]?.ariaLabel);
+    // Even a column-less table gets a sane name.
+    const [bare] = buildFlow({
+      tables: [{ id: "s.t", schema: "s", name: "t", columns: [] }],
+      edges: [],
+    }).nodes;
+    expect(bare?.ariaLabel).toBe(t.diagram.nodeAria("s.t", 0));
+  });
+
+  it("Enter on a focused card opens its grid tab; buttons are excluded (audit #90)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    // Enter on the card body (not a button) = keyboard double-click.
+    const card = screen.getByText("customers").closest(".nv-diagram-card");
+    fireEvent.keyDown(card as HTMLElement, { key: "Enter" });
+    expect(openGridTab).toHaveBeenCalledWith(
+      "c1",
+      "table:TestDb:dbo:customers",
+      "dbo.customers",
+    );
+    openGridTab.mockClear();
+    // Enter on the focus button belongs to the button — no grid tab.
+    const focusBtn = screen.getAllByLabelText(t.diagram.focusOn)[0] as HTMLElement;
+    fireEvent.keyDown(focusBtn, { key: "Enter" });
+    expect(openGridTab).not.toHaveBeenCalled();
+    // Other keys are inert.
+    fireEvent.keyDown(card as HTMLElement, { key: "Escape" });
+    expect(openGridTab).not.toHaveBeenCalled();
+  });
+
+  it("the canvas key handler ignores non-node and unknown targets (audit #90)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    const onKeyDown = flowProps[flowProps.length - 1]?.onKeyDown as
+      | ((ev: { key: string; target: HTMLElement }) => void)
+      | undefined;
+    expect(onKeyDown).toBeTypeOf("function");
+    const fake = (target: HTMLElement | null) =>
+      onKeyDown?.({ key: "Enter", target: target as HTMLElement });
+    // A target outside any node wrapper: no open.
+    fake(document.createElement("div"));
+    // A wrapper whose id matches no table: no open. The fake closest() is
+    // selector-aware so the button guard (closest "button") still sees null.
+    const orphan = document.createElement("div");
+    orphan.closest = ((sel: string) =>
+      sel === ".react-flow__node" ? ({ getAttribute: () => "dbo.gone" } as never) : null) as never;
+    fake(orphan);
+    expect(openGridTab).not.toHaveBeenCalled();
+  });
+
   it("the Fit button re-fits the view on demand (I-7)", async () => {
     render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
     await screen.findByText("customers");
