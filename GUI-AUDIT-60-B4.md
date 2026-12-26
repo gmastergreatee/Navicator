@@ -50,7 +50,7 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 137 | Settings schemes | Enter in "Scheme name" input doesn't save (button-only); label ends "â€¦" implying a dialog that never opens | live probe **FIXED** |
 | 138 | Import wizard small-window | At 460Ã—330 wizard body doesn't scroll: footer Cancel/Next overlaps Delimiter row; Encoding clipped; card still right-pinned | screenshot t10 **FIXED** |
 | 139 | Window menu | "Close window" never closes: closeâ†’CloseRequestedâ†’preventâ†’flushâ†’`w.destroy()` but `core:window:allow-destroy` missing from capabilities/default.json â†’ ACL error swallowed | live: invoke destroy â†’ "not allowed by ACL"; process alive **FIXED** |
-| 140 | Sidebar a11y | Connection list has no arrow-key selection nav â€” only Tab between buttons; Alt+Arrow reorders only while focused | Sidebar.tsx:174-178 (moveBy=reorder) |
+| 140 | Sidebar a11y | Connection list has no arrow-key selection nav â€” only Tab between buttons; Alt+Arrow reorders only while focused | Sidebar.tsx:174-178 (moveBy=reorder) **FIXED** |
 | 141 | Grid filter | Escape in "Filter loaded rows" input does not clear the filter (must reselect+delete text) | live: val stays "zzz", rows 0 |
 | 142 | View menu | Dock-panel items (Query History/Snippets/Query Log) never show the open-state "âœ“" checkmark, unlike "âœ“Connection list"; no way to see which panels are open from the menu | live: history panel open, menu check span empty while Connection list shows âœ“ |
 | 143 | Grid undo | Ctrl+Z / Editâ†’Undo do nothing on grid tabs â€” `undoActive` wraps Monaco only (`withInstance`); committed cell edits can't be undone (grid has no undo stack) | live: typed "a"â†’Enter committed, Ctrl+Z â†’ cell stays "a" |

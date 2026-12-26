@@ -305,3 +305,83 @@ describe("sidebar delete failure surfacing (audit #135)", () => {
     expect(document.body.textContent).not.toContain("row locked");
   });
 });
+// Audit #140: arrow-key focus navigation across connection rows (roving
+// tabIndex, same pattern as the tree). Plain arrows walk focus through the
+// VISIBLE list; Alt+arrows still reorder.
+describe("sidebar arrow-key focus navigation (audit #140)", () => {
+  const mainBtn = (id: string): HTMLButtonElement =>
+    rowEl(id).querySelector(".nv-conn-main") as HTMLButtonElement;
+
+  it("ArrowDown moves focus to the next row, ArrowUp back", () => {
+    mainBtn("a").focus();
+    fireEvent.keyDown(mainBtn("a"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(mainBtn("b"));
+    fireEvent.keyDown(mainBtn("b"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(mainBtn("a"));
+  });
+
+  it("the first and last rows have no neighbour to move to", () => {
+    mainBtn("a").focus();
+    fireEvent.keyDown(mainBtn("a"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(mainBtn("a"));
+    mainBtn("c").focus();
+    fireEvent.keyDown(mainBtn("c"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(mainBtn("c"));
+  });
+
+  it("arrows walk the filtered (visible) list only", () => {
+    fireEvent.change(document.querySelector<HTMLInputElement>("input.nv-conn-filter")!, {
+      target: { value: "Cha" },
+    });
+    // Only "c" is visible: down/up are no-ops.
+    mainBtn("c").focus();
+    fireEvent.keyDown(mainBtn("c"), { key: "ArrowDown" });
+    fireEvent.keyDown(mainBtn("c"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(mainBtn("c"));
+  });
+
+  it("focus from a row action button also navigates", () => {
+    const testBtn = rowEl("a").querySelector<HTMLButtonElement>(".nv-conn-actions button[title]")!;
+    testBtn.focus();
+    fireEvent.keyDown(testBtn, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(mainBtn("b"));
+  });
+
+  it("roving tabIndex: first row tabbable, others -1; selection takes over", () => {
+    expect(mainBtn("a").tabIndex).toBe(0);
+    expect(mainBtn("b").tabIndex).toBe(-1);
+    expect(mainBtn("c").tabIndex).toBe(-1);
+    act(() => {
+      store.set({ selectedConnectionId: "b" });
+    });
+    expect(mainBtn("a").tabIndex).toBe(-1);
+    expect(mainBtn("b").tabIndex).toBe(0);
+    expect(mainBtn("c").tabIndex).toBe(-1);
+  });
+
+  it("a selection hidden by the filter hands tabIndex to the first visible row", () => {
+    act(() => {
+      store.set({ selectedConnectionId: "b" });
+    });
+    fireEvent.change(document.querySelector<HTMLInputElement>("input.nv-conn-filter")!, {
+      target: { value: "Cha" },
+    });
+    expect(mainBtn("c").tabIndex).toBe(0);
+  });
+
+  it("a single-row list is a no-op", () => {
+    act(() => {
+      store.set({ connections: [conn("a", "Alpha")], selectedConnectionId: null });
+    });
+    mainBtn("a").focus();
+    fireEvent.keyDown(mainBtn("a"), { key: "ArrowDown" });
+    fireEvent.keyDown(mainBtn("a"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(mainBtn("a"));
+  });
+
+  it("plain arrows never reorder (reorder needs Alt)", () => {
+    fireEvent.keyDown(mainBtn("a"), { key: "ArrowDown" });
+    expect(reorderCalls()).toHaveLength(0);
+    expect(order()).toEqual(["a", "b", "c"]);
+  });
+});

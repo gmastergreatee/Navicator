@@ -6,7 +6,7 @@
  * storms).
  */
 
-import { useMemo, useState, type MouseEvent } from "react";
+import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { en as t } from "../i18n/en";
 import {
   deleteConnection,
@@ -51,6 +51,14 @@ export default function Sidebar() {
   const [filter, setFilter] = useState("");
   // Audit #135: a failed delete keeps its row and shows the error below it.
   const [deleteError, setDeleteError] = useState<{ id: string; msg: string } | null>(null);
+  // Audit #140: roving focus for the connection list — arrow keys move
+  // focus between rows (same pattern as Tree.tsx). The selected row (or the
+  // first row when nothing selected) owns tabIndex 0 so Tab lands here and
+  // the list is never left with zero tabbable rows.
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const focusRow = (id: string): void => {
+    rowRefs.current.get(id)?.focus();
+  };
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (q === "") return state.connections;
@@ -158,6 +166,14 @@ export default function Sidebar() {
         {visible.map((c) => {
           const selectedRow = c.id === state.selectedConnectionId;
           const result = state.testResults[c.id];
+          // Audit #140: roving tabIndex — the selected row owns it; when
+          // nothing selected (or the selection is filtered out) the first
+          // visible row does.
+          const rovingRow =
+            state.selectedConnectionId !== null &&
+            visible.some((v) => v.id === state.selectedConnectionId)
+              ? state.selectedConnectionId
+              : (visible[0]?.id ?? null);
           return (
             <li
               key={c.id}
@@ -185,13 +201,29 @@ export default function Sidebar() {
               onDragEnd={() => setDragId(null)}
               onContextMenu={openCtx}
               onKeyDown={(e) => {
-                if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-                e.preventDefault();
-                moveBy(c.id, e.key === "ArrowUp" ? -1 : 1);
+                if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                  e.preventDefault();
+                  moveBy(c.id, e.key === "ArrowUp" ? -1 : 1);
+                  return;
+                }
+                // Audit #140: plain arrows move focus between rows; at the
+                // ends of the VISIBLE list it is a no-op (the filter narrows
+                // what arrows walk through).
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const idx = visible.indexOf(c);
+                  const next = e.key === "ArrowDown" ? visible[idx + 1] : visible[idx - 1];
+                  if (next !== undefined) focusRow(next.id);
+                }
               }}
             >
               <button
+                ref={(el) => {
+                  if (el) rowRefs.current.set(c.id, el);
+                  else rowRefs.current.delete(c.id);
+                }}
                 className="nv-conn-main"
+                tabIndex={rovingRow === c.id ? 0 : -1}
                 onClick={() => selectConnection(c.id)}
                 title={c.note ?? undefined}
               >
