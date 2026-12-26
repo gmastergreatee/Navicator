@@ -20,7 +20,7 @@ delete this file when all 60 are done.
 | 54 | Tree | No Ctrl+C on a focused tree row — copy only via context menu | fixed |
 | 55 | CrudGrid | No Ctrl+V paste support (Ctrl+C copy exists) | fixed |
 | 56 | ResultGrid | No PageUp/PageDown/Ctrl+Home keyboard navigation for long result sets | fixed |
-| 57 | ResultGrid | "Copy all rows" omits the header row while Export dialog offers include-headers — inconsistent | open |
+| 57 | ResultGrid | "Copy all rows" omits the header row while Export dialog offers include-headers — inconsistent | fixed |
 | 58 | Sidebar | Connection list has no filter/search box (tree has type-ahead only) | fixed |
 | 59 | Settings | History cap number input accepts 0/NaN on every keystroke (min=1/max=5000 declared, never enforced on change) | fixed |
 | 60 | Settings | Scheme delete is a single click with no confirm — every other destructive action is two-step | fixed |
