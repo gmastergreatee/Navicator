@@ -224,6 +224,23 @@ describe("App.css: keyframes and shorthands", () => {
   });
 });
 
+describe("App.css: centered overlays outrank the .nv-overlay side-dock default", () => {
+  /**
+   * Audit #102/#146: `.nv-overlay` docks slide-overs to the right
+   * (justify-content:flex-end). A centered overlay root must therefore WIN the
+   * cascade — by appearing after `.nv-overlay` in source order, or by a
+   * compound selector whose specificity (0,2,0) beats the plain class
+   * (0,1,0). The old single-class `.import-overlay` rule sat BEFORE
+   * `.nv-overlay` and lost the equal-specificity tie, pinning the wizard to
+   * the right edge at every window size.
+   */
+  it("the import overlay centers via a compound selector", () => {
+    const rule = ruleBlock(stripped, "\n.nv-overlay.import-overlay {");
+    expect(rule).toMatch(/align-items:\s*center;/);
+    expect(rule).toMatch(/justify-content:\s*center;/);
+  });
+});
+
 describe("App.css: party swaps and exit phase", () => {
   it("exactly five animation-name overrides exist, all gated on data-enter=\"party\"", () => {
     const rules = [...stripped.matchAll(/([^{}]+)\{\s*animation-name:\s*([\w-]+);\s*\}/g)];

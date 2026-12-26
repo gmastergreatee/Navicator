@@ -1366,9 +1366,12 @@ html[data-motion="off"] *::after {
 }
 
 /* M7 Stage D: CSV import wizard — wide centered card, step indicator,
-   scrollable body, slide-out footer (same house chrome as the export dialog). */
+   scrollable body, slide-out footer (same house chrome as the export dialog).
+   Audit #102/#146: the compound selector outranks `.nv-overlay`'s
+   justify-content:flex-end (specificity 0,2,0 > 0,1,0) so the wizard centers
+   regardless of source order — the old single-class rule lost the tie. */
 
-.import-overlay {
+.nv-overlay.import-overlay {
   align-items: center;
   justify-content: center;
 }
