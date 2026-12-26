@@ -669,6 +669,35 @@ describe("saveDoc", () => {
     expect(doc()?.saving).toBe(false);
   });
 
+  it("audit #151: a NOT NULL failure lists every empty required cell at once", async () => {
+    const m: GridMeta = {
+      columns: [column("Id", { nullable: false }), column("Name")],
+      key_columns: [0],
+      read_only_reason: null,
+    };
+    mockOpen.mockResolvedValue(openResult([[1, "alice"]], m));
+    await openDoc("c1", "n1");
+    addInsertRow("c1", "n1"); // empty required Id
+    mockSave.mockRejectedValue(
+      new Error(
+        "mssql: Token error: 'Cannot insert the value NULL into column 'Id'', " +
+          "table 'TestDb.dbo.T'; column does not allow nulls.' executing  on line 7 " +
+          "(code: 515, state: 2, class: 16)",
+      ),
+    );
+    await saveDoc("c1", "n1");
+    expect(doc()?.saveError).toBe("Fill required cells before saving: Id");
+    expect(doc()?.saving).toBe(false);
+  });
+
+  it("audit #151: a non-NOT NULL failure is surfaced with whitespace collapsed", async () => {
+    await withDoc([[1, "alice"]]);
+    setCellEdit("c1", "n1", "[1]", 1, "ALICE");
+    mockSave.mockRejectedValue(new Error("line one\n  line   two"));
+    await saveDoc("c1", "n1");
+    expect(doc()?.saveError).toBe("line one line two");
+  });
+
   it("overlapping saves are blocked while one is in flight", async () => {
     await withDoc([[1, "alice"]]);
     setCellEdit("c1", "n1", "[1]", 1, "ALICE");

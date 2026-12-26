@@ -30,6 +30,7 @@
 import { useSyncExternalStore } from "react";
 import type { GridChange, GridMeta, GridSaveResult, GridSort } from "../api";
 import { tableOpen, tableSave } from "../api";
+import { friendlySaveError } from "./saveErrors";
 
 /** One cell's edit history: the loaded original plus every successive edit. */
 export interface CellEdit {
@@ -717,7 +718,18 @@ export async function saveChanges(
     }
     return result;
   } catch (e) {
-    gridStore.patchDoc(key, { saving: false, saveError: errText(e) });
+    // Audit #151: NOT NULL violations arrive wrapped in driver noise and one
+    // column at a time — translate against the pending buffer so the banner
+    // lists every empty required cell in ONE message.
+    const doc = gridStore.getState().docs[key];
+    gridStore.patchDoc(key, {
+      saving: false,
+      saveError: friendlySaveError(e, {
+        meta: doc?.meta ?? null,
+        inserts: doc?.inserts ?? [],
+        edits: doc?.edits ?? new Map(),
+      }),
+    });
     return null;
   } finally {
     savingDocs.delete(key);

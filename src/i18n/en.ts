@@ -534,6 +534,10 @@ export const en = {
     prevPage: "Previous page",
     nextPage: "Next page",
     lastPage: "Last row",
+    // Audit #151: friendly NOT NULL save errors — list every empty required
+    // cell at once instead of revealing them one retry at a time.
+    saveRequiresValues: "Fill required cells before saving: {columns}",
+    saveRequiresValue: "Cannot save — column \"{column}\" requires a value.",
   },
   menu: {
     file: "File",
