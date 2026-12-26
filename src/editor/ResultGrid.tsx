@@ -502,7 +502,10 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
-                setFilterOpen(false);
+                // Audit #141: Escape first clears the filter so the rows come
+                // back; a second Escape (filter already empty) closes the bar.
+                if (filter !== "") setFilter("");
+                else setFilterOpen(false);
               }
             }}
           />

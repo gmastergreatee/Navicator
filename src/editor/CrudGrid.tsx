@@ -1189,7 +1189,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           aria-label={t.grid.filterTitle}
           value={filter}
           onChange={(ev) => setFilter(ev.target.value)}
-          onKeyDown={(ev) => ev.stopPropagation()}
+          onKeyDown={(ev) => {
+            ev.stopPropagation();
+            // Audit #141: Escape clears the filter (rows come back).
+            if (ev.key === "Escape") setFilter("");
+          }}
         />
         <span className="nv-crud-spacer" />
         <button

@@ -580,7 +580,7 @@ describe("fix #23: row filter overlay", () => {
     expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(0);
   });
 
-  it("Escape closes the overlay without clearing the filter", async () => {
+  it("Escape clears the filter first; a second Escape closes the bar (audit #141)", async () => {
     queryPageMock.mockResolvedValue(page([[1, "alpha"], [2, "beta"]], 2));
     const view = render(<ResultGrid resultId="r1" />);
     await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
@@ -589,6 +589,22 @@ describe("fix #23: row filter overlay", () => {
     const input = view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "alp" } });
     await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    // First Escape: the filter clears, every row comes back, bar stays open.
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+    expect(view.container.querySelector(".nv-grid-filter-bar")).not.toBeNull();
+    // Second Escape (filter already empty): the old close behavior.
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.container.querySelector(".nv-grid-filter-bar")).toBeNull();
+  });
+
+  it("Escape on an empty filter closes the bar immediately (audit #141)", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"]], 1));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    const input = view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement;
     fireEvent.keyDown(input, { key: "Escape" });
     expect(view.container.querySelector(".nv-grid-filter-bar")).toBeNull();
   });

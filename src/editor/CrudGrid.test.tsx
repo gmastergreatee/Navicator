@@ -1988,6 +1988,25 @@ describe("client-side filter (M4 Stage F)", () => {
       ),
     );
   });
+
+  it("Escape clears the filter and restores the rows (audit #141)", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "zzz" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(0));
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(2));
+    expect(input.value).toBe("");
+  });
+
+  it("Escape on an empty filter is a harmless no-op (audit #141)", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Escape" });
+    await Promise.resolve();
+    expect(input.value).toBe("");
+    expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(2);
+  });
 });
 
 describe("audit #100: filter match counts in the range slot", () => {
