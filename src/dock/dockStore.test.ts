@@ -240,6 +240,38 @@ describe("edge toggle", () => {
     expect(currentLayout()).toBe(before); // no rebuild when nothing changes
   });
 
+  // --- audit #144: custom sizes survive the boot sync -------------------------
+
+  it("syncEdge keeps a custom expanded size instead of snapping to 0.24", () => {
+    dockResize("s:root", 0, 0.36);
+    const before = currentLayout();
+    syncEdge(false); // the AppShell boot sync — must be a no-op when expanded
+    expect(sizeOfConnections()).toBeCloseTo(0.36, 6);
+    expect(currentLayout()).toBe(before); // no rebuild at all
+  });
+
+  it("syncEdge still collapses a custom-expanded slot to 0", () => {
+    dockResize("s:root", 0, 0.36);
+    syncEdge(true);
+    expect(sizeOfConnections()).toBe(0);
+  });
+
+  it("the collapse→expand toggle still restores EDGE_OPEN_SIZE", () => {
+    dockResize("s:root", 0, 0.36);
+    syncEdge(true); // collapse
+    syncEdge(false); // expand — documented toggle target, not the old custom size
+    expect(sizeOfConnections()).toBeCloseTo(EDGE_OPEN_SIZE, 6);
+  });
+
+  it("boot: a persisted custom size survives restore + sync (regression)", () => {
+    dockResize("s:root", 0, 0.3627);
+    flushDockSession(); // what the debounced persist wrote at exit
+    initDockLayout("normal", { sidebar: true, inspector: false }); // fresh boot build
+    expect(restoreDockSession()).toBe(true);
+    syncEdge(false); // AppShell boot sync — used to clobber 0.3627 back to 0.24
+    expect(sizeOfConnections()).toBeCloseTo(0.3627, 6);
+  });
+
   it("syncEdge is a no-op while the connections panel floats", () => {
     initDockLayout("cx", { sidebar: false, inspector: false });
     const before = currentLayout();
