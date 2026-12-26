@@ -424,9 +424,38 @@ describe("row context menu (I-3)", () => {
     fireEvent.contextMenu(view.container.querySelectorAll(".nv-grid-row")[0]);
     fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
     await waitFor(() =>
-      expect(copyTextMock).toHaveBeenCalledWith(`1,O'Brien\n2,"x,y"`),
+      // Audit #57: the header row leads the copy (Export-dialog parity).
+      expect(copyTextMock).toHaveBeenCalledWith(`id,name\n1,O'Brien\n2,"x,y"`),
     );
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+
+  it("audit #57: header names with commas/quotes are RFC4180-escaped", async () => {
+    queryPageMock.mockResolvedValue({
+      columns: [{ name: "a,b", type_tag: "Intn" }, { name: 'q"x', type_tag: "Intn" }],
+      rows: [[1, 2]],
+      offset: 0,
+      limit: PAGE_SIZE,
+      total_rows: 1,
+    });
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(1));
+    fireEvent.contextMenu(view.container.querySelector(".nv-grid-row") as HTMLElement);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith('"a,b","q""x"\n1,2'),
+    );
+  });
+
+  it("audit #57: NULL cells stay empty fields under the header row", async () => {
+    queryPageMock.mockResolvedValue(page([[null, "x"], [2, null]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(2));
+    fireEvent.contextMenu(view.container.querySelector(".nv-grid-row") as HTMLElement);
+    fireEvent.click(view.container.querySelectorAll(".nv-ctx-item")[0]);
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith('id,name\n,x\n2,'),
+    );
   });
 
   it("fix #19: Escape closes the menu from anywhere", async () => {

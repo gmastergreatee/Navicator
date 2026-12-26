@@ -323,12 +323,15 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     [sort, resultId, ensure, viewportHeight],
   );
 
-  /** Fix #20: copy every row of the result set as CSV (fetches all pages). */
+  /** Fix #20: copy every row of the result set as CSV (fetches all pages).
+   *  Audit #57: the clipboard copy now leads with the column-name header —
+   *  matching the Export dialog's default (header row on), RFC4180-escaped. */
   const copyAllRows = useCallback(async (): Promise<void> => {
     const c = cacheRef.current;
     if (c === null) return;
     const all = await fetchAllRows(resultId, c.totalRows);
-    void copyText(all.map((r) => rowToCsv(r)).join("\n"));
+    const header = c.columns.map((col) => csvField(col.name)).join(",");
+    void copyText([header, ...all.map((r) => rowToCsv(r))].join("\n"));
   }, [resultId]);
 
   /** Fix #23: in-memory filtered rows (null when no filter is active). */
