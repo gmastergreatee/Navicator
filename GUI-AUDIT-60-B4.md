@@ -27,7 +27,7 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 114 | Small window | Inspector column cut off at 460Ã—330 window | live screenshot **FIXED** |
 | 115 | Snippets | Delete button aria-label stays "Delete snippet" when armed (never becomes "Confirm delete") | SnippetsPanel.tsx:228 **FIXED** |
 | 116 | ConnectionManager | `deleteConnection` promise without catch (line 541) â€” failure silently lost | code audit **FIXED** |
-| 117 | MenuBar | confirm-open IIFE without catch (164â€“167) | code audit |
+| 117 | MenuBar | confirm-open IIFE without catch (164â€“167) | code audit **FIXED** |
 | 118 | SqlEditor | Monaco dynamic import: no catch, no loading state (85â€“142) | code audit |
 | 119 | fileActions | `openSqlFile` swallows file read errors (38â€“40) | code audit |
 | 120 | ResultGrid | copyAllRows gives no user feedback | code audit |

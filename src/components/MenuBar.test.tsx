@@ -735,6 +735,72 @@ describe("MenuBar rendered content", () => {
     expect(dialogConfirm.mock.calls[0][0]).toBe(en.menu.deleteConnection);
   });
 
+  // Audit #117: both awaits inside the confirm-open IIFE were bare — a dead
+  // dialog plugin or a rejected delete was an unhandled rejection with zero
+  // feedback. The confirm falls back to the native shim; the failure alerts.
+  it("falls back to the native confirm when the dialog plugin fails", async () => {
+    dialogConfirm.mockRejectedValue(new Error("plugin dead"));
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    store.set({
+      connections: [{ id: "c1", name: "LiveDb", engine: "sqlserver", host: "h", port: 1433, database: "d", username: "u", password: null, integratedAuth: true } as never],
+      selectedConnectionId: "c1",
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(store.getState().connections).toHaveLength(0));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0]).toBe('Delete connection "LiveDb"?');
+    confirmSpy.mockRestore();
+  });
+
+  it("a dismissed native fallback aborts the delete", async () => {
+    dialogConfirm.mockRejectedValue("boom");
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    store.set({
+      connections: [{ id: "c1", name: "LiveDb", engine: "sqlserver", host: "h", port: 1433, database: "d", username: "u", password: null, integratedAuth: true } as never],
+      selectedConnectionId: "c1",
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(store.getState().connections).toHaveLength(1);
+    confirmSpy.mockRestore();
+  });
+
+  it("alerts when the delete itself fails", async () => {
+    dialogConfirm.mockResolvedValue(true);
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "connections_delete"
+        ? Promise.reject(new Error("disk gone"))
+        : Promise.resolve(undefined),
+    );
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    store.set({
+      connections: [{ id: "c1", name: "LiveDb", engine: "sqlserver", host: "h", port: 1433, database: "d", username: "u", password: null, integratedAuth: true } as never],
+      selectedConnectionId: "c1",
+    });
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.tools));
+    const delBtn = menuItems(container).find(
+      (m) => m.querySelector(".nv-menu-label")?.textContent === en.menu.deleteConnection,
+    )!;
+    fireEvent.click(delBtn);
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
+    expect(String(alertSpy.mock.calls[0][0])).toContain("disk gone");
+    expect(store.getState().connections).toHaveLength(1); // delete rolled back
+    alertSpy.mockRestore();
+  });
+
   it("View > Connection list checkbox mirrors the effective collapse state", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.view));

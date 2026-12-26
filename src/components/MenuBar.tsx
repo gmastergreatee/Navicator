@@ -168,8 +168,25 @@ export default function MenuBar() {
           ? t.menu.deleteConnectionConfirm.replace("{name}", conn.name)
           : t.menu.deleteConnection;
         void (async () => {
-          if (!(await dialogConfirm(msg))) return;
-          await deleteConnection(id);
+          let accepted: boolean;
+          try {
+            accepted = await dialogConfirm(msg);
+          } catch {
+            // Audit #117: a dead Tauri dialog plugin must not kill the flow —
+            // fall back to the webview-native confirm (Tauri shims both to the
+            // same plugin, so this only fires when the plugin itself fails).
+            accepted = window.confirm(msg);
+          }
+          if (!accepted) return;
+          try {
+            await deleteConnection(id);
+          } catch (e) {
+            // Audit #117: delete failures were unhandled rejections with zero
+            // feedback; alert like the update flow does (audit #61 precedent).
+            window.alert(
+              typeof e === "string" ? e : e instanceof Error ? e.message : String(e),
+            );
+          }
         })();
       },
       testSelected: () => {
