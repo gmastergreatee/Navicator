@@ -7,7 +7,9 @@
  * - hovering another section WHILE a dropdown is open switches to it, also
  *   clean;
  * - outside click closes;
- * - keyboard: Alt/F10 focuses the bar, ←/→ moves between sections, ↓/Enter
+ * - keyboard: Alt/F10 focuses the bar, Alt+<letter> opens the matching top
+ *   menu from ANY focus position (#113, native expectation Alt+F = File),
+ *   ←/→ moves between sections, ↓/Enter
  *   opens one with the cursor on the first runnable item, ↑/↓ move the
  *   cursor (from a parked cursor: ↓ -> first, ↑ -> last runnable), Enter
  *   runs the cursor item (falling back to the first runnable when parked),
@@ -269,6 +271,14 @@ export default function MenuBar() {
     if (id) sectionBtns.current.get(id)?.focus();
   }
 
+  /** Audit #113: Alt+<letter> → the section whose label starts with that
+   *  letter (case-insensitive). All six labels (File/Edit/View/Tools/Window/
+   *  Help) start with distinct letters, so the mapping is unambiguous. */
+  function sectionForAltLetter(k: string): string | undefined {
+    const ch = k.toLowerCase();
+    return sections.find((s) => (s.label ?? "").trim().toLowerCase().startsWith(ch))?.id;
+  }
+
   function runCommand(cmd: MenuCommand): void {
     const section = openId;
     setOpenId(null);
@@ -309,14 +319,21 @@ export default function MenuBar() {
     // above) — the window listener gets the DOM global explicitly.
     function onGlobalKey(e: globalThis.KeyboardEvent): void {
       const k = e.key;
-      if (k !== "F10" && !(k === "Alt" && !e.ctrlKey && !e.metaKey)) return;
+      const bare = k === "F10" || (k === "Alt" && !e.ctrlKey && !e.metaKey);
+      // Audit #113: Alt+<letter> from ANY focus position opens the matching
+      // top menu (native expectation: Alt+F opens File). AltGr / Ctrl+Alt
+      // chords are ignored, exactly like the bare-Alt path.
+      const chord = k.length === 1 && e.altKey && !e.ctrlKey && !e.metaKey;
+      if (!bare && !chord) return;
       if (e.repeat) return;
       const bar = barRef.current;
       if (bar !== null && e.target instanceof Node && bar.contains(e.target)) return;
+      const id = chord ? sectionForAltLetter(k) : sections[0]?.id;
+      if (id === undefined) return;
       e.preventDefault();
       e.stopPropagation();
-      const firstId = sections[0]?.id;
-      if (firstId !== undefined) sectionBtns.current.get(firstId)?.focus();
+      if (chord) openSection(id, false); // keyboard-open: cursor on first item
+      sectionBtns.current.get(id)?.focus();
     }
     window.addEventListener("keydown", onGlobalKey, true);
     return () => window.removeEventListener("keydown", onGlobalKey, true);
@@ -337,6 +354,20 @@ export default function MenuBar() {
       e.preventDefault();
       if (openId) closeAndRefocus(openId);
       else sectionBtns.current.get(sections[0]?.id ?? "")?.focus();
+      return;
+    }
+
+    if (k.length === 1 && e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Audit #113: Alt+<letter> in the bar opens (or switches to) the
+      // matching section; pressing it on the already-open section closes.
+      const id = sectionForAltLetter(k);
+      if (id === undefined) return;
+      e.preventDefault();
+      if (openId === id) closeAndRefocus(id);
+      else {
+        openSection(id, false); // keyboard-open: cursor on first runnable
+        sectionBtns.current.get(id)?.focus();
+      }
       return;
     }
 

@@ -269,6 +269,59 @@ describe("MenuBar mouse interaction", () => {
     expect(Object.values(workspace.getState().tabs)).toHaveLength(1); // tab still created
   });
 
+  // Audit #113: Alt+<letter> opens the matching top menu from anywhere.
+  describe("Alt mnemonics (audit #113)", () => {
+    it("Alt+F in the bar opens File with the cursor on the first runnable item", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(bar, { key: "f", altKey: true });
+      expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("true");
+      expect(container.querySelector('[role="menu"]')).not.toBeNull();
+      expect(activeItemIndex(container)).toBeGreaterThanOrEqual(0); // keyboard-open
+    });
+
+    it("Alt+V switches an open File to View", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(bar, { key: "f", altKey: true });
+      fireEvent.keyDown(bar, { key: "v", altKey: true });
+      expect(sectionButton(bar, en.menu.view).getAttribute("aria-expanded")).toBe("true");
+      expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelectorAll(".nv-menu-dropdown")).toHaveLength(1);
+    });
+
+    it("Alt+F on the already-open File closes it", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(bar, { key: "f", altKey: true });
+      expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(bar, { key: "f", altKey: true });
+      expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelector(".nv-menu-dropdown")).toBeNull();
+    });
+
+    it("Alt+T from outside the bar opens Tools and focuses its button", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(document.body, { key: "t", altKey: true });
+      expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(sectionButton(bar, en.menu.tools));
+      expect(container.querySelector('[role="menu"]')).not.toBeNull();
+    });
+
+    it("Ctrl+Alt+F (AltGr-style chord) is ignored", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(bar, { key: "f", altKey: true, ctrlKey: true });
+      expect(sectionButton(bar, en.menu.file).getAttribute("aria-expanded")).toBe("false");
+      expect(container.querySelector('[role="menu"]')).toBeNull();
+    });
+
+    it("Alt+Q (no matching section) does nothing", () => {
+      const { bar, container } = renderBar();
+      fireEvent.keyDown(bar, { key: "q", altKey: true });
+      expect(container.querySelector('[role="menu"]')).toBeNull();
+      // the bare-Alt path still works afterwards
+      fireEvent.keyDown(bar, { key: "Alt" });
+      expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
+    });
+  });
+
   it("New query is disabled without a selection and clicking does nothing", () => {
     resetWorkspace();
     const { bar, container } = renderBar();
