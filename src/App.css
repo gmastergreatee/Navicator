@@ -1688,6 +1688,23 @@ html[data-motion="off"] *::after {
   flex: 1 1 auto;
 }
 
+/* Audit #99: busy indicator — pulsing accent dot + progress text while a run
+   is in flight. Motion Off hard-stops the animation via the global rule. */
+.nv-status-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nv-accent);
+}
+
+.nv-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nv-accent);
+  animation: nv-pulse var(--nv-motion-pulse) var(--nv-motion-ease) infinite;
+}
+
 /* Audit #53: screen-reader-only text (polite live regions). */
 .nv-sr-only {
   position: absolute;

@@ -3,7 +3,8 @@
  * the active mode, the selected connection and readiness; since M3 Stage F it
  * also carries the last finished run's summary for the selected connection
  * (batches · rows · total time). Hidden while a run is still in flight or
- * when nothing has run yet — the editor's own progress readout covers that.
+ * when nothing has run yet — audit #99 flips the static "Ready" slot to a
+ * live busy readout (pulsing dot + batch progress) while a run is running.
  *
  * I-6: the connection entry is a click-to-copy button (T-SQL-style
  * connection string) with a brief "Copied" confirmation, and the run summary
@@ -27,6 +28,16 @@ export default function StatusBar() {
   const rs = selected ? runStateFor(selected.id) : null;
   const summary = rs !== null ? summarizeRun(rs) : null;
   const tooltip = rs !== null ? batchDetailLines(rs).join("\n") : "";
+  // Audit #99: the static "Ready" flips to a live busy readout while a run is
+  // in flight — the run summary is hidden then, so the slot must not go quiet.
+  const busy = rs !== null && rs.running;
+  const busyText = !busy
+    ? ""
+    : rs.progress !== null
+      ? `${t.editor.runningBatch
+          .replace("{a}", String(rs.progress.batchIndex + 1))
+          .replace("{b}", String(rs.progress.batchCount))} · ${formatDuration(rs.progress.elapsedMs)}`
+      : t.editor.running;
 
   // "Copied" confirmation flashes for 1.5 s; timers never leak across mounts.
   const [copied, setCopied] = useState(false);
@@ -72,7 +83,14 @@ export default function StatusBar() {
         </span>
       )}
       <span className="nv-status-spacer" />
-      <span className="nv-status-item">{t.status.ready}</span>
+      {busy ? (
+        <span className="nv-status-item nv-status-busy" role="status" data-testid="status-busy">
+          <span className="nv-status-dot" aria-hidden="true" />
+          {busyText}
+        </span>
+      ) : (
+        <span className="nv-status-item">{t.status.ready}</span>
+      )}
       {/* Audit #53: polite live region — announces the copy confirmation and
           connection changes to screen readers (visually hidden). */}
       <span className="nv-sr-only" role="status" aria-live="polite">

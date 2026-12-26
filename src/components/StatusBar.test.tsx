@@ -202,6 +202,63 @@ describe("StatusBar run summary (M3 Stage F)", () => {
   });
 });
 
+describe("audit #99: busy indicator while a run is in flight", () => {
+  it("shows a busy readout instead of 'Ready' while running", () => {
+    act(() => {
+      runs.patch("conn1", { running: true });
+    });
+    const view = render(<StatusBar />);
+    const busy = view.container.querySelector('[data-testid="status-busy"]');
+    expect(busy).not.toBeNull();
+    expect(busy!.getAttribute("role")).toBe("status");
+    expect(busy!.textContent).toContain(t.editor.running);
+    expect(view.container.textContent).not.toContain(t.status.ready);
+    expect(summaryText(view)).toBeNull(); // summary stays hidden while running
+  });
+
+  it("publishes batch progress once the first progress event lands", () => {
+    act(() => {
+      runs.patch("conn1", {
+        running: true,
+        runId: "r1",
+        progress: { batchIndex: 1, batchCount: 3, elapsedMs: 1500 },
+      });
+    });
+    const view = render(<StatusBar />);
+    const busy = view.container.querySelector('[data-testid="status-busy"]')!;
+    expect(busy.textContent).toContain(
+      t.editor.runningBatch.replace("{a}", "2").replace("{b}", "3"),
+    );
+    expect(busy.textContent).toContain("1.500s");
+  });
+
+  it("flips back to 'Ready' and shows the summary when the run finishes", () => {
+    act(() => {
+      runs.patch("conn1", { running: true });
+    });
+    const view = render(<StatusBar />);
+    expect(view.container.querySelector('[data-testid="status-busy"]')).not.toBeNull();
+    act(() => {
+      runs.patch("conn1", {
+        running: false,
+        outcomes: [outcome({ duration_ms: 120, row_count: 2 })],
+      });
+    });
+    expect(view.container.querySelector('[data-testid="status-busy"]')).toBeNull();
+    expect(view.container.textContent).toContain(t.status.ready);
+    expect(summaryText(view)).toBe("1 batch · 2 rows · 120 ms");
+  });
+
+  it("ignores runs on other connections — the selected one still reads Ready", () => {
+    act(() => {
+      runs.patch("conn2", { running: true });
+    });
+    const view = render(<StatusBar />); // conn1 selected
+    expect(view.container.querySelector('[data-testid="status-busy"]')).toBeNull();
+    expect(view.container.textContent).toContain(t.status.ready);
+  });
+});
+
 describe("StatusBar copy-to-clipboard + tooltip (I-6)", () => {
   it("renders the selected connection as a copy button with a tooltip", () => {
     const view = render(<StatusBar />);
