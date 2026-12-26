@@ -170,8 +170,9 @@ describe("App.css: keyframes and shorthands", () => {
       (m) => m[1].trim(),
     );
     // Entrance/exit shorthands across every overlay surface, including the
-    // modal popup pair (card entrance + card exit).
-    expect(declarations).toHaveLength(17);
+    // modal popup pair (card entrance + card exit) and the status-bar busy
+    // dot pulse (audit #99).
+    expect(declarations).toHaveLength(18);
     for (const declaration of declarations) {
       const [name, duration] = declaration.split(/\s+/);
       expect([...ENTRANCE_KEYFRAMES, ...EXIT_KEYFRAMES]).toContain(name);

@@ -35,7 +35,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 // Audit #93: the batch-close confirm (menu-bar destructive-action pattern).
-const confirmMock = vi.hoisted(() => vi.fn(async () => true));
+// Rest args keep the vi.mock spread + mock.calls indexing type-safe (tsc).
+const confirmMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => true));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   confirm: (...a: unknown[]) => confirmMock(...a),
 }));
