@@ -35,9 +35,9 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 122 | ResultsPane | Export buttons never disabled while an export is in flight (211) | code audit **FIXED** |
 | 123 | ImportWizard | `pickFile` without try/catch (227) | code audit **FIXED** |
 | 124 | ImportWizard | Run report hardcoded English (603) â€” i18n | code audit **FIXED** |
-| 125 | DiagramPanel | `loadGraph` without generation guard (360) â€” stale responses can overwrite | code audit |
-| 126 | DiagramPanel | layout reset without catch (546) | code audit |
-| 127 | DiagramPanel | drag-position persist without catch (589) | code audit |
+| 125 | DiagramPanel | `loadGraph` without generation guard (360) â€” stale responses can overwrite | code audit **FIXED** |
+| 126 | DiagramPanel | layout reset without catch (546) | code audit **FIXED** |
+| 127 | DiagramPanel | drag-position persist without catch (589) | code audit **FIXED** |
 | 128 | Welcome | Palette button shows raw shortcut text only (30) â€” i18n | code audit |
 | 129 | Welcome | Hardcoded hint string (41) â€” i18n | code audit |
 | 130 | ConnectionManager | Hardcoded literals (215, 312, 566) â€” i18n | code audit |

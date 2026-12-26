@@ -357,13 +357,19 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
     }
   }, [connId, defaultDatabase]);
 
+  // Audit #125: monotonic load generation — a slow stale response (e.g. the
+  // user switched databases mid-flight) can never overwrite a newer load.
+  const loadGenRef = useRef(0);
+
   const loadGraph = useCallback(
     async (database: string) => {
       if (database === "") return;
+      const gen = ++loadGenRef.current;
       setLoading(true);
       setError(null);
       try {
         const g = await api.diagramGraph(connId, database);
+        if (gen !== loadGenRef.current) return; // stale — a newer load is running
         // M6 Stage C: ELK auto-layout, grid kept as fallback, then the
         // user's saved positions win for the tables they moved.
         const flow = buildFlow(g);
@@ -383,13 +389,14 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
         posRef.current = pos;
         setGraph(g);
       } catch (e) {
+        if (gen !== loadGenRef.current) return; // stale failure
         setGraph(null);
         posRef.current = {};
         setNodes([]);
         setEdges([]);
         setError(String(e));
       } finally {
-        setLoading(false);
+        if (gen === loadGenRef.current) setLoading(false);
       }
     },
     [connId, setNodes, setEdges],
@@ -544,8 +551,15 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
           aria-label={t.diagram.resetLayout}
           onClick={() => {
             void (async () => {
-              // Drop the saved positions first so the reload re-runs ELK.
-              await setDiagramPositions(connId, db, null);
+              // Audit #126: the persist can reject — catch it and surface
+              // the failure instead of an unhandled rejection.
+              try {
+                // Drop the saved positions first so the reload re-runs ELK.
+                await setDiagramPositions(connId, db, null);
+              } catch (e) {
+                setError(String(e));
+                return;
+              }
               await loadGraph(db);
             })();
           }}
@@ -586,7 +600,11 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
           onEdgesChange={onEdgesChange}
           onNodeDragStop={() => {
             posRef.current = serializePositions(nodesRef.current);
-            void setDiagramPositions(connId, db, posRef.current);
+            // Audit #127: the persist can reject — surface the failure
+            // instead of leaving an unhandled rejection.
+            setDiagramPositions(connId, db, posRef.current).catch((e) => {
+              setError(String(e));
+            });
           }}
           onNodeDoubleClick={(_event, node) => {
             // Stage D task 4: open the table's grid tab, like the tree's

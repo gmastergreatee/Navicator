@@ -44,6 +44,16 @@ const diagramGraph = vi.hoisted(() => vi.fn());
 const openGridTab = vi.hoisted(() => vi.fn());
 const fitView = vi.hoisted(() => vi.fn(async () => true));
 const flowProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+// Audit #126/#127: the store's diagram-position persist is spied so tests can
+// make it reject; the default delegates to the real implementation.
+const setDiagramPositions = vi.hoisted(() => vi.fn());
+vi.mock("../state/store", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../state/store")>();
+  setDiagramPositions.mockImplementation(
+    (...a: unknown[]) => (mod.setDiagramPositions as (...x: unknown[]) => Promise<void>)(...a),
+  );
+  return { ...mod, setDiagramPositions: (...a: unknown[]) => setDiagramPositions(...a) };
+});
 vi.mock("../api", () => ({ browseCatalog, diagramGraph }));
 vi.mock("../editor/workspace", () => ({ openGridTab }));
 // Only the AutoFit helper consumes useReactFlow; everything else React Flow
@@ -116,11 +126,27 @@ function ghostTable(): DiagramTable {
   };
 }
 
+/** Audit #125: a distinct single-table graph for the stale-response test. */
+function widgetFixture(): DiagramGraph {
+  return {
+    tables: [
+      {
+        id: "dbo.widgets",
+        schema: "dbo",
+        name: "widgets",
+        columns: [{ name: "id", type_tag: "int", nullable: false, is_pk: true }],
+      },
+    ],
+    edges: [],
+  };
+}
+
 beforeEach(() => {
   browseCatalog.mockReset();
   diagramGraph.mockReset();
   openGridTab.mockReset();
   fitView.mockClear();
+  setDiagramPositions.mockClear();
   browseCatalog.mockResolvedValue([
     { id: "db:TestDb", kind: "db", label: "TestDb" },
     { id: "db:master", kind: "db", label: "master" },
@@ -364,6 +390,48 @@ describe("DiagramPanel", () => {
     const select = screen.getByLabelText(t.diagram.database) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "master" } });
     await waitFor(() => expect(diagramGraph).toHaveBeenCalledWith("c1", "master"));
+  });
+
+  it("audit #125: a stale load response cannot overwrite a newer database's graph", async () => {
+    let resolveTestDb: ((g: DiagramGraph) => void) | null = null;
+    diagramGraph.mockImplementation((_conn: string, database: string) =>
+      database === "TestDb"
+        ? new Promise<DiagramGraph>((res) => {
+            resolveTestDb = res;
+          })
+        : Promise.resolve(widgetFixture()),
+    );
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    const select = screen.getByLabelText(t.diagram.database) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBeGreaterThan(0));
+    // Switch while the TestDb load is still in flight; master resolves first.
+    fireEvent.change(select, { target: { value: "master" } });
+    expect(await screen.findByText("widgets")).toBeTruthy();
+    // The stale TestDb response lands late — the guard must discard it.
+    resolveTestDb?.(fixture());
+    await waitFor(() => expect(screen.queryByText("customers")).toBeNull());
+    expect(screen.getByText("widgets")).toBeTruthy();
+  });
+
+  it("audit #126: a failing layout-reset persist surfaces the error and skips the reload", async () => {
+    setDiagramPositions.mockRejectedValueOnce(new Error("reset boom"));
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    fireEvent.click(screen.getByLabelText(t.diagram.resetLayout));
+    expect(await screen.findByText(/reset boom/)).toBeTruthy();
+    // The reload never ran — the graph stays as it was.
+    expect(diagramGraph).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("customers")).toBeTruthy();
+  });
+
+  it("audit #127: a failing drag-position persist surfaces the error", async () => {
+    setDiagramPositions.mockRejectedValueOnce(new Error("persist boom"));
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    const last = [...flowProps].reverse().find((p) => typeof p.onNodeDragStop === "function");
+    expect(last).toBeTruthy();
+    (last!.onNodeDragStop as () => void)();
+    expect(await screen.findByText(/persist boom/)).toBeTruthy();
   });
 
   it("applies saved positions over the auto-layout (M6 Stage C)", async () => {
