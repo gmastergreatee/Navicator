@@ -45,6 +45,7 @@ import {
   type EditorTabState,
 } from "./workspace";
 import { applyTabOrder, loadTabOrder, moveBefore, saveTabOrder } from "./tabOrder";
+import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import ContextMenu from "../components/ContextMenu";
 import { Icon, kindIcon, type IconName } from "../components/icons";
 import SplitHandle from "../components/SplitHandle";
@@ -156,6 +157,27 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   const requestCloseTab = (tab: EditorTabState): void => {
     if (tab.dirty) setConfirmCloseId(tab.id);
     else void closeTab(tab.id);
+  };
+
+  // Audit #93: "Close all tabs" — every tab closes at once. When any tab is
+  // dirty the per-tab inline confirm would be N prompts, so a single
+  // destructive-action confirm (the menu-bar pattern) covers the batch; the
+  // all-clean path closes immediately without asking.
+  const closeAllTabs = (): void => {
+    const all = Object.values(ws.tabs);
+    if (all.length === 0) return;
+    const dirtyCount = all.filter((tab) => tab.dirty).length;
+    void (async () => {
+      if (dirtyCount > 0) {
+        const msg =
+          dirtyCount === 1
+            ? t.editor.closeAllConfirmOne
+            : t.editor.closeAllConfirm.replace("{n}", String(dirtyCount));
+        if (!(await dialogConfirm(msg))) return;
+      }
+      setTabMenu(null);
+      for (const id of Object.keys(ws.tabs)) await closeTab(id);
+    })();
   };
 
   // Fix #31: drag-to-reorder. The user-chosen order persists through the pure
@@ -503,6 +525,14 @@ export default function EditorWorkspace({ connection }: { connection: Connection
             }}
           >
             {t.editor.closeTab}
+          </button>
+          <button
+            type="button"
+            className="nv-ctx-item"
+            role="menuitem"
+            onClick={closeAllTabs}
+          >
+            {t.editor.closeAllTabs}
           </button>
         </ContextMenu>
       )}

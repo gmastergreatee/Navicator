@@ -34,6 +34,12 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: (...a: unknown[]) => listenMock(...a),
 }));
 
+// Audit #93: the batch-close confirm (menu-bar destructive-action pattern).
+const confirmMock = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  confirm: (...a: unknown[]) => confirmMock(...a),
+}));
+
 const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
 vi.mock("monaco-editor", () => ({
   editor: {
@@ -349,6 +355,8 @@ beforeEach(() => {
   );
   mockCreate.mockReset();
   mockCreate.mockImplementation(() => makeFake());
+  confirmMock.mockReset();
+  confirmMock.mockResolvedValue(true);
   installInvoke();
   resetWorkspace();
   resetRuns();
@@ -634,7 +642,11 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     const menu = view.container.querySelector(".nv-ctx-menu");
     expect(menu).not.toBeNull();
     const items = Array.from(menu!.querySelectorAll(".nv-ctx-item"));
-    expect(items.map((b) => b.textContent)).toEqual([t.editor.renameTab, t.editor.closeTab]);
+    expect(items.map((b) => b.textContent)).toEqual([
+      t.editor.renameTab,
+      t.editor.closeTab,
+      t.editor.closeAllTabs,
+    ]);
     fireEvent.click(items[0]);
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
     expect(view.container.querySelector(".nv-tab-rename")).not.toBeNull();
@@ -653,6 +665,70 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
     fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+});
+
+describe("close all tabs (audit #93)", () => {
+  function tabsOf(view: ReturnType<typeof render>): HTMLElement[] {
+    return Array.from(view.container.querySelectorAll(".nv-editor-tab"));
+  }
+
+  it("closes every tab without asking when none are dirty", async () => {
+    tabRows = [row({ id: "a", name: "Query A", sql_text: "SELECT A" }), row({ id: "b", name: "Query B", sql_text: "SELECT B" })];
+    const view = await mount();
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    const items = Array.from(view.container.querySelectorAll(".nv-ctx-item"));
+    fireEvent.click(items[2]);
+    await flush();
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(deletedIds).toEqual(["a", "b"]);
+    expect(tabsOf(view)).toHaveLength(0);
+  });
+
+  it("confirms once for a batch with dirty tabs and closes all on Yes", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    act(() => {
+      workspace.patchTab("a", { dirty: true });
+      workspace.patchTab("b", { dirty: true });
+    });
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(String(confirmMock.mock.calls[0][0])).toContain("2 unsaved");
+    await flush();
+    expect(tabsOf(view)).toHaveLength(0);
+  });
+
+  it("keeps every tab when the batch confirm is declined", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    act(() => {
+      workspace.patchTab("a", { dirty: true });
+    });
+    confirmMock.mockResolvedValue(false);
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(tabsOf(view)).toHaveLength(2);
+    expect(deletedIds).toEqual([]);
+  });
+
+  it("the single-dirty case uses the one-tab wording", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    act(() => {
+      workspace.patchTab("b", { dirty: true });
+    });
+    confirmMock.mockResolvedValue(false);
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(String(confirmMock.mock.calls[0][0])).toBe(t.editor.closeAllConfirmOne);
+    expect(tabsOf(view)).toHaveLength(2);
   });
 });
 
