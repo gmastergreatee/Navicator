@@ -538,7 +538,18 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
                   <span>{t.connections.deleteConfirm}</span>
                   <button
                     className="nv-btn danger sm"
-                    onClick={() => void deleteConnection(effectiveEditing.id).then(requestClose)}
+                    onClick={() => {
+                      // Audit #116: a failed delete surfaces in the error list
+                      // (it was an unhandled rejection — the dialog stayed open
+                      // with no feedback and the confirm stayed armed).
+                      void deleteConnection(effectiveEditing.id)
+                        .then(requestClose)
+                        .catch((e) =>
+                          setErrors([
+                            typeof e === "string" ? e : e instanceof Error ? e.message : String(e),
+                          ]),
+                        );
+                    }}
                   >
                     {t.connections.delete}
                   </button>

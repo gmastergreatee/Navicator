@@ -60,14 +60,53 @@ const DEFAULT_ROUTES: Record<string, unknown> = {
   connections_test_config: { server_version: "16.0", latency_ms: 3 },
 };
 
-/** Route invokes by command name; Error values reject. Reset + route together. */
+/** Route invokes by command name; Error values and `{reject: v}` markers reject. */
 function setup(patch: Partial<AppState> = {}, routes: Record<string, unknown> = DEFAULT_ROUTES): void {
   resetStore(patch);
   invokeMock.mockImplementation((cmd: string, _args?: Record<string, unknown>) => {
     const v = routes[cmd];
-    return v instanceof Error ? Promise.reject(v) : Promise.resolve(v);
+    if (v instanceof Error) return Promise.reject(v);
+    // Audit #116: non-Error rejection payloads (the backend can reject with a
+    // bare string) need the marker form — a plain string would just resolve.
+    if (typeof v === "object" && v !== null && "reject" in v) {
+      return Promise.reject((v as { reject: unknown }).reject);
+    }
+    return Promise.resolve(v);
   });
 }
+
+/** Shared fixtures (audit #116 moved them to module scope for reuse). */
+const EDIT_CONFIG = {
+  engine: "mssql",
+  version: CONFIG_SCHEMA_VERSION,
+  host: "srv",
+  port: 1433,
+  instance: null,
+  database: "Db",
+  auth: { mode: "sql", user: "u", password: null },
+  tls: { encrypt: true, trust_cert: false, ca_file: null },
+  transport: { kind: "tcp" },
+  query_timeout_secs: null,
+  application_name: "Navicator",
+} as unknown as MssqlConfig;
+
+const CONN = {
+  id: "c1",
+  name: "LiveDb",
+  engine: "mssql",
+  host: "srv",
+  port: 1433,
+  database: "Db",
+  user: "u",
+  auth_mode: "sql",
+  tls: true,
+  color: null,
+  note: null,
+  has_password: false,
+  created_at: 0,
+  updated_at: 0,
+  config: EDIT_CONFIG,
+} as unknown as ConnectionSummary;
 
 const ALL_CAPS: Capabilities = {
   sql_editor: true,
@@ -313,38 +352,6 @@ describe("integer-only port/timeout (GUI fix #18)", () => {
 });
 
 describe("duplicate connection (audit #85)", () => {
-  const EDIT_CONFIG = {
-    engine: "mssql",
-    version: CONFIG_SCHEMA_VERSION,
-    host: "srv",
-    port: 1433,
-    instance: null,
-    database: "Db",
-    auth: { mode: "sql", user: "u", password: null },
-    tls: { encrypt: true, trust_cert: false, ca_file: null },
-    transport: { kind: "tcp" },
-    query_timeout_secs: null,
-    application_name: "Navicator",
-  } as unknown as MssqlConfig;
-
-  const CONN = {
-    id: "c1",
-    name: "LiveDb",
-    engine: "mssql",
-    host: "srv",
-    port: 1433,
-    database: "Db",
-    user: "u",
-    auth_mode: "sql",
-    tls: true,
-    color: null,
-    note: null,
-    has_password: false,
-    created_at: 0,
-    updated_at: 0,
-    config: EDIT_CONFIG,
-  } as unknown as ConnectionSummary;
-
   const dupButton = (view: View): HTMLButtonElement | undefined =>
     [...view.container.querySelectorAll<HTMLButtonElement>(".nv-slide-foot button")].find(
       (b) => b.textContent?.trim() === t.connections.duplicate,
@@ -386,6 +393,56 @@ describe("duplicate connection (audit #85)", () => {
     fireEvent.click(dupButton(view)!);
     expect(view.container.querySelector<HTMLInputElement>("input")!.value).toBe("LiveDb (copy)");
     expect(dupButton(view)).toBeUndefined();
+  });
+});
+
+// Audit #116: the footer delete ran `deleteConnection(...).then(requestClose)`
+// with no catch — a backend failure was an unhandled rejection: no feedback,
+// dialog stayed open silently. The failure must surface in the error list.
+describe("delete failure feedback (audit #116)", () => {
+  const deleteButtons = (view: View): HTMLButtonElement[] =>
+    [...view.container.querySelectorAll<HTMLButtonElement>(".nv-confirm.inline button")].filter(
+      (b) => b.textContent?.trim() === t.connections.delete,
+    );
+
+  it("a rejected delete surfaces the error and keeps the dialog open", async () => {
+    setup(
+      { connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] },
+      { ...DEFAULT_ROUTES, connections_delete: new Error("disk gone") },
+    );
+    const { view } = mount();
+    expect(deleteButtons(view)).toHaveLength(1); // un-armed: one entry button
+    fireEvent.click(deleteButtons(view)[0]); // arm — entry swaps for the confirm
+    expect(view.container.textContent).toContain(t.connections.deleteConfirm);
+    expect(deleteButtons(view)).toHaveLength(1); // still one: the confirm button
+    fireEvent.click(deleteButtons(view)[0]); // confirm
+    await waitFor(() => expect(view.container.textContent).toContain("disk gone"));
+    expect(store.getState().managerClosing).toBe(false); // stayed open
+    expect(view.container.querySelector(".nv-conn-result.err")).not.toBeNull();
+  });
+
+  it("a string rejection surfaces verbatim (non-Error payloads)", async () => {
+    setup(
+      { connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] },
+      { ...DEFAULT_ROUTES, connections_delete: { reject: "locked by another window" } },
+    );
+    const { view } = mount();
+    fireEvent.click(deleteButtons(view)[0]);
+    fireEvent.click(deleteButtons(view)[0]);
+    await waitFor(() =>
+      expect(view.container.textContent).toContain("locked by another window"),
+    );
+    expect(store.getState().managerClosing).toBe(false);
+  });
+
+  it("a successful delete still closes the manager", async () => {
+    setup({ connections: [CONN], editingId: "c1", engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fireEvent.click(deleteButtons(view)[0]);
+    fireEvent.click(deleteButtons(view)[0]);
+    await waitFor(() => expect(cmds()).toContain("connections_delete"));
+    await waitFor(() => expect(store.getState().managerClosing).toBe(true));
+    expect(view.container.textContent).not.toContain("disk gone");
   });
 });
 
