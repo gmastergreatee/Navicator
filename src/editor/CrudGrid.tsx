@@ -1209,8 +1209,17 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             const dir = doc.sort !== null && doc.sort.column === col.name ? doc.sort.direction : null;
             // Fix #10: unnamed engine columns render as "column N".
             const label = columnLabel(col.name, ci);
+            // Audit #109: ResultGrid parity (#67) — the editable grid's header
+            // cells are columnheaders publishing aria-sort, so screen readers
+            // can associate columns with their cells.
             return (
-              <div key={`${ci}:${col.name}`} className="nv-grid-th" title={`${label} (${col.type_tag})`}>
+              <div
+                key={`${ci}:${col.name}`}
+                className="nv-grid-th"
+                title={`${label} (${col.type_tag})`}
+                role="columnheader"
+                aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}
+              >
                 {keySet.has(ci) && (
                   <span className="nv-grid-th-key">
                     <Icon name="key" size={12} />

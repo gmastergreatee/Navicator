@@ -1907,6 +1907,24 @@ describe("header sort (M4 Stage F)", () => {
     expect(docState().sort).toEqual({ column: "id", direction: "asc" });
   });
 
+  // Audit #109: ResultGrid parity (#67) for the editable grid — every header
+  // cell is a columnheader publishing aria-sort, cycling with the sort state.
+  it("header cells are columnheaders that publish aria-sort (audit #109)", async () => {
+    mockOpen.mockResolvedValue(openResult(ROWS));
+    const view = await renderLoaded();
+    const ths = [...view.container.querySelectorAll<HTMLElement>(".nv-grid-th")];
+    expect(ths.length).toBeGreaterThanOrEqual(2);
+    expect(ths.every((th) => th.getAttribute("role") === "columnheader")).toBe(true);
+    expect(ths[0].getAttribute("aria-sort")).toBe("none");
+
+    fireEvent.click(ths[0].querySelector(".nv-grid-th-sort") as HTMLElement);
+    await waitFor(() => expect(ths[0].getAttribute("aria-sort")).toBe("ascending"));
+    fireEvent.click(ths[0].querySelector(".nv-grid-th-sort") as HTMLElement);
+    await waitFor(() => expect(ths[0].getAttribute("aria-sort")).toBe("descending"));
+    fireEvent.click(ths[0].querySelector(".nv-grid-th-sort") as HTMLElement);
+    await waitFor(() => expect(ths[0].getAttribute("aria-sort")).toBe("none"));
+  });
+
   // Audit #46: the tooltip must advertise the NEXT action (ResultGrid parity).
   it("fix #46: sort tooltip advertises the NEXT action, not the current state", async () => {
     mockOpen.mockResolvedValue(openResult(ROWS));

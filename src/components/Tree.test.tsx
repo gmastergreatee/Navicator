@@ -234,6 +234,53 @@ describe("Tree — structure and ARIA", () => {
     expect(rowByLabel(view.container, "dbo").getAttribute("aria-level")).toBe("2");
   });
 
+  // Audit #108: the caret BUTTON itself publishes aria-expanded (the treeitem
+  // already does — the audit probed the caret element specifically).
+  it("the caret button carries aria-expanded matching the row state", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": false },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const collapsed = render(<Tree connId="c1" />);
+    expect(
+      rowByLabel(collapsed.container, "db_test").querySelector(".nv-tree-caret")!.getAttribute(
+        "aria-expanded",
+      ),
+    ).toBe("false");
+    cleanup();
+
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [SCHEMA] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+        },
+      },
+    });
+    const expanded = render(<Tree connId="c1" />);
+    expect(
+      rowByLabel(expanded.container, "db_test").querySelector(".nv-tree-caret")!.getAttribute(
+        "aria-expanded",
+      ),
+    ).toBe("true");
+  });
+
+  it("a leaf row's row/caret pair has no aria-expanded anywhere (#108)", () => {
+    seedRoot([LEAF]);
+    const view = render(<Tree connId="c1" />);
+    const row = treeitems(view.container)[0];
+    expect(row.hasAttribute("aria-expanded")).toBe(false);
+    expect(row.querySelector(".nv-tree-caret")).toBeNull();
+  });
+
   it("the selected row carries aria-selected and the selected class", () => {
     seedRoot([DB], {
       selectedNode: TABLE,

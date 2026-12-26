@@ -369,6 +369,19 @@ describe("App.css: the exit timeout contract", () => {
   });
 });
 
+describe("App.css: tree row actions reveal on keyboard focus (audit #107)", () => {
+  /**
+   * Row actions used to appear only on hover/selection; a focused
+   * (roving-tabindex) row kept them display:none. The reveal selector must
+   * cover hover, selection, :focus-visible and :focus-within in ONE rule.
+   */
+  it("the reveal rule covers hover, selected, focus-visible and focus-within", () => {
+    expect(stripped).toMatch(
+      /\.nv-tree-row:hover\s+\.nv-tree-actions,\s*\.nv-tree-row\.selected\s+\.nv-tree-actions,\s*\.nv-tree-row:focus-visible\s+\.nv-tree-actions,\s*\.nv-tree-row:focus-within\s+\.nv-tree-actions\s*\{\s*display:\s*flex;\s*\}/,
+    );
+  });
+});
+
 describe("App.css: the fixed-viewport shell (audit #106)", () => {
   /**
    * The app is a fixed-viewport shell: every pane owns its own scroller and

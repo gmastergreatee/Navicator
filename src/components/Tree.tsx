@@ -372,6 +372,7 @@ export default function Tree({ connId }: { connId: string }) {
                 onDoubleClick={(e) => e.stopPropagation()}
                 title={expanded ? t.tree.collapse : t.tree.expand}
                 aria-label={expanded ? t.tree.collapse : t.tree.expand}
+                aria-expanded={expanded}
                 tabIndex={-1}
               >
                 <Icon name="chevronRight" size={12} />

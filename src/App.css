@@ -2961,7 +2961,10 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 }
 
 /* Hover actions: revealed on row hover (and while the row is selected, so
- * keyboard users can reach them by clicking the row first). */
+ * keyboard users can reach them by clicking the row first). Audit #107:
+ * :focus-within/:focus-visible keep them visible while the row holds
+ * keyboard focus — a focused-but-unselected row (roving tabindex) used to
+ * keep them display:none, unreachable for keyboard/screen-reader users. */
 .nv-tree-actions {
   display: none;
   gap: 2px;
@@ -2969,7 +2972,9 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 }
 
 .nv-tree-row:hover .nv-tree-actions,
-.nv-tree-row.selected .nv-tree-actions {
+.nv-tree-row.selected .nv-tree-actions,
+.nv-tree-row:focus-visible .nv-tree-actions,
+.nv-tree-row:focus-within .nv-tree-actions {
   display: flex;
 }
 
