@@ -56,8 +56,8 @@ delete this file when all 60 are done.
 | 90 | ER diagram | DiagramPanel nodes are mouse-only - no keyboard access, no ARIA roles anywhere in the panel | fixed |
 | 91 | CrudGrid | No Ctrl+D row duplicate (Navicat parity) | fixed |
 | 92 | ResultGrid | No row-count/truncation indicator - total_rows vs loaded count invisible; user cannot tell a truncated result is truncated | fixed |
-| 93 | Editor tabs | No "Close all tabs" command anywhere — tab context menu offers only Rename/Close | open |
-| 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | open |
+| 93 | Editor tabs | No "Close all tabs" command anywhere - tab context menu offers only Rename/Close | fixed |
+| 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | fixed |
 | 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | fixed |
 | 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | open |
 | 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | fixed (in #76) |
