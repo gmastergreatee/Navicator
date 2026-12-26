@@ -61,7 +61,7 @@ delete this file when all 60 are done.
 | 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | fixed |
 | 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | fixed |
 | 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | fixed (in #76) |
-| 98 | Grids | ResultGrid/CrudGrid data rows lack role=row/gridcell + aria-rowcount/aria-rowindex — only header divs have role=row; virtualized rows are unstructured divs | open |
+| 98 | Grids | ResultGrid/CrudGrid data rows lack role=row/gridcell + aria-rowcount/aria-rowindex - only header divs have role=row; virtualized rows are unstructured divs | fixed |
 | 99 | Status bar | StatusBar shows static "Ready" while a run is in flight — no busy indicator (run summary is hidden during runs) | open |
 | 100 | Grids | Grid filter inputs (ResultGrid + CrudGrid) give no match count / zero-match feedback — empty grid after filtering is indistinguishable from "no matches" | open |
 | 101 | Keyboard | One Escape closes ALL open overlays at once (App.tsx 117–127 closes Manager+Palette+Settings+Import+About together) — should close only the topmost | open |
