@@ -59,7 +59,7 @@ delete this file when all 60 are done.
 | 93 | Editor tabs | No "Close all tabs" command anywhere - tab context menu offers only Rename/Close | fixed |
 | 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | fixed |
 | 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | fixed |
-| 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | open |
+| 96 | CrudGrid | "Reload" silently discards ALL unsaved edits (reloadDoc clears edits/deleted/inserts, no confirm when pending changes exist) | fixed |
 | 97 | Palette | CommandPalette dialog (role=dialog, line 310) has no aria-label — unnamed dialog for screen readers | fixed (in #76) |
 | 98 | Grids | ResultGrid/CrudGrid data rows lack role=row/gridcell + aria-rowcount/aria-rowindex — only header divs have role=row; virtualized rows are unstructured divs | open |
 | 99 | Status bar | StatusBar shows static "Ready" while a run is in flight — no busy indicator (run summary is hidden during runs) | open |
