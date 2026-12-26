@@ -103,7 +103,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         label: t.palette.queryHistory,
         icon: "refresh",
         run: () => {
-          dockEnsure(PANEL_ID.history, "history", "Query History");
+          dockEnsure(PANEL_ID.history, "history", t.menu.queryHistory);
           dockActivate(PANEL_ID.history);
         },
       },
@@ -113,7 +113,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         label: t.palette.snippets,
         icon: "code",
         run: () => {
-          dockEnsure(PANEL_ID.snippets, "snippets", "Snippets");
+          dockEnsure(PANEL_ID.snippets, "snippets", t.menu.snippets);
           dockActivate(PANEL_ID.snippets);
         },
       },
@@ -123,7 +123,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         label: t.palette.queryLog,
         icon: "refresh",
         run: () => {
-          dockEnsure(PANEL_ID.queryLog, "queryLog", "Query Log");
+          dockEnsure(PANEL_ID.queryLog, "queryLog", t.menu.queryLog);
           dockActivate(PANEL_ID.queryLog);
         },
       },

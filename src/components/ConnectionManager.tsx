@@ -212,7 +212,7 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   function formRequest(): SaveConnectionRequest {
     return {
       id: duplicating || !effectiveEditing ? null : effectiveEditing.id,
-      name: form.name.trim() || "unsaved",
+      name: form.name.trim() || t.form.unsavedName,
       config: formToConfig(form),
       password: form.password === "" ? null : form.password,
       color: form.color || null,
@@ -309,7 +309,7 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
                       {e.display_name}
                     </option>
                   ))
-                : <option value="mssql">SQL Server</option>}
+                : <option value="mssql">{t.form.engineFallback}</option>}
             </select>
           </label>
 

@@ -184,6 +184,42 @@ describe("modal semantics (audit #76)", () => {
   });
 });
 
+describe("audit #130: catalog-driven literals", () => {
+  it("an empty engine list falls back to the catalog SQL Server option", () => {
+    // Default setup has engines: [] — the fallback <option> must use the
+    // catalog label, not a hardcoded string.
+    const { view } = mount();
+    const selects = [...view.container.querySelectorAll("select")];
+    const engineSel = selects.find((s) =>
+      [...s.options].some((o) => o.value === "mssql"),
+    );
+    expect(engineSel).toBeTruthy();
+    const fallback = [...engineSel!.options].find((o) => o.value === "mssql");
+    expect(fallback?.textContent).toBe(t.form.engineFallback);
+  });
+
+  it("a blank name hits the catalog 'unsaved' fallback on Test (Save validation blocks it)", async () => {
+    setup({ engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    // Only host is filled — the name stays blank, so localErrors blocks
+    // Save; the Test path calls formRequest() directly and must use the
+    // catalog fallback, not a hardcoded string.
+    fireEvent.change(view.container.querySelector(".nv-field-row input")!, {
+      target: { value: "localhost" },
+    });
+    fireEvent.click(
+      [...view.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes(t.connections.test),
+      )!,
+    );
+    await waitFor(() => expect(cmds()).toContain("connections_test_config"));
+    const tested = invokeMock.mock.calls.find((c) => c[0] === "connections_test_config");
+    expect((tested?.[1] as { request: { name: string } }).request.name).toBe(
+      t.form.unsavedName,
+    );
+  });
+});
+
 describe("per-engine field presets (I-5)", () => {
   it("seeds the form with the SQL Server preset (Windows auth, TLS on)", () => {
     setup({ engines: [engineInfo("mssql", "SQL Server")] });

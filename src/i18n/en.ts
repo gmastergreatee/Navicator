@@ -74,6 +74,10 @@ export const en = {
     queryTimeoutHint: "Empty = off. On timeout the connection is discarded (M0 policy).",
     applicationName: "Application name",
     advanced: "Advanced options",
+    // Audit #130: the blank-name fallback and the engine-list fallback
+    // option are catalog-driven.
+    unsavedName: "unsaved",
+    engineFallback: "SQL Server",
   },
   welcome: {
     tipsTitle: "Power tips",

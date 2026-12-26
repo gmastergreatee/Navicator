@@ -226,15 +226,15 @@ export default function MenuBar() {
       saveTab: saveActiveTab,
       // M8 Stage B — opt-in dock panels (View menu + palette).
       openHistory: () => {
-        dockEnsure(PANEL_ID.history, "history", "Query History");
+        dockEnsure(PANEL_ID.history, "history", t.menu.queryHistory);
         dockActivate(PANEL_ID.history);
       },
       openSnippets: () => {
-        dockEnsure(PANEL_ID.snippets, "snippets", "Snippets");
+        dockEnsure(PANEL_ID.snippets, "snippets", t.menu.snippets);
         dockActivate(PANEL_ID.snippets);
       },
       openQueryLog: () => {
-        dockEnsure(PANEL_ID.queryLog, "queryLog", "Query Log");
+        dockEnsure(PANEL_ID.queryLog, "queryLog", t.menu.queryLog);
         dockActivate(PANEL_ID.queryLog);
       },
     }),

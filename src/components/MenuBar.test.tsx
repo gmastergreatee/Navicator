@@ -21,6 +21,8 @@ import { en } from "../i18n/en";
 import { isWindowMaximized } from "../util/window";
 import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
+import { dockStore } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
 import { newTab, resetWorkspace, workspace } from "../editor/workspace";
@@ -820,6 +822,23 @@ describe("MenuBar rendered content", () => {
     const sidebarItem2 = menuItems(view.container)[0];
     expect(sidebarItem2.getAttribute("aria-checked")).toBe("true");
     expect(sidebarItem2.querySelector(".nv-menu-check")?.textContent).toBe("✓");
+  });
+
+  it("audit #131: View dock-panel items title their panels from the catalog", () => {
+    const { bar, container } = renderBar();
+    for (const label of [en.menu.queryHistory, en.menu.snippets, en.menu.queryLog]) {
+      // Re-open the dropdown each time — clicking an item closes the menu.
+      fireEvent.click(sectionButton(bar, en.menu.view));
+      const item = menuItems(container).find(
+        (m) => m.querySelector(".nv-menu-label")?.textContent === label,
+      );
+      expect(item).toBeTruthy();
+      fireEvent.click(item!);
+    }
+    const panels = dockStore.getState().layout.panels;
+    expect(panels[PANEL_ID.history]?.title).toBe(en.menu.queryHistory);
+    expect(panels[PANEL_ID.snippets]?.title).toBe(en.menu.snippets);
+    expect(panels[PANEL_ID.queryLog]?.title).toBe(en.menu.queryLog);
   });
 
   it("only the active mode item is checked", () => {
