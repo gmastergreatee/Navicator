@@ -82,6 +82,7 @@ import {
 } from "./shortcuts";
 import { resetRuns } from "./runs";
 import { isEditorTab, openGridTab, resetWorkspace, selectTab, workspace } from "./workspace";
+import * as wsMod from "./workspace";
 import { resetGridStore } from "./gridStore";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
@@ -730,6 +731,62 @@ describe("close all tabs (audit #93)", () => {
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(String(confirmMock.mock.calls[0][0])).toBe(t.editor.closeAllConfirmOne);
     expect(tabsOf(view)).toHaveLength(2);
+  });
+
+  it("audit #134: a failed confirm surfaces the error inline and keeps every tab", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    act(() => {
+      workspace.patchTab("a", { dirty: true });
+      workspace.patchTab("b", { dirty: true });
+    });
+    confirmMock.mockRejectedValueOnce(new Error("dialog boom"));
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(tabsOf(view)).toHaveLength(2);
+    expect(deletedIds).toEqual([]);
+    expect(view.container.textContent).toContain("dialog boom");
+  });
+
+  it("audit #134: one failing close does not abort the batch", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    const spy = vi
+      .spyOn(wsMod, "closeTab")
+      .mockRejectedValueOnce(new Error("tab a stuck"))
+      .mockResolvedValue(undefined);
+    try {
+      fireEvent.contextMenu(tabsOf(view)[0]);
+      fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+      await flush();
+      // Both tabs were attempted — the failure did not stop the loop — and
+      // the first failure is the one surfaced.
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(view.container.textContent).toContain("tab a stuck");
+      expect(view.container.textContent).not.toContain("tab b");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("audit #134: a later successful close-all clears the previous batch error", async () => {
+    tabRows = [row({ id: "a" }), row({ id: "b" })];
+    const view = await mount();
+    act(() => {
+      workspace.patchTab("a", { dirty: true });
+    });
+    confirmMock.mockRejectedValueOnce(new Error("dialog boom"));
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(view.container.textContent).toContain("dialog boom");
+    // Second attempt: confirm resolves, everything closes, stale error gone.
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    await flush();
+    expect(tabsOf(view)).toHaveLength(0);
+    expect(view.container.textContent).not.toContain("dialog boom");
   });
 });
 

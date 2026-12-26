@@ -44,8 +44,8 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 131 | MenuBar | Hardcoded dock panel titles (206â€“215) â€” i18n | code audit **FIXED** |
 | 132 | HistoryPanel | copyText result ignored (203); QueryLogPanel (257) same | code audit **FIXED** |
 | 133 | Tree | copyText results ignored (147, 405, 418, 481, 494) | code audit **FIXED** |
-| 134 | EditorWorkspace | closeAllTabs sequential awaits without catch (166â€“181) | code audit |
-| 135 | Sidebar | runDelete swallows errors (102) | code audit |
+| 134 | EditorWorkspace | closeAllTabs sequential awaits without catch (166â€“181) | code audit **FIXED** |
+| 135 | Sidebar | runDelete swallows errors (102) | code audit **FIXED** |
 | 136 | Grid keyboard | Enter/F2 commit leaves focus on BODY â€” arrows/typing dead until re-click (spreadsheet flow broken after commit) | live: ArrowDown no-op after Enter commit |
 | 137 | Settings schemes | Enter in "Scheme name" input doesn't save (button-only); label ends "â€¦" implying a dialog that never opens | live probe |
 | 138 | Import wizard small-window | At 460Ã—330 wizard body doesn't scroll: footer Cancel/Next overlaps Delimiter row; Encoding clipped; card still right-pinned | screenshot t10 |

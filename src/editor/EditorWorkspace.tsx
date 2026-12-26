@@ -179,20 +179,38 @@ export default function EditorWorkspace({ connection }: { connection: Connection
   // dirty the per-tab inline confirm would be N prompts, so a single
   // destructive-action confirm (the menu-bar pattern) covers the batch; the
   // all-clean path closes immediately without asking.
+  // Audit #134: every await is guarded — a failing confirm aborts the batch
+  // with the reason shown inline, and a failing per-tab close no longer
+  // aborts the remaining tabs nor escapes as an unhandled rejection.
+  const [closeError, setCloseError] = useState<string | null>(null);
   const closeAllTabs = (): void => {
     const all = Object.values(ws.tabs);
     if (all.length === 0) return;
     const dirtyCount = all.filter((tab) => tab.dirty).length;
     void (async () => {
+      setCloseError(null);
       if (dirtyCount > 0) {
         const msg =
           dirtyCount === 1
             ? t.editor.closeAllConfirmOne
             : t.editor.closeAllConfirm.replace("{n}", String(dirtyCount));
-        if (!(await dialogConfirm(msg))) return;
+        try {
+          if (!(await dialogConfirm(msg))) return;
+        } catch (e) {
+          setCloseError(e instanceof Error ? e.message : String(e));
+          return;
+        }
       }
       setTabMenu(null);
-      for (const id of Object.keys(ws.tabs)) await closeTab(id);
+      let firstError: string | null = null;
+      for (const id of Object.keys(ws.tabs)) {
+        try {
+          await closeTab(id);
+        } catch (e) {
+          if (firstError === null) firstError = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (firstError !== null) setCloseError(firstError);
     })();
   };
 
@@ -466,6 +484,12 @@ export default function EditorWorkspace({ connection }: { connection: Connection
       {loadError !== null && (
         <div className="nv-load-error">
           <Icon name="alert" /> {loadError}
+        </div>
+      )}
+      {/* Audit #134: why a close-all batch failed, inline. */}
+      {closeError !== null && (
+        <div className="nv-load-error" role="alert">
+          <Icon name="alert" /> {closeError}
         </div>
       )}
 
