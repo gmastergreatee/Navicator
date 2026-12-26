@@ -230,11 +230,23 @@ describe("HistoryPanel", () => {
     if (!isGridTab(tabs[0])) expect(tabs[0].sqlText).toBe("UPDATE FeeInvoice SET x = 1");
   });
 
-  it("copy hands the SQL to the clipboard helper", async () => {
+  it("copy hands the SQL to the clipboard helper and flashes Copied (audit #132)", async () => {
     invokeMock.mockResolvedValue([makeRecord(3, { sql: "COPY ME" })]);
     render(<HistoryPanel />);
     fireEvent.click(await screen.findByLabelText(t.history.copy));
     expect(copyTextMock).toHaveBeenCalledWith("COPY ME");
+    const flashed = await screen.findByLabelText(t.status.copied);
+    expect(flashed.textContent).toBe("✓");
+  });
+
+  it("audit #132: a failed copy leaves the button untouched", async () => {
+    invokeMock.mockResolvedValue([makeRecord(3, { sql: "COPY ME" })]);
+    copyTextMock.mockResolvedValueOnce(false);
+    render(<HistoryPanel />);
+    const btn = await screen.findByLabelText(t.history.copy);
+    fireEvent.click(btn);
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("COPY ME"));
+    expect(screen.getByLabelText(t.history.copy).textContent).toBe("⧉");
   });
 
   it("delete removes the row after history_delete", async () => {

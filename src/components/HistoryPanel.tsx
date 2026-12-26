@@ -65,6 +65,24 @@ export default function HistoryPanel() {
   // changes the connection filter — typing never hits SQLite per keystroke.
   const [queryTick, setQueryTick] = useState(0);
   const mounted = useRef(true);
+  // Audit #132: the copy result used to be dropped — on success the row's
+  // copy button flashes ✓ ("Copied") for 1.5 s; the timer never leaks.
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  async function copyRowSql(r: HistoryRecord): Promise<void> {
+    const ok = await copyText(r.sql);
+    if (!ok) return;
+    setCopiedId(r.id);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedId(null), 1500);
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -198,11 +216,11 @@ export default function HistoryPanel() {
               <button
                 type="button"
                 className="nv-icon-btn"
-                title={t.history.copy}
-                aria-label={t.history.copy}
-                onClick={() => void copyText(r.sql)}
+                title={copiedId === r.id ? t.status.copied : t.history.copy}
+                aria-label={copiedId === r.id ? t.status.copied : t.history.copy}
+                onClick={() => void copyRowSql(r)}
               >
-                ⧉
+                {copiedId === r.id ? "✓" : "⧉"}
               </button>
               <button
                 type="button"

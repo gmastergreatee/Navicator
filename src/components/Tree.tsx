@@ -15,7 +15,7 @@
  * stale subtree and adds an error row under the parent.
  */
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TreeNode } from "../api";
 import { en as t } from "../i18n/en";
 import {
@@ -85,6 +85,23 @@ export default function Tree({ connId }: { connId: string }) {
   const typeAhead = useRef<{ buf: string; at: number }>({ buf: "", at: 0 });
   // Fix #12: right-click context menu state.
   const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null);
+  // Audit #133: every copy action used to drop the copyText result — on
+  // success a "Copied" chip flashes in the toolbar for 1.5 s; the timer
+  // never leaks across mounts.
+  const [copiedFlash, setCopiedFlash] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+  const flashCopied = (ok: boolean): void => {
+    if (!ok) return;
+    setCopiedFlash(true);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedFlash(false), 1500);
+  };
 
   if (!tree) return null;
 
@@ -144,7 +161,7 @@ export default function Tree({ connId }: { connId: string }) {
     // the context menu's "Copy name") — no selection needed.
     if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C")) {
       e.preventDefault();
-      void copyText(node.label);
+      copyText(node.label).then(flashCopied);
       return;
     }
     switch (e.key) {
@@ -285,6 +302,11 @@ export default function Tree({ connId }: { connId: string }) {
         >
           <Icon name="minus" size={12} />
         </button>
+        {copiedFlash && (
+          <span className="nv-tree-copied" role="status">
+            {t.status.copied}
+          </span>
+        )}
       </div>
       <ul
       className="nv-tree"
@@ -403,7 +425,7 @@ export default function Tree({ connId }: { connId: string }) {
                 className="nv-icon-btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  void copyText(node.label);
+                  copyText(node.label).then(flashCopied);
                 }}
                 title={t.tree.copyName}
                 aria-label={t.tree.copyName}
@@ -416,7 +438,7 @@ export default function Tree({ connId }: { connId: string }) {
                   className="nv-icon-btn"
                   onClick={(e) => {
                     e.stopPropagation();
-                    void copyText(`SELECT TOP 100 * FROM ${qname}`);
+                    copyText(`SELECT TOP 100 * FROM ${qname}`).then(flashCopied);
                   }}
                   title={t.tree.copySelectTop}
                   aria-label={t.tree.copySelectTop}
@@ -479,7 +501,7 @@ export default function Tree({ connId }: { connId: string }) {
               role="menuitem"
               onClick={() => {
                 setCtxMenu(null);
-                void copyText(ctxMenu.node.label);
+                copyText(ctxMenu.node.label).then(flashCopied);
               }}
             >
               {t.tree.copyName}
@@ -492,7 +514,9 @@ export default function Tree({ connId }: { connId: string }) {
                   role="menuitem"
                   onClick={() => {
                     setCtxMenu(null);
-                    void copyText(`SELECT TOP 100 * FROM ${ctxMenu.node.meta.qualified_name}`);
+                    copyText(`SELECT TOP 100 * FROM ${ctxMenu.node.meta.qualified_name}`).then(
+                      flashCopied,
+                    );
                   }}
                 >
                   {t.tree.copySelectTop}

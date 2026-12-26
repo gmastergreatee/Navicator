@@ -18,7 +18,7 @@
  * The Tauri command layer and the clipboard helper are mocked.
  */
 
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Tree, { findTypeAhead } from "./Tree";
@@ -598,6 +598,29 @@ describe("Tree — mouse interaction", () => {
       fireEvent.click(row.querySelector(".nv-icon-btn")!); // refresh button
     });
     expect(store.getState().selectedNode).toBeNull();
+  });
+
+  it("audit #133: a successful copy flashes the Copied chip in the toolbar", async () => {
+    seedRoot([TABLE]);
+    const view = render(<Tree connId="c1" />);
+    const row = rowByLabel(view.container, "Users");
+    act(() => {
+      fireEvent.click(row.querySelector('[aria-label="' + t.tree.copyName + '"]')!);
+    });
+    expect(await screen.findByText(t.status.copied)).toBeTruthy();
+    expect(view.container.querySelector(".nv-tree-copied")).toBeTruthy();
+  });
+
+  it("audit #133: a failed copy stays silent (no chip)", async () => {
+    copyTextMock.mockResolvedValueOnce(false);
+    seedRoot([TABLE]);
+    const view = render(<Tree connId="c1" />);
+    const row = rowByLabel(view.container, "Users");
+    act(() => {
+      fireEvent.click(row.querySelector('[aria-label="' + t.tree.copyName + '"]')!);
+    });
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("Users"));
+    expect(view.container.querySelector(".nv-tree-copied")).toBeNull();
   });
 
   it("the refresh button refetches the node's children", async () => {

@@ -299,11 +299,23 @@ describe("QueryLogPanel", () => {
     if (!isGridTab(tabs[0])) expect(tabs[0].sqlText).toBe("UPDATE FeeInvoice SET x = 1");
   });
 
-  it("copy hands the statement text to the clipboard helper", async () => {
+  it("copy hands the statement text to the clipboard helper and flashes Copied (audit #132)", async () => {
     invokeMock.mockResolvedValue([makeEntry(3, { sql: "COPY ME" })]);
     render(<QueryLogPanel />);
     fireEvent.click(await screen.findByLabelText(t.history.copy));
     expect(copyTextMock).toHaveBeenCalledWith("COPY ME");
+    const flashed = await screen.findByLabelText(t.status.copied);
+    expect(flashed.textContent).toBe("✓");
+  });
+
+  it("audit #132: a failed copy leaves the button untouched", async () => {
+    invokeMock.mockResolvedValue([makeEntry(3, { sql: "COPY ME" })]);
+    copyTextMock.mockResolvedValueOnce(false);
+    render(<QueryLogPanel />);
+    const btn = await screen.findByLabelText(t.history.copy);
+    fireEvent.click(btn);
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("COPY ME"));
+    expect(screen.getByLabelText(t.history.copy).textContent).toBe("⧉");
   });
 
   it("renders the snapshot table with NULL cells and the truncation note", async () => {

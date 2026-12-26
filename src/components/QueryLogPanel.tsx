@@ -76,6 +76,24 @@ export default function QueryLogPanel() {
   // a filter, or asks for a refresh — typing never hits the log per keystroke.
   const [queryTick, setQueryTick] = useState(0);
   const mounted = useRef(true);
+  // Audit #132: the copy result used to be dropped — on success the row's
+  // copy button flashes ✓ ("Copied") for 1.5 s; the timer never leaks.
+  const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  async function copyRowSql(r: QueryLogEntry): Promise<void> {
+    const ok = await copyText(r.sql);
+    if (!ok) return;
+    setCopiedSeq(r.seq);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedSeq(null), 1500);
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -252,11 +270,11 @@ export default function QueryLogPanel() {
               <button
                 type="button"
                 className="nv-icon-btn"
-                title={t.history.copy}
-                aria-label={t.history.copy}
-                onClick={() => void copyText(r.sql)}
+                title={copiedSeq === r.seq ? t.status.copied : t.history.copy}
+                aria-label={copiedSeq === r.seq ? t.status.copied : t.history.copy}
+                onClick={() => void copyRowSql(r)}
               >
-                ⧉
+                {copiedSeq === r.seq ? "✓" : "⧉"}
               </button>
             </div>
             {r.snapshot !== null && (
