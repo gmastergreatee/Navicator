@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window. core:window:default only grants state getters + internal_toggle_maximize; every mutating window command the app uses (close, minimize, maximize, unmaximize) plus the drag-region command (start-dragging) must be granted explicitly — Tauri v2 ACL.",
+  "description": "Capability for the main window. core:window:default only grants state getters + internal_toggle_maximize; every mutating window command the app uses (close, destroy, minimize, maximize, unmaximize) plus the drag-region command (start-dragging) must be granted explicitly — Tauri v2 ACL. destroy is required by Window→Close window (src/util/window.ts flush-and-close); without it w.destroy() throws \"not allowed by ACL\" and the window never closes (#139).",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -13,6 +13,7 @@
     "updater:default",
     "process:allow-restart",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-minimize",
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",

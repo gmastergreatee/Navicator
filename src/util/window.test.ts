@@ -6,6 +6,8 @@
  * no-ops too, and the maximize toggle must branch on the live state.
  */
 
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -191,5 +193,38 @@ describe("window controls with the Tauri runtime present", () => {
       expect(() => off()).not.toThrow();
       expect(handler).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * Tauri v2 ACL regression (#139): Window→Close window calls w.destroy() from
+ * the flush-and-close handler, and destroy was silently "not allowed by ACL"
+ * because core:window:allow-destroy was missing — the window never closed.
+ * The jsdom tests above can't catch that (destroy is stubbed), so pin the
+ * capability file itself: every mutating window command the helpers invoke
+ * must be granted for the main window.
+ */
+describe("capabilities/default.json grants every window command", () => {
+  const capPath = fileURLToPath(new URL("../../src-tauri/capabilities/default.json", import.meta.url));
+  const cap = JSON.parse(readFileSync(capPath, "utf8")) as {
+    windows: string[];
+    permissions: string[];
+  };
+
+  it("grants close/destroy/minimize/maximize/unmaximize/start-dragging", () => {
+    for (const cmd of [
+      "core:window:allow-close",
+      "core:window:allow-destroy",
+      "core:window:allow-minimize",
+      "core:window:allow-maximize",
+      "core:window:allow-unmaximize",
+      "core:window:allow-start-dragging",
+    ]) {
+      expect(cap.permissions).toContain(cmd);
+    }
+  });
+
+  it("targets the main window", () => {
+    expect(cap.windows).toContain("main");
   });
 });
