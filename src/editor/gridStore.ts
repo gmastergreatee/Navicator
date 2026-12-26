@@ -68,6 +68,9 @@ export interface GridDoc {
    *  grid survives tab switches without losing focus context. */
   selectedCell: { rowToken: string; colIndex: number } | null;
   draftText: string | null;
+  /** Audit #86: Ctrl+A selects every row (any explicit cell selection clears
+   *  it — setDocUiState enforces that by contract). */
+  selectAll: boolean;
 }
 
 export interface GridStoreState {
@@ -280,6 +283,7 @@ function blankDoc(): GridDoc {
     generation: 0,
     selectedCell: null,
     draftText: null,
+    selectAll: false,
   };
 }
 
@@ -587,6 +591,7 @@ export async function saveChanges(
         generation: curGen + 1,
         selectedCell: null,
         draftText: null,
+        selectAll: false,
       });
       await loadPage(key, connectionId, nodeId, 0);
     } else {
@@ -631,6 +636,7 @@ export async function reloadDoc(connectionId: string, nodeId: string): Promise<v
     lastResult: null,
     selectedCell: null,
     draftText: null,
+    selectAll: false,
   });
   await loadPage(key, connectionId, nodeId, 0);
 }
@@ -639,14 +645,23 @@ export async function reloadDoc(connectionId: string, nodeId: string): Promise<v
 export function setDocUiState(
   connectionId: string,
   nodeId: string,
-  ui: { selectedCell?: { rowToken: string; colIndex: number } | null; draftText?: string | null },
+  ui: {
+    selectedCell?: { rowToken: string; colIndex: number } | null;
+    draftText?: string | null;
+    selectAll?: boolean;
+  },
 ): void {
   const key = docKey(connectionId, nodeId);
   const doc = gridStore.getState().docs[key];
   if (doc === undefined) return;
   const patch: Partial<GridDoc> = {};
-  if (ui.selectedCell !== undefined) patch.selectedCell = ui.selectedCell;
+  if (ui.selectedCell !== undefined) {
+    patch.selectedCell = ui.selectedCell;
+    // Audit #86 contract: any explicit cell selection clears select-all.
+    if (ui.selectedCell !== null && ui.selectAll === undefined) patch.selectAll = false;
+  }
   if (ui.draftText !== undefined) patch.draftText = ui.draftText;
+  if (ui.selectAll !== undefined) patch.selectAll = ui.selectAll;
   gridStore.patchDoc(key, patch);
 }
 

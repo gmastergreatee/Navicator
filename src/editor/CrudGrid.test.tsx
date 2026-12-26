@@ -48,7 +48,7 @@ vi.mock("../api", () => ({
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
 import { en as t } from "../i18n/en";
 import CrudGrid, { describeChange, isBit, isDateOnly, isLongText } from "./CrudGrid";
-import { docKey, GRID_PAGE_SIZE, gridStore, resetGridStore, saveChanges } from "./gridStore";
+import { docKey, GRID_PAGE_SIZE, gridStore, reloadDoc, resetGridStore, saveChanges } from "./gridStore";
 import { ROW_HEIGHT } from "./ResultGrid";
 
 // --- fixtures -------------------------------------------------------------------
@@ -584,6 +584,66 @@ describe("keyboard navigation", () => {
     const view = await renderLoaded();
     fireEvent.keyDown(gridOf(view), { key: "c", ctrlKey: true });
     expect(copyTextMock).not.toHaveBeenCalled();
+  });
+});
+
+// --- select-all (audit #86) ---------------------------------------------------------
+
+describe("Ctrl+A select-all (audit #86)", () => {
+  function gridOf(view: ReturnType<typeof render>): HTMLElement {
+    return view.container.querySelector(".nv-result-grid") as HTMLElement;
+  }
+
+  it("Ctrl+A selects every row and highlights them", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1)); // a cell selection exists first
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    expect(docState().selectAll).toBe(true);
+    expect(docState().selectedCell).toBeNull();
+    const rows = view.container.querySelectorAll(".nv-grid-row");
+    expect(rows.length).toBe(2);
+    for (const r of rows) expect(r.className).toContain("select-all");
+  });
+
+  it("clicking a cell clears the select-all highlight", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    expect(docState().selectAll).toBe(true);
+    fireEvent.click(cellAt(view, 1, 0));
+    expect(docState().selectAll).toBe(false);
+    expect(docState().selectedCell).toEqual({ rowToken: tokenOf(2), colIndex: 0 });
+  });
+
+  it("arrow navigation clears the select-all highlight", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    fireEvent.keyDown(gridOf(view), { key: "ArrowDown" });
+    expect(docState().selectAll).toBe(false);
+  });
+
+  it("Ctrl+A while an inline draft is open is a no-op (input owns keys)", async () => {
+    const view = await renderLoaded();
+    fireEvent.doubleClick(cellAt(view, 0, 1)); // start editing "alice"
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    expect(docState().selectAll).toBe(false);
+    expect(docState().draftText).toBe("alice");
+  });
+
+  it("Ctrl+A on an empty grid is a no-op", async () => {
+    const view = await renderLoaded([]);
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    expect(docState().selectAll).toBe(false);
+  });
+
+  it("reload clears the select-all flag", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "a", ctrlKey: true });
+    expect(docState().selectAll).toBe(true);
+    await act(async () => {
+      await reloadDoc("c1", "n1");
+    });
+    expect(docState().selectAll).toBe(false);
+    expect(view.container.querySelector(".nv-grid-header")).not.toBeNull();
   });
 });
 

@@ -785,6 +785,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         startEdit(sel.rowToken, sel.colIndex, e.key);
         return;
       }
+      // Audit #86: Ctrl/Cmd+A selects every row (highlight), clearing any
+      // single-cell selection. The draft guard above keeps this out of the
+      // inline editor's way (the input owns Ctrl+A while editing).
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setDocUiState(connectionId, nodeId, { selectedCell: null, selectAll: true });
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         if (sel === null) return;
@@ -1213,7 +1221,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
               return (
                 <div
                   key={entry.abs}
-                  className={`nv-grid-row${deleted ? " deleted" : ""}`}
+                  className={`nv-grid-row${deleted ? " deleted" : ""}${doc.selectAll ? " select-all" : ""}`}
                   title={t.grid.deleteRowHint}
                   style={{ top, gridTemplateColumns: template }}
                 >

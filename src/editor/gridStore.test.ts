@@ -216,7 +216,7 @@ function blankProbe(): GridDoc {
     loading: false, loadError: null, meta: null, pages: new Map(),
     totalRows: null, warning: null, sort: null, saving: false, saveError: null,
     lastResult: null, edits: new Map(), deleted: new Set(),
-    inserts: [], generation: 0, selectedCell: null, draftText: null,
+    inserts: [], generation: 0, selectedCell: null, draftText: null, selectAll: false,
   };
 }
 

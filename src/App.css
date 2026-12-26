@@ -3167,6 +3167,11 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   box-shadow: inset 3px 0 0 var(--nv-accent);
 }
 
+/* Audit #86: Ctrl+A highlights every loaded row. */
+.nv-grid-row.select-all .nv-grid-td {
+  background: color-mix(in srgb, var(--nv-accent) 10%, transparent);
+}
+
 /* Inline cell editor overlay (fills the cell). */
 .nv-grid-cell-input {
   position: absolute;
