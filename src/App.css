@@ -1730,10 +1730,15 @@ html[data-motion="off"] *::after {
   overflow-y: auto;
 }
 
-/* Blender-style edge toggle: a thin rail pinned to the sidebar edge. It
-   rides the sidebar width (left: var(--nv-sidebar-w)) and slides to the
-   window edge (left: 0) while the sidebar collapses — one transition
-   driven by the same body flag. */
+/* Docked (the only place it renders today): follow the panel slot width so
+   the list and tree span the entire panel instead of a narrower fixed rail. */
+.nv-dock .nv-sidebar-inner {
+  width: 100%;
+}
+
+/* VS-style auto-hide strip: rendered only while the sidebar is collapsed —
+   a full-height rail at the window edge carrying the panel name vertically
+   (GUI fix #41); clicking it expands the panel back. */
 
 .nv-edge-toggle {
   position: absolute;

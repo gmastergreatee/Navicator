@@ -38,6 +38,7 @@ import {
 } from "./layout";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
+import { en as t } from "../i18n/en";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -69,7 +70,7 @@ const renderPanel = () => <div className="probe">content</div>;
 /** Harness: the renderer subscribes to the dock store exactly like AppShell —
  *  the test seeds dockStore, the component observes it. */
 type Hooks = Partial<
-  Pick<DockRendererProps, "getLegacyId" | "isCollapsed" | "panelClassName">
+  Pick<DockRendererProps, "getLegacyId" | "isCollapsed" | "panelClassName" | "collapsible" | "onCollapse">
 >;
 
 function Harness(hooks: Hooks) {
@@ -330,6 +331,49 @@ describe("DockRenderer legacy hooks", () => {
     const host = view.container.querySelector(".nv-panel")!;
     expect(host.id).toBe("legacy-id"); // the id anchor survives floating
     expect(host.className).not.toContain("legacy-class");
+  });
+});
+
+describe("DockRenderer VS-style collapse icon", () => {
+  const layout: DockLayout = {
+    root: group("g1", ["a", "b"]),
+    floating: [],
+    panels: { a: panel("a", "Alpha"), b: panel("b", "Beta") },
+  };
+
+  it("renders the header collapse icon only for collapsible panels", () => {
+    dockStore.setLayout(layout, false);
+    const view = renderDock(layout, { collapsible: (id) => id === "a", onCollapse: vi.fn() });
+    const a = view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-panel-collapse');
+    const b = view.container.querySelector('.nv-panel[data-panel-id="b"] .nv-panel-collapse');
+    expect(a).not.toBeNull();
+    expect(b).toBeNull();
+    expect(a!.getAttribute("title")).toBe(t.sidebar.collapse);
+    expect(a!.getAttribute("aria-label")).toBe(t.sidebar.collapse);
+  });
+
+  it("clicking it invokes onCollapse with the panel id", () => {
+    dockStore.setLayout(layout, false);
+    const onCollapse = vi.fn();
+    const view = renderDock(layout, { collapsible: () => true, onCollapse });
+    fireEvent.click(view.container.querySelector(".nv-panel-collapse")!);
+    expect(onCollapse).toHaveBeenCalledWith("a");
+  });
+
+  it("no icon without an onCollapse handler, and none on floating panels", () => {
+    dockStore.setLayout(layout, false);
+    // collapsible + no handler -> nothing.
+    expect(
+      renderDock(layout, { collapsible: () => true }).container.querySelector(".nv-panel-collapse"),
+    ).toBeNull();
+    cleanup();
+    // handler + collapsible, but the panel is FLOATING -> still nothing.
+    dockStore.setLayout({ ...layout, root: null, floating: ["a"] }, false);
+    expect(
+      renderDock(layout, { collapsible: () => true, onCollapse: vi.fn() }).container.querySelector(
+        ".nv-panel-collapse",
+      ),
+    ).toBeNull();
   });
 });
 

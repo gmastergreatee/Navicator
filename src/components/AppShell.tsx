@@ -277,19 +277,21 @@ export default function AppShell() {
       <MenuBar />
 
       <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
-        {sidebarDocked && (
+        {/* VS-style auto-hide strip: rendered ONLY while the sidebar is
+            collapsed (GUI fix #41 labels it vertically). The collapse itself
+            is triggered from the panel header icon, so nothing floats over
+            the workspace edge while expanded. */}
+        {sidebarDocked && collapsed && (
           <button
-            className={collapsed ? "nv-edge-toggle nv-edge-collapsed" : "nv-edge-toggle"}
+            className="nv-edge-toggle nv-edge-collapsed"
             onClick={() => toggleSidebarEdge()}
-            title={collapsed ? t.sidebar.expand : t.sidebar.collapse}
-            aria-label={collapsed ? t.sidebar.expand : t.sidebar.collapse}
-            aria-expanded={!collapsed}
+            title={t.sidebar.expand}
+            aria-label={t.sidebar.expand}
+            aria-expanded={false}
             aria-controls="nv-connection-list"
           >
-            <Icon name={collapsed ? "chevronRight" : "chevronLeft"} />
-            {/* GUI fix #41: while collapsed the rail becomes a VS-style
-                vertical title strip so it says what is hidden behind it. */}
-            {collapsed && <span className="nv-edge-label">{t.connections.title}</span>}
+            <Icon name="chevronRight" />
+            <span className="nv-edge-label">{t.connections.title}</span>
           </button>
         )}
 
@@ -311,6 +313,8 @@ export default function AppShell() {
             getLegacyId={(id) => (id === PANEL_ID.connections ? "nv-connection-list" : undefined)}
             isCollapsed={(id) => (id === PANEL_ID.connections ? collapsed : undefined)}
             panelClassName={(id) => (id === PANEL_ID.connections ? "nv-sidebar" : undefined)}
+            collapsible={(id) => id === PANEL_ID.connections}
+            onCollapse={() => toggleSidebarEdge()}
           />
         </main>
       </div>
