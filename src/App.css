@@ -91,6 +91,13 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  /* Audit #106: the app is a fixed-viewport shell — every pane scrolls on
+     its own. overflow:hidden stops wheel-chaining from scrolling the whole
+     document (nothing should ever overflow it), and
+     overscroll-behavior:contain keeps scroll chains inside inner scrollers
+     instead of leaking them to the document at the boundaries. */
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 body {

@@ -368,3 +368,20 @@ describe("App.css: the exit timeout contract", () => {
     expect(Math.max(...finite)).toBeLessThan(fallbackMs);
   });
 });
+
+describe("App.css: the fixed-viewport shell (audit #106)", () => {
+  /**
+   * The app is a fixed-viewport shell: every pane owns its own scroller and
+   * the document must never scroll. Wheel chaining over a pane that reached
+   * its end used to scroll the whole window; overscroll-behavior:contain
+   * keeps the chain inside inner scrollers. Both properties must live on the
+   * shared html/body/#root rule (the "#root {" anchor is unique — only the
+   * grouped rule targets it).
+   */
+  it("html/body/#root clip overflow and contain overscroll chaining", () => {
+    const root = ruleBlock(stripped, "\n#root {");
+    expect(root).toMatch(/height:\s*100%;/);
+    expect(root).toMatch(/overflow:\s*hidden;/);
+    expect(root).toMatch(/overscroll-behavior:\s*contain;/);
+  });
+});
