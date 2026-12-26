@@ -793,6 +793,42 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         setDocUiState(connectionId, nodeId, { selectedCell: null, selectAll: true });
         return;
       }
+      // Audit #91 (Navicat parity): Ctrl/Cmd+D duplicates the selected row —
+      // a copy of its editable cells becomes a new insert row and is selected.
+      // Identity/computed/read-only columns are skipped (same gating as
+      // type-to-edit) so the copy is saveable. Duplicating an insert row keeps
+      // adjacency; duplicating a loaded row appends after the insert block
+      // (loaded rows always render before inserts).
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        if (sel === null) return;
+        const entry = entries.find((en) => en.token === sel.rowToken);
+        if (entry === undefined) return;
+        if (meta.read_only_reason !== null) return;
+        const cells: Record<number, unknown> = {};
+        if (entry.kind === "insert") {
+          Object.assign(cells, fresh.inserts[entry.rowIndex - loadedEndFor(fresh)] ?? {});
+        } else {
+          for (let ci = 0; ci < meta.columns.length; ci += 1) {
+            if (!columnEditable(meta, ci, identityAllowed)) continue;
+            cells[ci] = currentValue(fresh, entry.token, ci);
+          }
+        }
+        const at =
+          entry.kind === "insert" ? entry.rowIndex - loadedEndFor(fresh) + 1 : undefined;
+        const index = addInsertRow(connectionId, nodeId, { at, cells });
+        if (index === null) return;
+        setDocUiState(connectionId, nodeId, {
+          selectedCell: { rowToken: `${INSERT_TOKEN_PREFIX}${index}`, colIndex: 0 },
+        });
+        scrollRef.current?.focus({ preventScroll: true });
+        const el = scrollRef.current;
+        if (el !== null) {
+          el.scrollTop = (loadedEndFor(fresh) + fresh.inserts.length) * ROW_HEIGHT;
+          setScrollTop(el.scrollTop);
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         if (sel === null) return;
@@ -829,7 +865,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         });
       }
     },
-    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review],
+    [connectionId, nodeId, selectCell, startEdit, ctxMenu, longText, review, identityAllowed],
   );
 
   // --- render -------------------------------------------------------------------------

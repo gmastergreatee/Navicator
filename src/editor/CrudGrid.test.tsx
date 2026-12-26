@@ -48,7 +48,20 @@ vi.mock("../api", () => ({
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
 import { en as t } from "../i18n/en";
 import CrudGrid, { describeChange, isBit, isDateOnly, isLongText } from "./CrudGrid";
-import { docKey, GRID_PAGE_SIZE, gridStore, reloadDoc, resetGridStore, saveChanges } from "./gridStore";
+import {
+  buildChanges,
+  docKey,
+  GRID_PAGE_SIZE,
+  gridStore,
+  reloadDoc,
+  resetGridStore,
+  saveChanges,
+  setCellEdit,
+  setDocUiState,
+  setInsertCell,
+} from "./gridStore";
+import { setGridIdentityEditing } from "../state/store";
+import { mergeSettings } from "../state/settings";
 import { ROW_HEIGHT } from "./ResultGrid";
 
 // --- fixtures -------------------------------------------------------------------
@@ -644,6 +657,98 @@ describe("Ctrl+A select-all (audit #86)", () => {
     });
     expect(docState().selectAll).toBe(false);
     expect(view.container.querySelector(".nv-grid-header")).not.toBeNull();
+  });
+});
+
+// --- row duplicate (audit #91) ------------------------------------------------------
+
+describe("Ctrl+D row duplicate (audit #91)", () => {
+  function gridOf(view: ReturnType<typeof render>): HTMLElement {
+    return view.container.querySelector(".nv-result-grid") as HTMLElement;
+  }
+
+  afterEach(() => {
+    // The identity-editing toggle persists in app settings — reset it so the
+    // toggled test does not leak into later describes.
+    store.set({ settings: mergeSettings({}) });
+  });
+
+  it("duplicates a loaded row into a new insert row and selects it", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1)); // select alice's name cell
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(1);
+    // Only editable columns are copied: the identity id column is gated off.
+    expect(docState().inserts[0]).toEqual({ 1: "alice" });
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:0", colIndex: 0 });
+    // The duplicate renders as a third row carrying the copied value.
+    const rows = view.container.querySelectorAll(".nv-grid-row");
+    expect(rows).toHaveLength(3);
+    expect(rows[2].querySelectorAll(".nv-grid-td")[1].textContent).toContain("alice");
+  });
+
+  it("the copy carries uncommitted edits, not just loaded values", async () => {
+    const view = await renderLoaded();
+    setCellEdit("c1", "n1", tokenOf(1), 1, "ALICE");
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts[0]).toEqual({ 1: "ALICE" });
+  });
+
+  it("an inserted row duplicates adjacent to its source", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
+    setInsertCell("c1", "n1", 0, 1, "temp");
+    setDocUiState("c1", "n1", { selectedCell: { rowToken: "insert:0", colIndex: 1 } });
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(2);
+    expect(docState().inserts[1]).toEqual({ 1: "temp" });
+    expect(docState().selectedCell).toEqual({ rowToken: "insert:1", colIndex: 0 });
+  });
+
+  it("the identity column is copied once identity editing is allowed", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts[0]).toEqual({ 1: "alice" });
+    await act(async () => {
+      await setGridIdentityEditing("n1", true);
+    });
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(2);
+    expect(docState().inserts[1]).toEqual({ 0: 1, 1: "alice" });
+  });
+
+  it("a read-only table duplicates nothing", async () => {
+    const view = await renderLoaded(ROWS, meta({ read_only_reason: "view" }));
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(0);
+  });
+
+  it("no selection, an open draft and an empty grid are no-ops", async () => {
+    const view = await renderLoaded();
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true }); // no selection
+    expect(docState().inserts).toHaveLength(0);
+    fireEvent.doubleClick(cellAt(view, 0, 1)); // draft owns the keys
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(0);
+    expect(docState().draftText).toBe("alice");
+    cleanup();
+    const empty = await renderLoaded([]);
+    fireEvent.keyDown(gridOf(empty), { key: "d", ctrlKey: true });
+    expect(docState().inserts).toHaveLength(0);
+  });
+
+  it("the duplicate reaches buildChanges as an insert", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(gridOf(view), { key: "d", ctrlKey: true });
+    const changes = buildChanges(docState());
+    const inserts = changes.filter((c) => c.op === "insert");
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({ op: "insert", cells: [["name", "alice"]] });
   });
 });
 

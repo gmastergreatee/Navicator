@@ -440,14 +440,26 @@ export function toggleRowDeleted(connectionId: string, nodeId: string, token: st
   gridStore.patchDoc(key, { deleted });
 }
 
-/** Add an empty insert row. Returns its index (inserts render after loaded rows). */
-export function addInsertRow(connectionId: string, nodeId: string): number | null {
+/** Add an insert row. Returns its index (inserts render after loaded rows).
+ *  Audit #91: optional `at` index (clamped) inserts at a position instead of
+ *  the end, and optional `cells` seeds the row's values — the duplicate-row
+ *  path uses both; the plain Add-row path stays append-empty. */
+export function addInsertRow(
+  connectionId: string,
+  nodeId: string,
+  opts?: { at?: number; cells?: InsertRowCells },
+): number | null {
   const key = docKey(connectionId, nodeId);
   const doc = gridStore.getState().docs[key];
   if (doc === undefined) return null;
-  const inserts = [...doc.inserts, {}];
+  const inserts = [...doc.inserts];
+  const at =
+    opts?.at === undefined
+      ? inserts.length
+      : Math.min(Math.max(0, Math.trunc(opts.at)), inserts.length);
+  inserts.splice(at, 0, opts?.cells ?? {});
   gridStore.patchDoc(key, { inserts });
-  return inserts.length - 1;
+  return at;
 }
 
 /** Remove an insert row by index (no-op out of range). */
