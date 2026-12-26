@@ -405,7 +405,7 @@ describe("global keyboard shortcuts", () => {
     expect(workspace.getState().tabs[tab.id]).toBeDefined();
   });
 
-  it("Ctrl+W with no editor registered is a harmless no-op", async () => {
+  it("Ctrl+W with no editor registered still closes via the workspace fallback (#104)", async () => {
     resetWorkspace();
     render(<App />);
     await flush();
@@ -415,7 +415,8 @@ describe("global keyboard shortcuts", () => {
     });
 
     expect(() => fireEvent.keyDown(window, { key: "W", ctrlKey: true })).not.toThrow();
-    expect(workspace.getState().tabs[tab.id]).toBeDefined();
+    await flush(); // closeTab deletes after awaiting the save chain
+    expect(workspace.getState().tabs[tab.id]).toBeUndefined();
   });
 
   // Audit #51: Ctrl+S saves the active tab globally (not just in Monaco).
@@ -444,17 +445,156 @@ describe("global keyboard shortcuts", () => {
     expect(workspace.getState().tabs[tab.id]?.dirty).toBe(false);
   });
 
-  it("Ctrl+S with no editor registered is a harmless no-op", async () => {
+  it("Ctrl+S with no editor registered still saves via the workspace fallback (#104)", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "editor_tab_save" ? { id: "srv-1" } : base(cmd, args),
+    );
     resetWorkspace();
     render(<App />);
     await flush();
     const tab = newTab("c1");
     act(() => {
-      workspace.set({ activeByConnection: { c1: tab.id } });
+      workspace.set({
+        activeByConnection: { c1: tab.id },
+        tabs: { ...workspace.getState().tabs, [tab.id]: { ...tab, dirty: true } },
+      });
     });
 
     expect(() => fireEvent.keyDown(window, { key: "S", ctrlKey: true })).not.toThrow();
-    expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(false);
+    await flush();
+    expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(true);
+    expect(workspace.getState().tabs[tab.id]?.dirty).toBe(false);
+  });
+
+  // Audit #105: the editor-tab chords must not fire behind a modal overlay.
+  describe("modal overlays own the keyboard (audit #105)", () => {
+    /** Seed a clean active editor tab and return it. */
+    async function seedTab(): Promise<ReturnType<typeof newTab>> {
+      resetWorkspace();
+      render(<App />);
+      await flush();
+      const tab = newTab("c1");
+      act(() => {
+        workspace.set({ activeByConnection: { c1: tab.id } });
+        setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", tab.id);
+      });
+      return tab;
+    }
+
+    it("Settings open — Ctrl+W leaves the tab behind the dialog alone", async () => {
+      const tab = await seedTab();
+      act(() => {
+        store.set({ settingsOpen: true });
+      });
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeDefined();
+    });
+
+    it("Settings open — Ctrl+S does not save the tab behind the dialog", async () => {
+      const tab = await seedTab();
+      act(() => {
+        workspace.set({
+          tabs: { ...workspace.getState().tabs, [tab.id]: { ...tab, dirty: true } },
+        });
+        store.set({ settingsOpen: true });
+      });
+
+      fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+      await flush();
+
+      expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(false);
+      expect(workspace.getState().tabs[tab.id]?.dirty).toBe(true);
+    });
+
+    it("Manager open — Ctrl+W is guarded", async () => {
+      const tab = await seedTab();
+      act(() => {
+        store.set({ managerOpen: true });
+      });
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeDefined();
+    });
+
+    it("Palette open — Ctrl+W is guarded", async () => {
+      const tab = await seedTab();
+      act(() => {
+        store.set({ paletteOpen: true });
+      });
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeDefined();
+    });
+
+    it("About open — Ctrl+S is guarded", async () => {
+      const tab = await seedTab();
+      act(() => {
+        workspace.set({
+          tabs: { ...workspace.getState().tabs, [tab.id]: { ...tab, dirty: true } },
+        });
+        store.set({ aboutOpen: true });
+      });
+
+      fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+      await flush();
+
+      expect(invokeMock.mock.calls.some((c) => c[0] === "editor_tab_save")).toBe(false);
+    });
+
+    it("mounted Import wizard — Ctrl+W is guarded (unmounted one is not)", async () => {
+      const tab = await seedTab();
+      act(() => {
+        store.set({
+          connections: [conn("conn1")],
+          selectedConnectionId: "conn1",
+          importOpen: true,
+        });
+      });
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeDefined();
+
+      // Same state minus the selected connection: the wizard never renders,
+      // so the chord must fall through and close the tab.
+      act(() => {
+        store.set({ selectedConnectionId: null });
+        workspace.set({ activeByConnection: { c1: tab.id } });
+      });
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+      expect(workspace.getState().tabs[tab.id]).toBeUndefined();
+    });
+
+    it("an exiting overlay does NOT guard — the chord reaches the tab", async () => {
+      const tab = await seedTab();
+      act(() => {
+        store.set({ settingsOpen: true, settingsClosing: true });
+      });
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeUndefined();
+    });
+
+    it("no overlay — the chord still closes/saves as before", async () => {
+      const tab = await seedTab();
+
+      fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+      await flush();
+
+      expect(workspace.getState().tabs[tab.id]).toBeUndefined();
+    });
   });
 });
 

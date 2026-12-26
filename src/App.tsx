@@ -116,6 +116,28 @@ export default function App() {
         }
         return;
       }
+      // Audit #105: the Ctrl+W / Ctrl+S chords target the editor tab and are
+      // meaningless while a modal overlay owns the keyboard — Manager,
+      // Settings, About, Import, Palette. Overlays already in their exit
+      // phase do NOT guard: they are fading, not consuming input (same
+      // rule as the Escape handler above). The event falls through
+      // un-prevented so the dialog's own inputs can see it.
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        (e.key.toLowerCase() === "w" || e.key.toLowerCase() === "s")
+      ) {
+        const s = store.getState();
+        const modalUp =
+          (s.managerOpen && !s.managerClosing) ||
+          (s.paletteOpen && !s.paletteClosing) ||
+          (s.settingsOpen && !s.settingsClosing) ||
+          s.aboutOpen ||
+          (s.importOpen &&
+            !s.importClosing &&
+            s.connections.some((c) => c.id === s.selectedConnectionId));
+        if (modalUp) return;
+      }
       // Audit #47: Ctrl+W closes the ACTIVE editor tab from anywhere —
       // previously the binding only existed inside Monaco, so the shortcut
       // silently did nothing when focus sat on the tree/grid/palette. Dirty
