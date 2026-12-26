@@ -10,6 +10,8 @@
  * warns about clobbering).
  * Failures land in the tab's `saveError` (surfaced on the tab bar) instead of
  * an unhandled rejection — the menu/palette callers are fire-and-forget.
+ * Audit #119: open-read failures also alert (#61 channel) — there is no tab
+ * yet to carry a saveError when the read itself fails.
  */
 
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
@@ -21,7 +23,7 @@ import { en as t } from "../i18n/en";
 const SQL_FILTER = [{ name: "SQL", extensions: ["sql"] }];
 
 /** Open a .sql file in a new tab on `connectionId`. No-op when the dialog is
- *  dismissed; a read failure is logged (no tab is created for a failed read). */
+ *  dismissed; a read failure alerts and creates no tab (audit #119). */
 export async function openSqlFile(connectionId: string | null): Promise<void> {
   if (connectionId === null) return;
   let path: string | null;
@@ -36,8 +38,17 @@ export async function openSqlFile(connectionId: string | null): Promise<void> {
     const text = await readTextFile(path);
     openFileTab(connectionId, path, text);
   } catch (e) {
+    // Audit #119: read failures were console-only — alert like the
+    // update/delete flows (audit #61/#117 precedent) so the user knows
+    // the chosen file never made it into a tab.
     console.warn(`file open failed: ${path}`, e);
+    window.alert(t.menu.openFileFailed(path, describeError(e)));
   }
+}
+
+/** Normalize an unknown rejection to a user-readable message (#119). */
+function describeError(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
 }
 
 /** Save the active editor tab to a .sql file. Writes to the tab's remembered

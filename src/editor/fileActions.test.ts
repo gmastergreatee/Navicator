@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * File > Open / Save file actions contract (src/editor/fileActions.ts).
  * Covers the SSMS-parity round trip: dialog gating (no connection / dismissed
@@ -94,10 +95,43 @@ describe("openSqlFile", () => {
     });
   });
 
-  it("a failed read creates no tab (error is logged, not thrown)", async () => {
+  it("a failed read alerts the user and creates no tab", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    alertSpy.mockClear();
     mockOpen.mockResolvedValue("/x/broken.sql");
     mockRead.mockRejectedValue(new Error("io"));
     await expect(openSqlFile("conn-1")).resolves.toBeUndefined();
+    expect(Object.keys(state().tabs)).toHaveLength(0);
+    // Audit #119: the failure surfaces through the alert channel (#61 precedent).
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenCalledWith(t.menu.openFileFailed("/x/broken.sql", "io"));
+  });
+
+  it("a non-Error read rejection alerts with the raw string (#119)", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    alertSpy.mockClear();
+    mockOpen.mockResolvedValue("/x/raw.sql");
+    mockRead.mockRejectedValue("disk offline");
+    await openSqlFile("conn-1");
+    expect(alertSpy).toHaveBeenCalledWith(t.menu.openFileFailed("/x/raw.sql", "disk offline"));
+  });
+
+  it("a successful read alerts nothing (#119)", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    alertSpy.mockClear();
+    mockOpen.mockResolvedValue("/x/ok.sql");
+    mockRead.mockResolvedValue("SELECT 1");
+    await openSqlFile("conn-1");
+    expect(Object.keys(state().tabs)).toHaveLength(1);
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("a dialog plugin failure stays silent — alert is read-failure only (#119)", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    alertSpy.mockClear();
+    mockOpen.mockRejectedValue(new Error("no dialog"));
+    await openSqlFile("conn-1");
+    expect(alertSpy).not.toHaveBeenCalled();
     expect(Object.keys(state().tabs)).toHaveLength(0);
   });
 });

@@ -540,6 +540,10 @@ export const en = {
     saveFile: "Save file…",
     // Fix #34: overwrite confirmation message (native confirm dialog).
     overwriteConfirm: "This file already exists. Overwrite it?",
+    // Audit #119: File > Open read failures get native-alert feedback
+    // (#61/#117 channel) instead of a silent console.warn.
+    openFileFailed: (path: string, msg: string) =>
+      `Could not open file:\n${path}\n${msg}`,
     exit: "Exit",
     undo: "Undo",
     redo: "Redo",
