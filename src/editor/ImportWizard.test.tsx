@@ -178,6 +178,25 @@ describe("step 1: file", () => {
     });
   });
 
+  it("audit #123: a failed file dialog surfaces an error; retrying clears it", async () => {
+    mocks.open.mockRejectedValueOnce(new Error("dialog boom"));
+    const view = mount();
+    await waitFor(() => expect(btn(view, t.import.selectFile)).not.toBeUndefined());
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => {
+      const err = overlay(view).querySelector(".import-error");
+      expect(err).not.toBeNull();
+      expect(err!.textContent).toContain("dialog boom");
+    });
+    // The next click picks the default path again — the error must clear.
+    fireEvent.click(btn(view, t.import.selectFile)!);
+    await waitFor(() => expect(overlay(view).querySelector(".import-error")).toBeNull());
+    await waitFor(() =>
+      expect(overlay(view).querySelector(".import-preview-grid")).not.toBeNull(),
+    );
+    expect(overlay(view).querySelector(".import-path")?.textContent).toBe("C:\\data\\in.csv");
+  });
+
   it("preselects the selected tree node when it is a table", async () => {
     mocks.useApp.mockReturnValue({
       importClosing: false,
@@ -481,6 +500,26 @@ describe("step 3: run", () => {
       expect(overlay(view).textContent).toContain("2 inserted"),
     );
     expect(btn(view, t.import.openTable)).not.toBeUndefined();
+  });
+
+  it("audit #124: the report lines come from the i18n catalog", async () => {
+    const view = mount();
+    await toRun(view);
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(overlay(view).textContent).toContain("2 inserted"));
+    // The catalog template, filled with pluralized counts (Fix #2 kept).
+    const line = [...overlay(view).querySelectorAll("p.import-meta")]
+      .map((p) => p.textContent ?? "")
+      .find((x) => x.includes(" ms"));
+    expect(line).toBe("2 inserted · 0 failed · 1 batch committed · 0 failed · 42 ms");
+  });
+
+  it("audit #124: the cancelled note is catalog-driven with plural counts", async () => {
+    mocks.importExecute.mockResolvedValue({ ...REPORT, cancelled: true, inserted: 1 });
+    const view = mount();
+    await toRun(view);
+    fireEvent.click(btn(view, t.import.run)!);
+    await waitFor(() => expect(overlay(view).textContent).toContain("Cancelled after 1 row."));
   });
 
   it("progress updates only for this connection", async () => {

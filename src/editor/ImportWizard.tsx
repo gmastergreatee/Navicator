@@ -99,6 +99,8 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   const [opts, setOpts] = useState<ImportOptions>({ ...lastOptions });
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // Audit #123: file-dialog failure text (file step).
+  const [pickError, setPickError] = useState<string | null>(null);
   // --- step 2: mapping (csv index -> table column name; absent = skip) -------
   const [columns, setColumns] = useState<TableColumn[]>([]);
   const [mapping, setMapping] = useState<Record<number, string>>({});
@@ -225,11 +227,20 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   );
 
   const pickFile = useCallback(async () => {
-    const picked = await open({
-      multiple: false,
-      filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }],
-    });
+    // Audit #123: the file dialog can fail (plugin error) — surface the
+    // failure in the file step instead of leaving an unhandled rejection.
+    let picked: string | null;
+    try {
+      picked = await open({
+        multiple: false,
+        filters: [{ name: "CSV", extensions: ["csv", "tsv", "txt"] }],
+      });
+    } catch (e) {
+      setPickError(errText(e));
+      return;
+    }
     if (typeof picked !== "string") return;
+    setPickError(null);
     setPath(picked);
     await runPreview(picked, opts);
   }, [opts, runPreview]);
@@ -406,6 +417,8 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
                 </button>
                 {path !== null && <span className="import-path">{path}</span>}
               </div>
+              {/* Audit #123: a failed file dialog surfaces here, not silently. */}
+              {pickError !== null && <p className="import-error">{pickError}</p>}
               <div className="nv-field">
                 <span>{t.import.delimiter}</span>
                 <select
@@ -599,14 +612,19 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
             {report !== null && (
               <>
                 <p className="import-meta">
-                  {/* Fix #2: proper English pluralization for batch counts. */}
-                  {report.inserted} inserted · {report.failed} failed ·{" "}
-                  {pluralCount(report.batches_committed, "batch")} committed ·{" "}
-                  {report.batches_failed} failed · {report.elapsed_ms} ms
+                  {/* Fix #2: proper English pluralization for batch counts.
+                      Audit #124: the report lines come from the i18n catalog. */}
+                  {fill(t.import.reportLine, {
+                    i: report.inserted,
+                    f: report.failed,
+                    bc: pluralCount(report.batches_committed, "batch"),
+                    bf: report.batches_failed,
+                    ms: report.elapsed_ms,
+                  })}
                 </p>
                 {report.cancelled && (
                   <p className="import-meta">
-                    Cancelled after {pluralCount(report.inserted, "row")}.
+                    {fill(t.import.cancelledNote, { done: pluralCount(report.inserted, "row") })}
                   </p>
                 )}
                 {report.errors.length > 0 && (

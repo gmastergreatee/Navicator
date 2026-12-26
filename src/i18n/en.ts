@@ -465,8 +465,10 @@ export const en = {
     progress: "{done} / {total} rows · batch {batch} · ETA {eta}",
     cancelImport: "Cancel import",
     reportTitle: "Import finished",
-    reportLine: "{i} inserted · {f} failed · {bc} batches committed · {bf} failed · {ms} ms",
-    cancelledNote: "Cancelled after {done} rows.",
+    // Audit #124: the wizard fills {bc}/{done} with pluralCount(...) — the
+    // templates carry no hardcoded singular/plural nouns.
+    reportLine: "{i} inserted · {f} failed · {bc} committed · {bf} failed · {ms} ms",
+    cancelledNote: "Cancelled after {done}.",
     openTable: "Open table",
     close: "Close",
     retry: "Retry",

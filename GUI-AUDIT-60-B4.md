@@ -33,8 +33,8 @@ this gap: equal-specificity CSS source order decided `.nv-overlay` flex-end over
 | 120 | ResultGrid | copyAllRows gives no user feedback | code audit **FIXED** |
 | 121 | ResultGrid | load error has no Retry (445) while CrudGrid (898) does | code audit **FIXED** |
 | 122 | ResultsPane | Export buttons never disabled while an export is in flight (211) | code audit **FIXED** |
-| 123 | ImportWizard | `pickFile` without try/catch (227) | code audit |
-| 124 | ImportWizard | Run report hardcoded English (603) â€” i18n | code audit |
+| 123 | ImportWizard | `pickFile` without try/catch (227) | code audit **FIXED** |
+| 124 | ImportWizard | Run report hardcoded English (603) â€” i18n | code audit **FIXED** |
 | 125 | DiagramPanel | `loadGraph` without generation guard (360) â€” stale responses can overwrite | code audit |
 | 126 | DiagramPanel | layout reset without catch (546) | code audit |
 | 127 | DiagramPanel | drag-position persist without catch (589) | code audit |
