@@ -1509,6 +1509,17 @@ html[data-motion="off"] *::after {
   white-space: nowrap;
 }
 
+/* Audit #92: row-count footer under the result grid. */
+.nv-grid-footer {
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--nv-text-dim);
+  text-align: right;
+  background: var(--nv-bg-raised);
+  border-top: 1px solid var(--nv-border);
+  white-space: nowrap;
+}
+
 .nv-grid-th-gutter,
 .nv-grid-gutter {
   width: 48px;

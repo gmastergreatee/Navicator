@@ -409,6 +409,11 @@ export const en = {
     filterLoading: "Loading all rows…",
     noFilterMatches: "No rows match the filter.",
     gridAria: "Query results",
+    // Audit #92: footer row-count indicator. Function keys keep every locale
+    // in charge of its own pluralization.
+    rowCount: (n: number) => `${n} ${n === 1 ? "row" : "rows"}.`,
+    filterMatchCount: (shown: number, total: number) =>
+      `${shown} of ${total} ${total === 1 ? "row" : "rows"} match.`,
   },
   import: {
     title: "Import CSV",

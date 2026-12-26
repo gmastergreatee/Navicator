@@ -8,6 +8,8 @@
  * result sets show a no-rows note; changing the result id resets and refetches.
  * Pure helpers: visibleRange clamps negatives/zero totals and applies
  * overscan; cellDisplay classifies null/number/boolean/string/structure.
+ * Audit #92 adds the row-count footer contract (total, filter matches,
+ * absent while loading/erroring).
  */
 
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
@@ -529,5 +531,78 @@ describe("fix #38: keyboard cell selection", () => {
     fireEvent.keyDown(grid, { key: "ArrowUp" }); // select row 0
     fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
     expect(copyTextMock).toHaveBeenCalledWith("1,a");
+  });
+});
+
+describe("row-count footer (audit #92)", () => {
+  it("shows the stored total row count after loading", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+    const footer = view.container.querySelector(".nv-grid-footer");
+    expect(footer).not.toBeNull();
+    expect(footer?.textContent).toBe(t.editor.rowCount(2));
+    expect(footer?.getAttribute("role")).toBe("status");
+  });
+
+  it("uses the singular form for one row", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(
+      t.editor.rowCount(1),
+    );
+  });
+
+  it("shows zero rows for an empty result set", async () => {
+    queryPageMock.mockResolvedValue(page([]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.textContent).toContain(t.editor.noRows));
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(
+      t.editor.rowCount(0),
+    );
+  });
+
+  it("shows match-of-total while filtering", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"], [2, "beta"], [3, "gamma"]], 3));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(3));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    fireEvent.change(view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement, {
+      target: { value: "alp" },
+    });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(
+      t.editor.filterMatchCount(1, 3),
+    );
+  });
+
+  it("shows zero matches when the filter matches nothing", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"]], 1));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    fireEvent.change(view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement, {
+      target: { value: "zzz" },
+    });
+    await waitFor(() => expect(view.container.textContent).toContain(t.editor.noFilterMatches));
+    expect(view.container.querySelector(".nv-grid-footer")?.textContent).toBe(
+      t.editor.filterMatchCount(0, 1),
+    );
+  });
+
+  it("no footer while loading or after a load error", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"]]));
+    const loading = render(<ResultGrid resultId="r1" />);
+    expect(loading.container.textContent).toContain(t.editor.loadingResults);
+    expect(loading.container.querySelector(".nv-grid-footer")).toBeNull();
+    cleanup();
+
+    queryPageMock.mockRejectedValue(new Error("boom"));
+    const errored = render(<ResultGrid resultId="r2" />);
+    await waitFor(() => expect(errored.container.textContent).toContain("boom"));
+    expect(errored.container.querySelector(".nv-grid-footer")).toBeNull();
   });
 });

@@ -532,6 +532,18 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
           })}
         </div>
       )}
+      {/* Audit #92: row-count footer — the stored result set's size is always
+          visible (the grid only renders a virtualized window, so without this
+          a large/truncated-looking result is indistinguishable from a small
+          one). While filtering: match count of the total. While the full-row
+          load for filtering is in flight: the loading note. */}
+      <div className="nv-grid-footer" role="status" aria-live="polite">
+        {filtering && fullLoading
+          ? t.editor.filterLoading
+          : filtering && displayRows !== null
+            ? t.editor.filterMatchCount(displayRows.length, cache.totalRows)
+            : t.editor.rowCount(cache.totalRows)}
+      </div>
       {ctxMenu !== null && (
         // Fix #20/#22: shared clamped menu shell + copy-all-rows entry.
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>
