@@ -81,6 +81,11 @@ export const en = {
     tipSidebar: "Test, edit and delete connections right from the sidebar.",
     tipModes: "Switch the whole UI between Minimal, Normal and Advanced at any time.",
     tipTheme: "Themes, density and motion levels are one settings panel away — changes apply instantly.",
+    // Audit #128/#129: the palette button and the saved-connection hint come
+    // from the catalog ({saved} fills with pluralCount(...), {key} with the
+    // platform shortcut).
+    paletteOpen: "Command palette",
+    hint: "{saved} — pick one from the sidebar or press {key}.",
   },
   modes: {
     title: "UI mode",

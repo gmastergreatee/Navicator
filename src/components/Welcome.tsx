@@ -27,8 +27,13 @@ export default function Welcome() {
         <button className="nv-btn primary" onClick={() => openManager(null)}>
           <Icon name="plus" /> {t.connections.add}
         </button>
-        <button className="nv-btn" onClick={openPalette}>
-          {modShortcut}
+        <button
+          className="nv-btn"
+          onClick={openPalette}
+          aria-keyshortcuts={modShortcut}
+        >
+          {/* Audit #128: a real label, not just the raw shortcut text. */}
+          {t.welcome.paletteOpen} ({modShortcut})
         </button>
         <button className="nv-btn" onClick={openSettings}>
           <Icon name="settings" /> {t.settings.title}
@@ -37,9 +42,10 @@ export default function Welcome() {
 
       {state.connections.length > 0 && (
         <p className="nv-muted nv-hint">
-          {/* Fix #2: proper English pluralization ("1 saved connection — …"). */}
-          {pluralCount(state.connections.length, "saved connection")} — pick one from the
-          sidebar or press {modShortcut}.
+          {/* Audit #129: catalog-driven; Fix #2 pluralization kept. */}
+          {t.welcome.hint
+            .replace("{saved}", pluralCount(state.connections.length, "saved connection"))
+            .replace("{key}", modShortcut)}
         </p>
       )}
 
