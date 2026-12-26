@@ -41,7 +41,7 @@ import {
   toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
-import { dockActivate, dockEnsure, saveArrangementToMode } from "../dock/dockStore";
+import { dockActivate, dockEnsure, saveArrangementToMode, useDockStore } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { checkForUpdates } from "../updates";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
@@ -117,6 +117,10 @@ export default function MenuBar() {
   // object is a fresh reference on every store change, so it doubles as the
   // sections-memo dependency that forces buildMenu to re-read hasGridDoc().
   const gridState = useGridStore();
+  // Audit #142: dock-panel checkmarks (View > Query History / Snippets / Query
+  // Log) read dockStore synchronously in buildMenu; this subscription forces
+  // the rebuild whenever a panel opens or closes.
+  const dockState = useDockStore();
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -268,8 +272,9 @@ export default function MenuBar() {
     // editorActive: rebuild when the registry gains/loses an editor (Stage F).
     // gridState: rebuild when a grid document appears/disappears so the
     // hasGridDoc() gate in buildMenu stays live.
+    // dockState: audit #142 — rebuild so panel checkmarks track open/close.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, actions, maximized, editorActive, gridState]);
+  }, [state, actions, maximized, editorActive, gridState, dockState]);
 
   /** Open a section. `parked` leaves the keyboard cursor off — mouse-opened
    *  menus open clean (no row highlighted), the way native desktop menus do.

@@ -21,7 +21,7 @@ import { en } from "../i18n/en";
 import { isWindowMaximized } from "../util/window";
 import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
-import { dockStore } from "../dock/dockStore";
+import { dockClose, dockStore } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
@@ -98,6 +98,15 @@ function activeItemIndex(container: HTMLElement): number {
 
 function menuItems(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(".nv-menu-item")];
+}
+
+/** Audit #142: dockStore is a module singleton — the opt-in panels opened by
+ *  earlier tests leak into later ones. Close all three so checkmark
+ *  expectations are deterministic. */
+function closeOptInPanels(): void {
+  for (const id of [PANEL_ID.history, PANEL_ID.snippets, PANEL_ID.queryLog]) {
+    if (dockStore.getState().layout.panels[id]) dockClose(id);
+  }
 }
 
 describe("MenuBar rendering", () => {
@@ -841,7 +850,44 @@ describe("MenuBar rendered content", () => {
     expect(panels[PANEL_ID.queryLog]?.title).toBe(en.menu.queryLog);
   });
 
+  it("audit #142: dock-panel items carry a live checkmark for open panels", () => {
+    closeOptInPanels();
+    const { bar, container } = renderBar();
+    // Open the View menu only when it is closed (clicking an item closes it).
+    const openView = () => {
+      const section = sectionButton(bar, en.menu.view);
+      if (section.getAttribute("aria-expanded") !== "true") fireEvent.click(section);
+    };
+    const panelItem = (label: string) => {
+      openView();
+      const item = menuItems(container).find(
+        (m) => m.querySelector(".nv-menu-label")?.textContent === label,
+      );
+      expect(item).toBeTruthy();
+      return item!;
+    };
+    // Closed at start -> none of the three carries a mark.
+    for (const label of [en.menu.queryHistory, en.menu.snippets, en.menu.queryLog]) {
+      const item = panelItem(label);
+      expect(item.getAttribute("aria-checked")).toBe("false");
+      expect(item.querySelector(".nv-menu-check")?.textContent).toBe("");
+    }
+    // Opening Query History flips ONLY its own checkmark — the re-render is
+    // driven by the dockStore subscription, not by a menu re-open.
+    fireEvent.click(panelItem(en.menu.queryHistory));
+    expect(dockStore.getState().layout.panels[PANEL_ID.history]).toBeTruthy();
+    const reopened = panelItem(en.menu.queryHistory);
+    expect(reopened.getAttribute("aria-checked")).toBe("true");
+    expect(reopened.querySelector(".nv-menu-check")?.textContent).toBe("✓");
+    // The other two stay unchecked.
+    for (const label of [en.menu.snippets, en.menu.queryLog]) {
+      expect(panelItem(label).getAttribute("aria-checked")).toBe("false");
+    }
+    closeOptInPanels();
+  });
+
   it("only the active mode item is checked", () => {
+    closeOptInPanels(); // #142: panel checkmarks would otherwise leak in.
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.view));
     const checked = menuItems(container)

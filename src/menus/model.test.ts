@@ -18,6 +18,8 @@ import { modCombo, modKey, modShortcut } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
+import { dockClose, dockEnsure, dockStore } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 import { buildMenu, type MenuActions, type MenuCommand, type MenuSection } from "./model";
 
 /** Stand-in instance for registry tests (the model never touches it). */
@@ -376,6 +378,36 @@ describe("View menu", () => {
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("audit #142: panel checkmarks mirror the live dock registry", () => {
+    const closeAll = () => {
+      for (const id of [PANEL_ID.history, PANEL_ID.snippets, PANEL_ID.queryLog]) {
+        if (dockStore.getState().layout.panels[id]) dockClose(id);
+      }
+    };
+    closeAll();
+    // All three closed -> every one of them unchecked.
+    let sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.history").checked).toBe(false);
+    expect(find(sections, "view.snippets").checked).toBe(false);
+    expect(find(sections, "view.queryLog").checked).toBe(false);
+
+    // Open two of the three -> exactly those two are checked.
+    dockEnsure(PANEL_ID.history, "history", en.menu.queryHistory);
+    dockEnsure(PANEL_ID.snippets, "snippets", en.menu.snippets);
+    sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.history").checked).toBe(true);
+    expect(find(sections, "view.snippets").checked).toBe(true);
+    expect(find(sections, "view.queryLog").checked).toBe(false);
+
+    // Closing one flips its own checkmark back off.
+    dockClose(PANEL_ID.history);
+    sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.history").checked).toBe(false);
+    expect(find(sections, "view.snippets").checked).toBe(true);
+
+    closeAll();
   });
 
   it("Connection list checkbox mirrors the effective collapse state (inverted)", () => {

@@ -21,7 +21,17 @@ import { selectActiveMode, selectModes, selectSidebarCollapsed } from "../state/
 import type { en } from "../i18n/en";
 import { hasActiveEditor } from "../editor/activeEditor";
 import { hasGridDoc } from "../editor/gridStore";
+import { dockStore } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 import { modCombo, modKey, modShortcut } from "../util/platform";
+
+/** Audit #142: a dock panel is open iff its id is in the live layout
+ *  registry (closePanel deletes it). Read synchronously so buildMenu stays a
+ *  pure function of the stores; MenuBar subscribes to dockStore so the
+ *  checkmark re-renders when the panel opens/closes. */
+function panelOpen(id: string): boolean {
+  return dockStore.getState().layout.panels[id] !== undefined;
+}
 
 export interface MenuCommand {
   /** Stable unique id (tests and focus management key off it). */
@@ -237,10 +247,26 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
         },
         { id: "view.sep4", role: "separator" },
         // M8 Stage B: opt-in panels — always enabled (they work with or
-        // without a selected connection).
-        { id: "view.history", label: t.menu.queryHistory, run: actions.openHistory },
-        { id: "view.snippets", label: t.menu.snippets, run: actions.openSnippets },
-        { id: "view.queryLog", label: t.menu.queryLog, run: actions.openQueryLog },
+        // without a selected connection). Audit #142: the open-state checkmark
+        // mirrors "Connection list" so the menu shows which panels are on.
+        {
+          id: "view.history",
+          label: t.menu.queryHistory,
+          checked: panelOpen(PANEL_ID.history),
+          run: actions.openHistory,
+        },
+        {
+          id: "view.snippets",
+          label: t.menu.snippets,
+          checked: panelOpen(PANEL_ID.snippets),
+          run: actions.openSnippets,
+        },
+        {
+          id: "view.queryLog",
+          label: t.menu.queryLog,
+          checked: panelOpen(PANEL_ID.queryLog),
+          run: actions.openQueryLog,
+        },
       ],
     },
     {
