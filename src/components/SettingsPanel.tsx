@@ -319,23 +319,28 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 </li>
               ))}
             </ul>
-            <div className="nv-inline-form">
+            {/* Audit #137: a real form — Enter in the name input submits, the
+                button is a plain submit. The old button-only flow made Enter
+                a dead key. */}
+            <form
+              className="nv-inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = schemeName.trim();
+                if (name === "") return;
+                void saveScheme(name);
+                setSchemeName("");
+              }}
+            >
               <input
                 value={schemeName}
                 onChange={(e) => setSchemeName(e.currentTarget.value)}
                 placeholder={t.theme.schemeName}
               />
-              <button
-                className="nv-btn"
-                disabled={schemeName.trim() === ""}
-                onClick={() => {
-                  void saveScheme(schemeName.trim());
-                  setSchemeName("");
-                }}
-              >
+              <button className="nv-btn" type="submit" disabled={schemeName.trim() === ""}>
                 {t.theme.saveScheme}
               </button>
-            </div>
+            </form>
           </section>
 
           <section>

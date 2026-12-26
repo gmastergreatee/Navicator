@@ -113,7 +113,7 @@ export const en = {
     clearAll: "Clear all",
     inherited: "inherited",
     schemes: "Saved schemes",
-    saveScheme: "Save current look as scheme…",
+    saveScheme: "Save current look as scheme",
     schemeName: "Scheme name",
     applyScheme: "Apply",
     deleteScheme: "Delete",

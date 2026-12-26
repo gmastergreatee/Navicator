@@ -423,3 +423,57 @@ describe("scheme delete confirm (audit #60)", () => {
     expect(a.getAttribute("aria-label")).toBe("Click again to confirm");
   });
 });
+
+// Audit #137: Enter in the "Scheme name" input was a dead key (button-only
+// save) and the button's "…" label implied a dialog that never opened.
+describe("scheme save via form (audit #137)", () => {
+  function nameInput(): HTMLInputElement {
+    return document.querySelector(".nv-inline-form input") as HTMLInputElement;
+  }
+  function saveBtn(): HTMLButtonElement {
+    return document.querySelector(".nv-inline-form button[type=submit]") as HTMLButtonElement;
+  }
+
+  it("Enter in the name input saves the trimmed name and clears the field", async () => {
+    resetStore();
+    mount();
+    fireEvent.change(nameInput(), { target: { value: "  my scheme  " } });
+    // jsdom has no implicit Enter→submit plumbing; requestSubmit() is exactly
+    // what a browser runs when Enter is pressed in the field.
+    nameInput().closest("form")?.requestSubmit();
+    await waitFor(() =>
+      expect(store.getState().settings.theme.schemes).toHaveLength(1),
+    );
+    expect(store.getState().settings.theme.schemes[0].name).toBe("my scheme");
+    expect(nameInput().value).toBe("");
+  });
+
+  it("the submit button still saves (regression)", async () => {
+    resetStore();
+    mount();
+    fireEvent.change(nameInput(), { target: { value: "via button" } });
+    fireEvent.click(saveBtn());
+    await waitFor(() =>
+      expect(store.getState().settings.theme.schemes).toHaveLength(1),
+    );
+    expect(store.getState().settings.theme.schemes[0].name).toBe("via button");
+  });
+
+  it("a whitespace-only name saves nothing", async () => {
+    resetStore();
+    mount();
+    expect(saveBtn().disabled).toBe(true);
+    fireEvent.change(nameInput(), { target: { value: "   " } });
+    nameInput().closest("form")?.requestSubmit();
+    await Promise.resolve();
+    expect(store.getState().settings.theme.schemes).toHaveLength(0);
+    expect(nameInput().value).toBe("   ");
+  });
+
+  it("the save label implies no dialog (no ellipsis)", () => {
+    resetStore();
+    mount();
+    expect(saveBtn().textContent).not.toContain("…");
+    expect(saveBtn().textContent).toBe(t.theme.saveScheme);
+  });
+});
