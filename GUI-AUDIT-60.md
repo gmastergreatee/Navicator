@@ -55,7 +55,7 @@ delete this file when all 60 are done.
 | 89 | History | Single-row delete is one click with no confirm — clear-all is two-step (inconsistent) | fixed |
 | 90 | ER diagram | DiagramPanel nodes are mouse-only - no keyboard access, no ARIA roles anywhere in the panel | fixed |
 | 91 | CrudGrid | No Ctrl+D row duplicate (Navicat parity) | fixed |
-| 92 | ResultGrid | No row-count/truncation indicator — total_rows vs loaded count invisible; user cannot tell a truncated result is truncated | open |
+| 92 | ResultGrid | No row-count/truncation indicator - total_rows vs loaded count invisible; user cannot tell a truncated result is truncated | fixed |
 | 93 | Editor tabs | No "Close all tabs" command anywhere — tab context menu offers only Rename/Close | open |
 | 94 | Logs | Query log + history never show WHEN a statement ran — `at_ms`/`created_at` recorded in data but never rendered | open |
 | 95 | History | HistoryPanel meta renders raw `r.status` + English-only pluralCount — i18n gap (same family as #78) | fixed |
