@@ -60,6 +60,11 @@ export interface GridDoc {
   lastResult: GridSaveResult | null;
   /** Row token -> cell edits. */
   edits: Map<string, Map<number, CellEdit>>;
+  /** Audit #143: undo history for INSERT-row cell edits, keyed
+   *  `${index}:${colIndex}` (insert rows have no stable token — their index
+   *  shifts on removal/commit, so stacks rebase with the rows). Top of each
+   *  stack = the current cell value; an empty stack drops the cell entirely. */
+  insertStacks: Map<string, unknown[]>;
   deleted: Set<string>;
   inserts: InsertRowCells[];
   /** Bumped on every reload so stale in-flight page responses are dropped. */
@@ -302,6 +307,7 @@ function blankDoc(): GridDoc {
     saveError: null,
     lastResult: null,
     edits: new Map(),
+    insertStacks: new Map(),
     deleted: new Set(),
     inserts: [],
     generation: 0,
@@ -398,7 +404,7 @@ export async function applySort(
     generation: doc.generation + 1,
     pages: new Map(),
     totalRows: null,
-    ...(keepBuffer ? {} : { edits: new Map(), deleted: new Set(), inserts: [] }),
+    ...(keepBuffer ? {} : { edits: new Map(), insertStacks: new Map(), deleted: new Set(), inserts: [] }),
   });
   await loadPage(key, connectionId, nodeId, 0);
 }
@@ -493,17 +499,22 @@ export function addInsertRow(
   return at;
 }
 
-/** Remove an insert row by index (no-op out of range). */
+/** Remove an insert row by index (no-op out of range). Audit #143: its undo
+ *  stacks drop and later rows rebase. */
 export function removeInsertRow(connectionId: string, nodeId: string, index: number): void {
   const key = docKey(connectionId, nodeId);
   const doc = gridStore.getState().docs[key];
   if (doc === undefined) return;
   if (index < 0 || index >= doc.inserts.length) return;
   const inserts = doc.inserts.filter((_, i) => i !== index);
-  gridStore.patchDoc(key, { inserts });
+  gridStore.patchDoc(key, {
+    inserts,
+    insertStacks: rebaseInsertStacks(doc.insertStacks, new Set([index])),
+  });
 }
 
-/** Set one insert row's cell value. */
+/** Set one insert row's cell value. Audit #143: every committed value pushes
+ *  onto the cell's undo stack (undoInsertCellEdit pops it). */
 export function setInsertCell(
   connectionId: string,
   nodeId: string,
@@ -517,7 +528,65 @@ export function setInsertCell(
   const cells = doc.inserts[index];
   if (cells === undefined) return;
   const inserts = doc.inserts.map((c, i) => (i === index ? { ...c, [colIndex]: value } : c));
-  gridStore.patchDoc(key, { inserts });
+  const cellKey = `${index}:${colIndex}`;
+  const insertStacks = new Map(doc.insertStacks);
+  insertStacks.set(cellKey, [...(doc.insertStacks.get(cellKey) ?? []), value]);
+  gridStore.patchDoc(key, { inserts, insertStacks });
+}
+
+/** Audit #143: undo one insert row's cell edit — pops the top of the stack
+ *  (restoring the previous value; an empty stack drops the cell so it falls
+ *  back to its server-side default). No-op out of range or on clean cells. */
+export function undoInsertCellEdit(
+  connectionId: string,
+  nodeId: string,
+  index: number,
+  colIndex: number,
+): void {
+  const key = docKey(connectionId, nodeId);
+  const doc = gridStore.getState().docs[key];
+  if (doc === undefined) return;
+  if (doc.inserts[index] === undefined) return;
+  const cellKey = `${index}:${colIndex}`;
+  const stack = doc.insertStacks.get(cellKey);
+  if (stack === undefined || stack.length === 0) return;
+
+  const next = stack.slice(0, -1);
+  const insertStacks = new Map(doc.insertStacks);
+  const inserts =
+    next.length === 0
+      ? doc.inserts.map((c, i) => {
+          if (i !== index) return c;
+          const rest: InsertRowCells = { ...c };
+          delete rest[colIndex];
+          return rest;
+        })
+      : doc.inserts.map((c, i) =>
+          i === index ? { ...c, [colIndex]: next[next.length - 1] } : c,
+        );
+  if (next.length === 0) insertStacks.delete(cellKey);
+  else insertStacks.set(cellKey, next);
+  gridStore.patchDoc(key, { inserts, insertStacks });
+}
+
+/** Audit #143: insert-cell stacks are keyed by row index — when rows are
+ *  removed (manually or by a committed save) every later index shifts down by
+ *  one. Removed rows' stacks drop; survivors rebase. */
+function rebaseInsertStacks(
+  stacks: Map<string, unknown[]>,
+  removed: Set<number>,
+): Map<string, unknown[]> {
+  if (removed.size === 0) return stacks;
+  const next = new Map<string, unknown[]>();
+  for (const [key, stack] of stacks) {
+    const sep = key.indexOf(":");
+    const idx = Number(key.slice(0, sep));
+    if (removed.has(idx)) continue;
+    let shift = 0;
+    for (const r of removed) if (r < idx) shift += 1;
+    next.set(`${idx - shift}${key.slice(sep)}`, stack);
+  }
+  return next;
 }
 
 /** Find the loaded row token for one change's original pairs. Keyed tables:
@@ -599,7 +668,13 @@ function applyCommittedChanges(key: string, changes: GridChange[]): void {
     else edits.delete(token);
   }
   const inserts = doc.inserts.filter((_, i) => !insertIndices.has(i));
-  gridStore.patchDoc(key, { edits, deleted, inserts });
+  // Audit #143: committed rows leave — their undo stacks drop, survivors rebase.
+  gridStore.patchDoc(key, {
+    edits,
+    deleted,
+    inserts,
+    insertStacks: rebaseInsertStacks(doc.insertStacks, insertIndices),
+  });
 }
 
 /** Save a set of changes (possibly a review-dialog subset) and clear the
@@ -674,6 +749,7 @@ export async function reloadDoc(connectionId: string, nodeId: string): Promise<v
     totalRows: null,
     warning: null,
     edits: new Map(),
+    insertStacks: new Map(),
     deleted: new Set(),
     inserts: [],
     lastResult: null,

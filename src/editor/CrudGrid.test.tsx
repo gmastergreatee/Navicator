@@ -839,6 +839,43 @@ describe("spreadsheet focus model (M4 Stage D3)", () => {
     expect(docState().inserts[0]).toEqual({ 1: "x" });
   });
 
+  // --- audit #143: undo on grid tabs -------------------------------------------
+
+  it("Ctrl+Z undoes an insert-row cell edit", async () => {
+    const view = await renderLoaded([[1, "alice"]]);
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]); // selects (insert:0, col 1)
+    fireEvent.keyDown(gridOf(view), { key: "x" });
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().inserts[0]).toEqual({ 1: "x" });
+    // The selection stays on the insert cell — undo drops it back to empty.
+    fireEvent.keyDown(gridOf(view), { key: "z", ctrlKey: true });
+    expect(docState().inserts[0]).toEqual({});
+  });
+
+  it("the nv-grid-undo window event undoes the selected cell (Edit > Undo)", async () => {
+    const view = await renderLoaded();
+    fireEvent.doubleClick(cellAt(view, 0, 1));
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "carol" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+      original: "alice",
+      stack: ["carol"],
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent("nv-grid-undo"));
+    });
+    expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: [] });
+    expect(cellAt(view, 0, 1).textContent).toBe("alice");
+  });
+
+  it("nv-grid-undo with no selection is a silent no-op", async () => {
+    await renderLoaded();
+    expect(() => window.dispatchEvent(new CustomEvent("nv-grid-undo"))).not.toThrow();
+    expect(docState().edits.size).toBe(0);
+  });
+
   it("Tab moves the selection row-major to the next cell", async () => {
     const view = await renderLoaded();
     fireEvent.click(cellAt(view, 0, 1)); // (row 0, col 1)

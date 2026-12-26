@@ -78,6 +78,7 @@ import {
   setInsertCell,
   toggleRowDeleted,
   undoCellEdit,
+  undoInsertCellEdit,
   useGridStore,
   type GridDoc,
 } from "./gridStore";
@@ -324,6 +325,27 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const refocusGrid = useCallback((): void => {
     scrollRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // Audit #143: undo the SELECTED cell's last edit. Shared by the in-grid
+  // Ctrl+Z binding and the `nv-grid-undo` window event that Edit > Undo
+  // dispatches on grid tabs (see editor/actions.ts). Insert rows have no
+  // `edits` entries — their undo stacks live in `insertStacks`.
+  const undoSelection = useCallback((): void => {
+    const fresh = docAt(docKey(connectionId, nodeId));
+    if (fresh === undefined) return;
+    const sel = fresh.selectedCell;
+    if (sel === null) return;
+    if (sel.rowToken.startsWith(INSERT_TOKEN_PREFIX)) {
+      undoInsertCellEdit(
+        connectionId,
+        nodeId,
+        Number(sel.rowToken.slice(INSERT_TOKEN_PREFIX.length)),
+        sel.colIndex,
+      );
+      return;
+    }
+    undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
+  }, [connectionId, nodeId]);
 
   // Open on mount — idempotent: an existing doc (edits included) is not reloaded.
   useEffect(() => {
@@ -658,11 +680,18 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     };
     window.addEventListener("nv-grid-goto-row", onGoto);
     window.addEventListener("nv-grid-filter", onFilter);
+    // Audit #143: Edit > Undo (and any other global undo route) lands here on
+    // grid tabs — same path as the in-grid Ctrl+Z binding.
+    const onUndo = (): void => {
+      undoSelection();
+    };
+    window.addEventListener("nv-grid-undo", onUndo);
     return () => {
       window.removeEventListener("nv-grid-goto-row", onGoto);
       window.removeEventListener("nv-grid-filter", onFilter);
+      window.removeEventListener("nv-grid-undo", onUndo);
     };
-  }, []);
+  }, [undoSelection]);
 
   /** Jump to an absolute row index: fetch its page and scroll it into view.
    *  Clamped to [0, totalRows-1] when the count is known; unfetched windows
@@ -874,8 +903,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
-        if (sel === null) return;
-        undoCellEdit(connectionId, nodeId, sel.rowToken, sel.colIndex);
+        undoSelection(); // audit #143 — insert-row aware
         return;
       }
       // Fix #24: Ctrl+C copies the selected cell's CURRENT value (top of the

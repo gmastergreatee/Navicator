@@ -45,6 +45,7 @@ import {
   gridStore,
   toggleRowDeleted,
   undoCellEdit,
+  undoInsertCellEdit,
   addInsertRow,
   removeInsertRow,
   ensurePage,
@@ -256,7 +257,7 @@ function blankProbe(): GridDoc {
   return {
     loading: false, loadError: null, meta: null, pages: new Map(),
     totalRows: null, warning: null, sort: null, saving: false, saveError: null,
-    lastResult: null, edits: new Map(), deleted: new Set(),
+    lastResult: null, edits: new Map(), insertStacks: new Map(), deleted: new Set(),
     inserts: [], generation: 0, selectedCell: null, draftText: null, selectAll: false,
   };
 }
@@ -557,6 +558,57 @@ describe("insert rows", () => {
     addInsertRow("c1", "n1");
     setInsertCell("c1", "n1", 0, 1, "new");
     expect(doc()?.inserts[0]).toEqual({ 1: "new" });
+  });
+
+  // --- audit #143: insert-cell undo stacks -----------------------------------
+
+  it("undoInsertCellEdit restores the previous value (stack semantics)", async () => {
+    await withDoc([[1, "alice"]]);
+    addInsertRow("c1", "n1");
+    setInsertCell("c1", "n1", 0, 1, "one");
+    setInsertCell("c1", "n1", 0, 1, "two");
+    undoInsertCellEdit("c1", "n1", 0, 1);
+    expect(doc()?.inserts[0]).toEqual({ 1: "one" });
+    undoInsertCellEdit("c1", "n1", 0, 1);
+    // Stack empty — the cell is dropped, falling back to its server default.
+    expect(doc()?.inserts[0]).toEqual({});
+    expect(doc()?.insertStacks.has("0:1")).toBe(false);
+  });
+
+  it("undoInsertCellEdit is a no-op on clean cells, unknown rows and docs", async () => {
+    await withDoc([[1, "alice"]]);
+    addInsertRow("c1", "n1");
+    undoInsertCellEdit("c1", "n1", 0, 1); // nothing typed — no-op
+    expect(doc()?.inserts[0]).toEqual({});
+    undoInsertCellEdit("c1", "n1", 3, 0); // out of range — no-op
+    undoInsertCellEdit("cX", "nX", 0, 0); // unknown doc — must not throw
+    expect(doc()?.inserts).toHaveLength(1);
+  });
+
+  it("removeInsertRow drops the removed row's stacks and rebases later ones", async () => {
+    await withDoc([[1, "alice"]]);
+    addInsertRow("c1", "n1"); // index 0
+    addInsertRow("c1", "n1"); // index 1
+    setInsertCell("c1", "n1", 0, 1, "a");
+    setInsertCell("c1", "n1", 1, 1, "b");
+    removeInsertRow("c1", "n1", 0);
+    // Old index-1 stack rebases to index 0 and still undoes correctly.
+    expect(doc()?.insertStacks.has("1:1")).toBe(false);
+    expect(doc()?.insertStacks.has("0:1")).toBe(true);
+    undoInsertCellEdit("c1", "n1", 0, 1);
+    expect(doc()?.inserts[0]).toEqual({});
+  });
+
+  it("committed saves drop the inserted rows' stacks", async () => {
+    await withDoc([[1, "alice"]]);
+    addInsertRow("c1", "n1");
+    setInsertCell("c1", "n1", 0, 1, "new");
+    mockSave.mockResolvedValue({ committed: true, conflict_indices: [], inserted_ids: [42] });
+    mockOpen.mockResolvedValue(openResult([[1, "alice"]]));
+    const result = await saveDoc("c1", "n1");
+    expect(result).toMatchObject({ committed: true });
+    expect(doc()?.inserts).toHaveLength(0);
+    expect(doc()?.insertStacks.size).toBe(0);
   });
 
   it("unknown doc returns null index / no-ops", () => {

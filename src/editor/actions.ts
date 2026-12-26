@@ -170,6 +170,13 @@ export function formatDocument(): void {
 //     the keyboard paths, these wrappers exist for the menu surface) ---------
 
 export function undoActive(): void {
+  // Audit #143: grid tabs have no Monaco document — route the undo through the
+  // mounted grid (same window-event pattern as View > Go to Row / Filter).
+  const tab = resolveActiveTab();
+  if (tab !== null && isGridTab(tab)) {
+    window.dispatchEvent(new CustomEvent("nv-grid-undo"));
+    return;
+  }
   withInstance(undoEdit);
 }
 

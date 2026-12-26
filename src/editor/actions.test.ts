@@ -451,6 +451,43 @@ describe("grid-tab fallback — no Monaco instance mounted (audit #104/#148/#152
     expect(closeTabMock).not.toHaveBeenCalled();
   });
 
+  it("undoActive on a grid tab dispatches nv-grid-undo, never touches Monaco", () => {
+    workspaceTabs.current = { g1: gridTab("g1", "c1", "n1") };
+    workspaceActive.current = { c1: "g1" };
+    const seen: Array<{ type: string }> = [];
+    vi.stubGlobal("window", {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: (e: Event) => {
+        seen.push(e as unknown as { type: string });
+        return true;
+      },
+    });
+    try {
+      undoActive();
+    } finally {
+      vi.unstubAllGlobals();
+      workspaceTabs.current = {};
+      workspaceActive.current = {};
+    }
+    expect(seen.map((e) => e.type)).toEqual(["nv-grid-undo"]);
+    expect(editMocks.undoEdit).not.toHaveBeenCalled();
+  });
+
+  it("undoActive on an editor tab keeps the Monaco undo path", () => {
+    workspaceTabs.current = {
+      e1: { id: "e1", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
+    };
+    workspaceActive.current = { c1: "e1" };
+    setActiveEditor(fakeInstance({ model: null }), "c1", "e1");
+
+    undoActive();
+
+    expect(editMocks.undoEdit).toHaveBeenCalledTimes(1);
+    workspaceTabs.current = {};
+    workspaceActive.current = {};
+  });
+
   it("an editor tab reached through the fallback keeps the Monaco save path", () => {
     workspaceTabs.current = {
       e1: { id: "e1", kind: "editor", dirty: false, connectionId: "c1", nodeId: "" },
