@@ -393,7 +393,9 @@ describe("DiagramPanel", () => {
   });
 
   it("audit #125: a stale load response cannot overwrite a newer database's graph", async () => {
-    let resolveTestDb: ((g: DiagramGraph) => void) | null = null;
+    // No initializer: TS must not narrow this to `null` at the use site —
+    // the mock assigns it synchronously when the TestDb load starts.
+    let resolveTestDb: ((g: DiagramGraph) => void) | undefined;
     diagramGraph.mockImplementation((_conn: string, database: string) =>
       database === "TestDb"
         ? new Promise<DiagramGraph>((res) => {
