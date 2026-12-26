@@ -1391,11 +1391,80 @@ describe("save flow", () => {
     fireEvent.change(input, { target: { value: "carol" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
+    // Audit #96: dirty buffer — first click arms the inline confirm.
     fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+    expect(buttonsByLabel(view, t.grid.reload)[0]).toBeUndefined();
+    expect(buttonsByLabel(view, t.grid.reloadConfirm)[0]).toBeTruthy();
+    expect(docState().edits.size).toBe(1); // not discarded yet
+    fireEvent.click(buttonsByLabel(view, t.grid.reloadConfirm)[0]);
 
     await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
     expect(docState().edits.size).toBe(0);
     expect(docState().meta?.columns).toHaveLength(2); // refetched metadata
+  });
+
+  describe("reload confirm (audit #96)", () => {
+    it("a clean buffer reloads on a single click — no confirm", async () => {
+      const view = await renderLoaded();
+      fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+      await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
+      expect(buttonsByLabel(view, t.grid.reloadConfirm)).toHaveLength(0);
+      expect(docState().meta?.columns).toHaveLength(2);
+    });
+
+    it("arming keeps the edits until the second click", async () => {
+      const view = await renderLoaded();
+      fireEvent.doubleClick(cellAt(view, 0, 1));
+      const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "carol" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+      expect(mockOpen).toHaveBeenCalledTimes(1); // no refetch yet
+      expect(docState().edits.get(tokenOf(1))?.get(1)).toEqual({
+        original: "alice",
+        stack: ["carol"],
+      });
+      // The armed button carries the danger/armed styling like #60 rows.
+      const armed = buttonsByLabel(view, t.grid.reloadConfirm)[0] as HTMLButtonElement;
+      expect(armed.className).toContain("armed");
+      expect(armed.title).toBe(t.grid.reloadConfirm);
+    });
+
+    it("saving first disarms: the next reload is one click", async () => {
+      const view = await renderLoaded();
+      fireEvent.doubleClick(cellAt(view, 0, 1));
+      const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "carol" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      // Arm, then save (pending -> false clears the armed state).
+      mockSave.mockResolvedValue({ committed: true, conflict_indices: [], inserted_ids: [] });
+      fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+      fireEvent.click(buttonsByLabel(view, t.grid.save)[0]);
+      commitReview(view);
+      await waitFor(() => expect(docState().edits.size).toBe(0));
+      expect(buttonsByLabel(view, t.grid.reloadConfirm)).toHaveLength(0);
+
+      // Direct reload — the arm did not survive the save. (The save flow
+      // already refetched once, so assert on the delta, not an absolute.)
+      const before = mockOpen.mock.calls.length;
+      fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+      await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(before + 1));
+      expect(buttonsByLabel(view, t.grid.reloadConfirm)).toHaveLength(0);
+    });
+
+    it("insert rows also arm the confirm", async () => {
+      const view = await renderLoaded();
+      fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
+      expect(docState().inserts).toHaveLength(1);
+      fireEvent.click(buttonsByLabel(view, t.grid.reload)[0]);
+      expect(mockOpen).toHaveBeenCalledTimes(1);
+      expect(buttonsByLabel(view, t.grid.reloadConfirm)[0]).toBeTruthy();
+      fireEvent.click(buttonsByLabel(view, t.grid.reloadConfirm)[0]);
+      await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(2));
+      expect(docState().inserts).toHaveLength(0);
+    });
   });
 });
 

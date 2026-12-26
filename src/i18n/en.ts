@@ -475,6 +475,7 @@ export const en = {
     saveTitle: "Save all pending changes",
     reload: "Reload",
     reloadTitle: "Discard edits and reload from the server",
+    reloadConfirm: "Discard edits and reload?",
     addRow: "Add row",
     addRowTitle: "Append a new row — untouched cells take their defaults",
     // Audit #48: accessible name for the editable grid (ResultGrid parity).

@@ -303,6 +303,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   // M4 Stage F: client-side filter over the LOADED rows (case-insensitive
   // contains over every column's display text) and the jump-to-row field.
   const [filter, setFilter] = useState("");
+  // Audit #96: reload armed inline confirm (dirty buffer discards edits).
+  const [reloadArmed, setReloadArmed] = useState(false);
+  // Disarm whenever the buffer goes clean (saved or reloaded) so the next
+  // reload asks again if the user dirties it once more.
+  useEffect(() => {
+    const d = store.docs[docKey(connectionId, nodeId)];
+    if (d !== undefined && d.meta !== null && !hasPendingChanges(d)) setReloadArmed(false);
+  }, [store, connectionId, nodeId]);
   const [gotoInput, setGotoInput] = useState("");
   const gotoInputRef = useRef<HTMLInputElement | null>(null);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
@@ -519,9 +527,21 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     void saveDoc(connectionId, nodeId, true);
   }, [connectionId, nodeId]);
 
+  /** Audit #96: reload discards the whole edit buffer, so a dirty buffer
+   *  arms an inline two-step confirm (the #60 pattern); the second click
+   *  reloads. A clean buffer stays one click. Saving first (pending -> false)
+   *  reverts the button to the direct path. The doc is read from the store at
+   *  click time (no stale closure — `pending` is derived after early returns). */
   const onReload = useCallback((): void => {
+    const fresh = gridStore.getState().docs[docKey(connectionId, nodeId)];
+    const dirty = fresh !== undefined && fresh.meta !== null && hasPendingChanges(fresh);
+    if (dirty && !reloadArmed) {
+      setReloadArmed(true);
+      return;
+    }
+    setReloadArmed(false);
     void reloadDoc(connectionId, nodeId);
-  }, [connectionId, nodeId]);
+  }, [connectionId, nodeId, reloadArmed]);
 
   /** Append an insert row, scroll to it and select its first editable column. */
   const onAddRow = useCallback((): void => {
@@ -1146,8 +1166,13 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         >
           {t.grid.save}
         </button>
-        <button type="button" className="nv-btn sm" title={t.grid.reloadTitle} onClick={onReload}>
-          {t.grid.reload}
+        <button
+          type="button"
+          className={reloadArmed ? "nv-btn sm danger armed" : "nv-btn sm"}
+          title={reloadArmed ? t.grid.reloadConfirm : t.grid.reloadTitle}
+          onClick={onReload}
+        >
+          {reloadArmed ? t.grid.reloadConfirm : t.grid.reload}
         </button>
         <button
           type="button"
