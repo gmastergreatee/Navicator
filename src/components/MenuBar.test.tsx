@@ -334,6 +334,40 @@ describe("MenuBar keyboard interaction", () => {
     expect(menu.getAttribute("aria-activedescendant")).toBe("nv-menuitem-file-1");
   });
 
+  it("type-ahead jumps to the next item starting with the typed letter (audit #87)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file)); // mouse-open: cursor parked
+    // File: new(0) manager(1) newQuery(2) open(3) save(4) saveAs(5) exit(6);
+    // newQuery/open/save/saveAs are disabled without a selection in this state.
+    fireEvent.keyDown(bar, { key: "n" }); // "New connection…"
+    expect(activeItemIndex(container)).toBe(0);
+    fireEvent.keyDown(bar, { key: "c" }); // "Connection manager…"
+    expect(activeItemIndex(container)).toBe(1);
+    fireEvent.keyDown(bar, { key: "z" }); // no match → cursor untouched
+    expect(activeItemIndex(container)).toBe(1);
+  });
+
+  it("type-ahead skips disabled items and wraps around (audit #87)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    fireEvent.keyDown(bar, { key: "s" }); // "Save"/"Save file…" disabled → no match
+    expect(activeItemIndex(container)).toBe(-1);
+    fireEvent.keyDown(bar, { key: "e" }); // "Exit" (6)
+    expect(activeItemIndex(container)).toBe(6);
+    fireEvent.keyDown(bar, { key: "n" }); // wraps past the end → "New connection…" (0)
+    expect(activeItemIndex(container)).toBe(0);
+  });
+
+  it("Home/End jump the cursor to the first/last runnable item (audit #88)", () => {
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    expect(activeItemIndex(container)).toBe(-1); // parked
+    fireEvent.keyDown(bar, { key: "End" }); // last runnable: Exit
+    expect(activeItemIndex(container)).toBe(6);
+    fireEvent.keyDown(bar, { key: "Home" }); // first runnable: New connection…
+    expect(activeItemIndex(container)).toBe(0);
+  });
+
   it("Enter / ArrowDown / Space open the focused section (or the first one)", () => {
     const { bar, container } = renderBar();
     const viewBtn = sectionButton(bar, en.menu.view);

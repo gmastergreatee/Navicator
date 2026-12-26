@@ -11,7 +11,9 @@
  *   opens one with the cursor on the first runnable item, ↑/↓ move the
  *   cursor (from a parked cursor: ↓ -> first, ↑ -> last runnable), Enter
  *   runs the cursor item (falling back to the first runnable when parked),
- *   Escape closes and returns focus to the bar.
+ *   Home/End jump to the first/last runnable item (#88), a typed letter jumps
+ *   to the next item whose label starts with it (#87), and Escape closes and
+ *   returns focus to the bar.
  * - each dropdown anchors to its OWN section button (left edges align), the
  *   way desktop menus do — never to the window edge.
  *
@@ -377,6 +379,34 @@ export default function MenuBar() {
       const idx = activeIdx >= 0 ? activeIdx : firstRunnable(cmds);
       const c = cmds[idx];
       if (c && c.role !== "separator" && c.enabled !== false && c.run) runCommand(c);
+    } else if (k === "Home" || k === "End") {
+      // Audit #88: Home/End jump the cursor to the first/last runnable item
+      // (separators and disabled items skipped), matching native menus.
+      e.preventDefault();
+      setActiveIdx(k === "Home" ? firstRunnable(cmds) : lastRunnable(cmds));
+    } else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Audit #87: type-ahead — typing a letter in an open dropdown jumps to
+      // the NEXT runnable item whose label starts with it (case-insensitive,
+      // wrapping; from a parked cursor it scans from the top). No match
+      // leaves the cursor untouched.
+      e.preventDefault();
+      const ch = k.toLowerCase();
+      const n = cmds.length;
+      const from = activeIdx >= 0 ? activeIdx : -1;
+      for (let step = 1; step <= n; step += 1) {
+        const i = (((from + step) % n) + n) % n;
+        const c = cmds[i];
+        if (c === undefined) continue;
+        if (
+          c.role !== "separator" &&
+          c.enabled !== false &&
+          c.run &&
+          (c.label ?? "").trim().toLowerCase().startsWith(ch)
+        ) {
+          setActiveIdx(i);
+          break;
+        }
+      }
     }
   }
 
