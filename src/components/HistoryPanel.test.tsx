@@ -24,6 +24,7 @@ import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
+import { fmtTimestamp } from "../util/time";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary, HistoryRecord } from "../api";
 
@@ -151,6 +152,16 @@ describe("HistoryPanel", () => {
     // 42 ms stays as-is; 1500 ms formats to seconds.
     expect(screen.getByText(/42 ms/)).toBeTruthy();
     expect(screen.getByText(/1\.5 s/)).toBeTruthy();
+  });
+
+  it("row meta renders when the statement ran (audit #94)", async () => {
+    const rec = makeRecord(4); // started_at is unix SECONDS — the panel scales
+    invokeMock.mockResolvedValue([rec]);
+    render(<HistoryPanel />);
+    expect(await screen.findByText("SELECT 4")).toBeTruthy();
+    const meta = document.querySelector(".nv-history-row .nv-history-meta");
+    expect(meta?.textContent).toContain(fmtTimestamp(rec.started_at * 1000));
+    expect(meta?.textContent?.trim().startsWith(fmtTimestamp(rec.started_at * 1000))).toBe(true);
   });
 
   it("row meta renders translated status labels (audit #95)", async () => {

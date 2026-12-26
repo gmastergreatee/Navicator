@@ -26,6 +26,7 @@ import { pluralCount } from "../i18n/plural";
 import { historyClear, historyDelete, historyList } from "../api";
 import type { HistoryRecord } from "../api";
 import { copyText } from "../util/clipboard";
+import { fmtTimestamp } from "../util/time";
 import { newTab, setText } from "../editor/workspace";
 import { useApp } from "../state/store";
 
@@ -178,7 +179,9 @@ export default function HistoryPanel() {
             <div className="nv-history-main" title={r.sql}>
               <span className="nv-history-sql">{r.sql}</span>
               <span className="nv-history-meta">
-                {r.database ?? ""} · {fmtDuration(r.duration_ms)} ·{" "}
+                {/* Audit #94: when the statement ran (history stores unix seconds). */}
+                {fmtTimestamp(r.started_at * 1000)} · {r.database ?? ""} ·{" "}
+                {fmtDuration(r.duration_ms)} ·{" "}
                 {pluralCount(r.row_count, "row")} · {statusLabel(r.status)}
               </span>
             </div>

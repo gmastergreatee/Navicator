@@ -33,6 +33,7 @@ import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
+import { fmtTimestamp } from "../util/time";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary, QueryLogEntry } from "../api";
 
@@ -167,6 +168,17 @@ describe("QueryLogPanel", () => {
     expect(screen.getByText(/42 ms/)).toBeTruthy();
     expect(screen.getByText(/1\.5 s/)).toBeTruthy();
     expect(screen.getByText(/boom/)).toBeTruthy();
+  });
+
+  it("row meta renders when the statement ran (audit #94)", async () => {
+    const entry = makeEntry(7); // at_ms is milliseconds (Nov 2023)
+    invokeMock.mockResolvedValue([entry]);
+    render(<QueryLogPanel />);
+    expect(await screen.findByText("SELECT 7")).toBeTruthy();
+    const meta = document.querySelector(".nv-querylog-row .nv-history-meta");
+    expect(meta?.textContent).toContain(fmtTimestamp(entry.at_ms));
+    // The timestamp leads the meta line, before the category chip.
+    expect(meta?.textContent?.trim().startsWith(fmtTimestamp(entry.at_ms))).toBe(true);
   });
 
   it("row meta renders translated status labels (audit #78)", async () => {

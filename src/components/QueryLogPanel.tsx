@@ -32,6 +32,7 @@ import { queryLogClear, queryLogList, writeTextFile } from "../api";
 import type { QueryLogEntry } from "../api";
 import { copyText } from "../util/clipboard";
 import { rowToCsv } from "../util/rowCopy";
+import { fmtTimestamp } from "../util/time";
 import { newTab, setText } from "../editor/workspace";
 import { useApp } from "../state/store";
 
@@ -230,6 +231,8 @@ export default function QueryLogPanel() {
                 {r.sql}
               </span>
               <span className="nv-history-meta">
+                {/* Audit #94: when the statement ran (query log records at_ms). */}
+                {fmtTimestamp(r.at_ms)} ·{" "}
                 <span className={`nv-querylog-cat nv-querylog-cat-${r.category}`}>{r.category}</span>
                 {r.database ? ` ${r.database}` : ""} · {fmtDuration(r.duration_ms)} ·{" "}
                 {r.snapshot ? pluralCount(r.snapshot.total_rows, "row") : statusLabel(r.status)}
