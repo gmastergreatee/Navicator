@@ -266,6 +266,80 @@ describe("App.css: centered overlays outrank the .nv-overlay side-dock default",
   });
 });
 
+describe("App.css: narrow inspector detail (audit #114)", () => {
+  /**
+   * At a 460×330 window the inspector dock slot narrows below the fixed
+   * 140px label column + 40px card padding, and the value column (a bare
+   * `1fr`, whose auto minimum is min-content) was clipped. The fix pins:
+   * a minmax(0,1fr) value track at every width, wrapping values, a wrapping
+   * action row, and a <=420px panel-width container query that tightens the
+   * card and shrinks the label column.
+   */
+  it("the value column is minmax(0, 1fr) so long values cannot clip", () => {
+    expect(ruleBlock(stripped, "\n.nv-detail-grid {")).toMatch(
+      /grid-template-columns:\s*140px minmax\(0, 1fr\);/,
+    );
+  });
+
+  it("values wrap and the action row wraps", () => {
+    expect(ruleBlock(stripped, "\n.nv-detail-grid dd {")).toMatch(
+      /overflow-wrap:\s*anywhere;/,
+    );
+    expect(ruleBlock(stripped, "\n.nv-detail-actions {")).toMatch(
+      /flex-wrap:\s*wrap;/,
+    );
+  });
+
+  it("a <=420px panel container query tightens the card and shrinks the label column", () => {
+    const at = stripped.indexOf("@container (max-width: 420px)");
+    expect(at).toBeGreaterThan(-1);
+    let depth = 0;
+    let end = -1;
+    for (let i = at; i < stripped.length; i += 1) {
+      if (stripped[i] === "{") depth += 1;
+      else if (stripped[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    expect(end).toBeGreaterThan(at);
+    const block = stripped.slice(at, end + 1);
+    expect(block).toMatch(/\.nv-detail \{[^}]*padding:\s*12px;/);
+    expect(block).toMatch(
+      /grid-template-columns:\s*minmax\(72px, 104px\) minmax\(0, 1fr\);/,
+    );
+    // The container block must come after the top-level rules so its
+    // equal-specificity overrides win the cascade.
+    expect(at).toBeGreaterThan(stripped.indexOf("\n.nv-detail {"));
+  });
+
+  it("a <=220px panel container query stacks the grid into one fluid column", () => {
+    const at = stripped.indexOf("@container (max-width: 220px)");
+    expect(at).toBeGreaterThan(-1);
+    let depth = 0;
+    let end = -1;
+    for (let i = at; i < stripped.length; i += 1) {
+      if (stripped[i] === "{") depth += 1;
+      else if (stripped[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    expect(end).toBeGreaterThan(at);
+    const block = stripped.slice(at, end + 1);
+    expect(block).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);/);
+    expect(block).toMatch(/\.nv-detail-grid dt \{[^}]*margin-top:\s*6px;/);
+    // The stacked tier must come after the 420px tier (narrower wins).
+    expect(at).toBeGreaterThan(stripped.indexOf("@container (max-width: 420px)"));
+  });
+});
+
 describe("App.css: party swaps and exit phase", () => {
   it("exactly five animation-name overrides exist, all gated on data-enter=\"party\"", () => {
     const rules = [...stripped.matchAll(/([^{}]+)\{\s*animation-name:\s*([\w-]+);\s*\}/g)];

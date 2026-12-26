@@ -2128,7 +2128,10 @@ html[data-motion="off"] *::after {
 
 .nv-detail-grid {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  /* Audit #114: minmax(0, 1fr) so a long value can never force the track
+   * wider than the card — a bare `1fr` has an auto (min-content) minimum,
+   * which clipped the value column in narrow dock slots (460×330 window). */
+  grid-template-columns: 140px minmax(0, 1fr);
   gap: 6px 12px;
   margin: 0 0 16px;
 }
@@ -2141,12 +2144,43 @@ html[data-motion="off"] *::after {
 .nv-detail-grid dd {
   margin: 0;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .nv-detail-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+
+/* Audit #114: below 420px of panel width (the inspector slot at a 460×330
+ * window) tighten the card and shrink the label column so both columns stay
+ * readable. .nv-panel is the container (Fix #3). */
+@container (max-width: 420px) {
+  .nv-detail {
+    margin: 12px auto;
+    padding: 12px;
+  }
+
+  .nv-detail-grid {
+    grid-template-columns: minmax(72px, 104px) minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+}
+
+/* Audit #114 (live-probe follow-up): below 220px even the shrunk label
+ * column overflows the card (a 93px inspector slot measured the value
+ * column 23px past the grid edge). Stack dt above dd in one fluid column. */
+@container (max-width: 220px) {
+  .nv-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .nv-detail-grid dt {
+    margin-top: 6px;
+  }
 }
 
 /* --- overlays / slide-overs -------------------------------------------- */
