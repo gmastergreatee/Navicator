@@ -2175,6 +2175,50 @@ describe("pager (M4 Stage F)", () => {
     const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
     await waitFor(() => expect(grid.scrollTop).toBe(2 * ROW_HEIGHT));
   });
+
+  // --- audit #149: pager buttons carry real disabled edge states ------------
+
+  /** The four pager buttons (first, prev, next, last) in display order. */
+  function pagerFour(view: ReturnType<typeof render>): boolean[] {
+    return pagerButtons(view)
+      .slice(0, 4)
+      .map((b) => (b as HTMLButtonElement).disabled);
+  }
+
+  it("audit #149: a two-row table disables all four pager buttons", async () => {
+    const view = await renderLoaded(); // default fixture: 2 rows, totalRows 2
+    expect(pagerFour(view)).toEqual([true, true, true, true]);
+  });
+
+  it("audit #149: the three-row audit fixture disables all four buttons", async () => {
+    const view = await renderLoaded(ROWS, meta(), 3);
+    expect(pagerFour(view)).toEqual([true, true, true, true]);
+  });
+
+  it("audit #149: an empty table disables all four pager buttons", async () => {
+    const view = await renderLoaded([], meta(), 0);
+    expect(pagerFour(view)).toEqual([true, true, true, true]);
+  });
+
+  it("audit #149: a multi-page table disables only the top edge at scrollTop 0", async () => {
+    const view = await renderLoaded(ROWS, meta(), 1200);
+    expect(pagerFour(view)).toEqual([true, true, false, false]);
+  });
+
+  it("audit #149: jumping to the last page disables the bottom edge", async () => {
+    const view = await renderLoaded(ROWS, meta(), 1200);
+    fireEvent.click(pagerButtons(view)[3]); // » last
+    await waitFor(() => expect(docState().pages.has(1000)).toBe(true));
+    await waitFor(() => expect(pagerFour(view)).toEqual([false, false, true, true]));
+    // …and « first brings the top edge back.
+    fireEvent.click(pagerButtons(view)[0]);
+    await waitFor(() => expect(pagerFour(view)).toEqual([true, true, false, false]));
+  });
+
+  it("audit #149: an unknown row count keeps the whole pager disabled (probe preserved)", async () => {
+    const view = await renderLoaded(ROWS, meta(), null);
+    expect(pagerFour(view)).toEqual([true, true, true, true]);
+  });
 });
 
 describe("grid focus model (M4 Stage F)", () => {

@@ -1006,6 +1006,15 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const keySet = new Set(meta.key_columns);
   const editable = meta.read_only_reason === null;
   const pending = hasPendingChanges(doc);
+  // Audit #149: pager edge states. Buttons that cannot move the viewport get a
+  // real disabled state instead of silent no-ops — top edge at scrollTop 0,
+  // bottom edge when the content fits the viewport (single-page tables) or the
+  // scroll is already at its max. Unknown row counts keep the pager fully
+  // probeable (all four enabled, as before).
+  const contentHeight = totalRendered * ROW_HEIGHT;
+  const pagerReady = !doc.loading && doc.totalRows !== null;
+  const topEdgeDisabled = !pagerReady || scrollTop <= 0;
+  const bottomEdgeDisabled = !pagerReady || contentHeight <= scrollTop + viewportHeight;
   const sel = doc.selectedCell;
 
   // Heading for the long-value modal editor (Stage D): column name + type,
@@ -1414,7 +1423,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           type="button"
           className="nv-btn sm"
           title={t.grid.firstPage}
-          disabled={doc.loading || doc.totalRows === null}
+          disabled={topEdgeDisabled}
           onClick={() => void gotoRow(0)}
         >
           «
@@ -1423,7 +1432,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           type="button"
           className="nv-btn sm"
           title={t.grid.prevPage}
-          disabled={doc.loading || doc.totalRows === null}
+          disabled={topEdgeDisabled}
           onClick={() => void gotoRow((Math.floor(start / GRID_PAGE_SIZE) - 1) * GRID_PAGE_SIZE)}
         >
           ‹
@@ -1432,7 +1441,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           type="button"
           className="nv-btn sm"
           title={t.grid.nextPage}
-          disabled={doc.loading || doc.totalRows === null}
+          disabled={bottomEdgeDisabled}
           onClick={() => void gotoRow((Math.floor(start / GRID_PAGE_SIZE) + 1) * GRID_PAGE_SIZE)}
         >
           ›
@@ -1441,7 +1450,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
           type="button"
           className="nv-btn sm"
           title={t.grid.lastPage}
-          disabled={doc.loading || doc.totalRows === null}
+          disabled={bottomEdgeDisabled}
           onClick={() => void gotoRow((doc.totalRows ?? 1) - 1)}
         >
           »
