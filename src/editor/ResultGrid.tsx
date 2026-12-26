@@ -447,8 +447,11 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         tabIndex={0}
         role="grid"
         aria-label={t.editor.gridAria}
+        // Audit #98: virtualized grids need an explicit row count so screen
+        // readers can announce "row X of N" while only a window is rendered.
+        aria-rowcount={total}
       >
-        <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
+        <div className="nv-grid-header" role="row" aria-rowindex={1} style={{ gridTemplateColumns: template }}>
           <div className="nv-grid-th nv-grid-th-gutter" role="columnheader" aria-label="#" />
           {columns.map((col, ci) => {
           // Fix #10: unnamed engine columns render as "column N", never a
@@ -499,6 +502,8 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
               <div
                 key={rowIndex}
                 className="nv-grid-row"
+                role="row"
+                aria-rowindex={rowIndex + 2}
                 style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
                 onContextMenu={
                   row === null
@@ -510,17 +515,18 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
                 }
               >
                 {/* Fix #37: row-number gutter (display-space numbering). */}
-                <div className="nv-grid-td nv-grid-gutter">{rowIndex + 1}</div>
+                <div className="nv-grid-td nv-grid-gutter" role="rowheader">{rowIndex + 1}</div>
                 {columns.map((_col, ci) => {
                   // Unfetched windows render empty cells — never fake NULLs.
                   // Keys are positional: engine columns can repeat or be "".
-                  if (row === null) return <div key={ci} className="nv-grid-td" />;
+                  if (row === null) return <div key={ci} className="nv-grid-td" role="gridcell" />;
                   const display = cellDisplay(row[ci]);
                   // Fix #38: highlight the keyboard-selected cell.
                   const selected = sel !== null && sel.row === rowIndex && sel.col === ci;
                   return (
                     <div
                       key={ci}
+                      role="gridcell"
                       className={`nv-grid-td${display.numeric ? " num" : ""}${selected ? " nv-grid-cell-sel" : ""}`}
                     >
                       {display.isNull ? <span className="nv-null">{t.editor.nullValue}</span> : display.text}

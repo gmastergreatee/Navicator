@@ -1468,6 +1468,36 @@ describe("save flow", () => {
   });
 });
 
+describe("audit #98: grid ARIA structure", () => {
+  it("rows are role=row with aria-rowindex and cells are gridcells", async () => {
+    const view = await renderLoaded();
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    expect(grid.getAttribute("role")).toBe("grid");
+    expect(grid.getAttribute("aria-rowcount")).toBe("2"); // server total
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    expect(header.getAttribute("aria-rowindex")).toBe("1");
+    const rows = [...view.container.querySelectorAll<HTMLElement>(".nv-grid-row")];
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.getAttribute("role")).toBe("row");
+    }
+    expect(rows.map((r) => r.getAttribute("aria-rowindex"))).toEqual(["2", "3"]);
+    const tds = [...rows[0].querySelectorAll<HTMLElement>(".nv-grid-td")];
+    for (const td of tds) expect(td.getAttribute("role")).toBe("gridcell");
+  });
+
+  it("insert rows carry the same row structure after the loaded rows", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
+    const rows = [...view.container.querySelectorAll<HTMLElement>(".nv-grid-row")];
+    expect(rows).toHaveLength(3);
+    expect(rows[2].getAttribute("role")).toBe("row");
+    expect(rows[2].getAttribute("aria-rowindex")).toBe("4");
+    const tds = [...rows[2].querySelectorAll<HTMLElement>(".nv-grid-td")];
+    for (const td of tds) expect(td.getAttribute("role")).toBe("gridcell");
+  });
+});
+
 // --- diff review dialog (M4 Stage E) --------------------------------------------------
 
 describe("diff review dialog", () => {

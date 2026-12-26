@@ -1060,7 +1060,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
    *  selected states, or the edit overlay. */
   const existingCell = (token: string, row: unknown[], ci: number): ReactNode => {
     const col = meta.columns[ci];
-    if (col === undefined) return <div key={ci} className="nv-grid-td" />; // schema drift
+    if (col === undefined) return <div key={ci} className="nv-grid-td" role="gridcell" />; // schema drift
     const edit = doc.edits.get(token)?.get(ci);
     const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
     const editing = selected && doc.draftText !== null;
@@ -1070,6 +1070,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     return (
       <div
         key={ci}
+        role="gridcell"
         className={`${cls}${display.numeric && !editing ? " num" : ""}`}
         title={col.name}
         onClick={() => handleCellClick(token, ci)}
@@ -1088,7 +1089,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
    *  defaults on save), edited ones show their value. */
   const insertCell = (index: number, ci: number): ReactNode => {
     const col = meta.columns[ci];
-    if (col === undefined) return <div key={ci} className="nv-grid-td" />; // schema drift
+    if (col === undefined) return <div key={ci} className="nv-grid-td" role="gridcell" />; // schema drift
     const token = `${INSERT_TOKEN_PREFIX}${index}`;
     const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
     const editing = selected && doc.draftText !== null;
@@ -1099,6 +1100,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     return (
       <div
         key={ci}
+        role="gridcell"
         className={`${cls}${display.numeric && !editing ? " num" : ""}`}
         title={col.name}
         onClick={() => handleCellClick(token, ci)}
@@ -1192,11 +1194,14 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         // with an accessible name, not an anonymous scroll box.
         role="grid"
         aria-label={t.grid.gridAria}
+        // Audit #98: parity with ResultGrid — explicit row count for the
+        // virtualized editable grid (omitted when the server total is unknown).
+        aria-rowcount={doc.totalRows ?? undefined}
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >
-        <div className="nv-grid-header" role="row" style={{ gridTemplateColumns: template }}>
+        <div className="nv-grid-header" role="row" aria-rowindex={1} style={{ gridTemplateColumns: template }}>
           {meta.columns.map((col, ci) => {
             const dir = doc.sort !== null && doc.sort.column === col.name ? doc.sort.direction : null;
             // Fix #10: unnamed engine columns render as "column N".
@@ -1253,6 +1258,8 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                   <div
                     key={entry.abs}
                     className="nv-grid-row insert"
+                    role="row"
+                    aria-rowindex={rowIndex + 2}
                     title={t.grid.removeInsertHint}
                     style={{ top, gridTemplateColumns: template }}
                   >
@@ -1266,10 +1273,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                   <div
                     key={entry.abs}
                     className="nv-grid-row"
+                    role="row"
+                    aria-rowindex={rowIndex + 2}
                     style={{ top, gridTemplateColumns: template }}
                   >
                     {meta.columns.map((col) => (
-                      <div key={col.name} className="nv-grid-td" />
+                      <div key={col.name} className="nv-grid-td" role="gridcell" />
                     ))}
                   </div>
                 );
@@ -1283,6 +1292,8 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                 <div
                   key={entry.abs}
                   className={`nv-grid-row${deleted ? " deleted" : ""}${doc.selectAll ? " select-all" : ""}`}
+                  role="row"
+                  aria-rowindex={rowIndex + 2}
                   title={t.grid.deleteRowHint}
                   style={{ top, gridTemplateColumns: template }}
                 >

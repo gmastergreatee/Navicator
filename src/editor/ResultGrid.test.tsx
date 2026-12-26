@@ -502,6 +502,58 @@ describe("fix #23: row filter overlay", () => {
   });
 });
 
+describe("audit #98: row/gridcell ARIA structure", () => {
+  it("rows are role=row with 1-based aria-rowindex past the header row", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+
+    const grid = view.container.querySelector('[role="grid"]') as HTMLElement;
+    expect(grid.getAttribute("aria-rowcount")).toBe("2");
+    const header = view.container.querySelector(".nv-grid-header") as HTMLElement;
+    expect(header.getAttribute("role")).toBe("row");
+    expect(header.getAttribute("aria-rowindex")).toBe("1");
+    const rows = [...view.container.querySelectorAll<HTMLElement>(".nv-grid-row")];
+    for (const r of rows) expect(r.getAttribute("role")).toBe("row");
+    expect(rows.map((r) => r.getAttribute("aria-rowindex"))).toEqual(["2", "3"]);
+  });
+
+  it("data cells are gridcells and the row-number gutter is a rowheader", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]]));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(2));
+
+    const firstRow = view.container.querySelector(".nv-grid-row") as HTMLElement;
+    const tds = [...firstRow.querySelectorAll<HTMLElement>(".nv-grid-td")];
+    expect(tds[0].getAttribute("role")).toBe("rowheader"); // gutter
+    for (const td of tds.slice(1)) expect(td.getAttribute("role")).toBe("gridcell");
+  });
+
+  it("aria-rowcount tracks the filtered match count while filtering", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "alpha"], [2, "beta"], [3, "gamma"]], 3));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(3));
+
+    act(() => window.dispatchEvent(new CustomEvent("nv-grid-filter")));
+    fireEvent.change(view.container.querySelector(".nv-grid-filter-input") as HTMLInputElement, {
+      target: { value: "BET" },
+    });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBe(1));
+    const grid = view.container.querySelector('[role="grid"]') as HTMLElement;
+    expect(grid.getAttribute("aria-rowcount")).toBe("1");
+  });
+
+  it("aria-rowcount is the server total, not the rendered window", async () => {
+    queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"]], 100));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
+    const grid = view.container.querySelector('[role="grid"]') as HTMLElement;
+    expect(grid.getAttribute("aria-rowcount")).toBe("100");
+  });
+});
+
 describe("fix #38: keyboard cell selection", () => {
   it("arrow keys move the selection and highlight the cell", async () => {
     queryPageMock.mockResolvedValue(page([[1, "a"], [2, "b"], [3, "c"]]));
