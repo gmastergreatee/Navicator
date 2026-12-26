@@ -930,6 +930,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     }
   }
   const { start, end } = visibleRange(scrollTop, viewportHeight, renderList.length);
+  // Audit #100: loaded-row match count for the pager's live range readout.
+  // Insert rows are excluded — the filter is a loaded-rows concept.
+  const filterMatches = renderList.filter((entry) => entry.slice.kind === "existing").length;
   const template = gridTemplate(meta.columns.length, colWidths);
   const keySet = new Set(meta.key_columns);
   const editable = meta.read_only_reason === null;
@@ -1305,13 +1308,18 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         )}
       </div>
       <div className="nv-grid-pager">
-        <span className="nv-grid-range">
-          {doc.totalRows !== null
-            ? t.grid.rowsRange
-                .replace("{a}", String(Math.min(start + 1, doc.totalRows)))
-                .replace("{b}", String(Math.min(end, doc.totalRows)))
-                .replace("{n}", String(doc.totalRows))
-            : ""}
+        <span className="nv-grid-range" role="status" aria-live="polite">
+          {/* Audit #100: while filtering, the range slot becomes the match
+              count ("N of M rows match.") over the loaded rows — an empty
+              grid then reads as "no matches", never as a lost result. */}
+          {filterActive
+            ? t.editor.filterMatchCount(filterMatches, loadedEnd)
+            : doc.totalRows !== null
+              ? t.grid.rowsRange
+                  .replace("{a}", String(Math.min(start + 1, doc.totalRows)))
+                  .replace("{b}", String(Math.min(end, doc.totalRows)))
+                  .replace("{n}", String(doc.totalRows))
+              : ""}
         </span>
         <button
           type="button"

@@ -1972,6 +1972,58 @@ describe("client-side filter (M4 Stage F)", () => {
   });
 });
 
+describe("audit #100: filter match counts in the range slot", () => {
+  /** The pager's live range readout. */
+  function rangeText(view: ReturnType<typeof render>): string {
+    return view.container.querySelector(".nv-grid-range")?.textContent ?? "";
+  }
+
+  it("shows the match count over loaded rows while filtering", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "BOB" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(1));
+    expect(rangeText(view)).toBe(t.editor.filterMatchCount(1, 2));
+  });
+
+  it("zero matches read as an explicit '0 of N rows match.'", async () => {
+    const view = await renderLoaded();
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "zzz" } });
+    await waitFor(() =>
+      expect(view.container.querySelector(".nv-grid-note")?.textContent).toBe(
+        t.grid.noFilterMatches,
+      ),
+    );
+    expect(rangeText(view)).toBe(t.editor.filterMatchCount(0, 2));
+  });
+
+  it("insert rows never inflate the match count", async () => {
+    const view = await renderLoaded();
+    fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "BOB" } });
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row")).toHaveLength(1));
+    expect(rangeText(view)).toBe(t.editor.filterMatchCount(1, 2));
+  });
+
+  it("the range slot is a polite live region and returns to rows-range when cleared", async () => {
+    const view = await renderLoaded();
+    const range = view.container.querySelector(".nv-grid-range") as HTMLElement;
+    expect(range.getAttribute("role")).toBe("status");
+    expect(range.getAttribute("aria-live")).toBe("polite");
+    const input = view.container.querySelector(".nv-grid-filter") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "BOB" } });
+    await waitFor(() => expect(rangeText(view)).toBe(t.editor.filterMatchCount(1, 2)));
+    fireEvent.change(input, { target: { value: "" } });
+    await waitFor(() =>
+      expect(rangeText(view)).toBe(
+        t.grid.rowsRange.replace("{a}", "1").replace("{b}", "2").replace("{n}", "2"),
+      ),
+    );
+  });
+});
+
 describe("pager (M4 Stage F)", () => {
   /** Pager buttons in display order: first, prev, next, last. */
   function pagerButtons(view: ReturnType<typeof render>): HTMLElement[] {
