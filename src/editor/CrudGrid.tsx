@@ -309,7 +309,13 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   // Disarm whenever the buffer goes clean (saved or reloaded) so the next
   // reload asks again if the user dirties it once more.
   useEffect(() => {
+    // Audit #164: reactive disarm keyed on the external grid store — every
+    // buffer change (save, reload, undo) must disarm, which no single event
+    // handler can enumerate. The hasPendingChanges guard makes the set fire
+    // only on the armed→clean transition (no repeated cascades); the rule
+    // flags it conservatively because the trigger is store identity.
     const d = store.docs[docKey(connectionId, nodeId)];
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (d !== undefined && d.meta !== null && !hasPendingChanges(d)) setReloadArmed(false);
   }, [store, connectionId, nodeId]);
   const [gotoInput, setGotoInput] = useState("");
@@ -582,6 +588,21 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       void saveChanges(connectionId, nodeId, checked, false);
     },
     [connectionId, nodeId, refocusGrid],
+  );
+
+  /** Audit #164: review-dialog Save handler. The subset is derived HERE (in
+   *  the click handler) instead of the dialog JSX capturing `checked` via an
+   *  inline arrow — the inline arrow made the JSX operand a ref-reading
+   *  closure (react-hooks/refs "passing a ref to a function may read its
+   *  value during render"); passing `onReviewCommitChecked` directly keeps
+   *  the operand a plain function reference. */
+  const onReviewCommitChecked = useCallback(
+    (): void => {
+      if (review === null) return;
+      const changes = buildChanges(doc);
+      onReviewCommit(changes.filter((_, i) => !review.excluded.has(i)));
+    },
+    [review, doc, onReviewCommit],
   );
 
   /** Close the review dialog without committing (Cancel / scrim click). */
@@ -1622,7 +1643,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
                     type="button"
                     className="nv-btn primary"
                     disabled={checked.length === 0}
-                    onClick={() => onReviewCommit(checked)}
+                    onClick={onReviewCommitChecked}
                   >
                     {checked.length === 1
                       ? t.grid.reviewSaveOne
