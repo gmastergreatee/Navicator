@@ -34,6 +34,7 @@ import {
   serializeLayout,
   splitMirror,
   type DockZone,
+  typeTitle,
 } from "./layout";
 import {
   persistDockSession,
@@ -155,9 +156,20 @@ export function dockActivate(panelId: string): void {
 /** Activate the first panel whose rendered type (base type name, composite
  *  type strings ignored past the first segment) equals `type`; returns false
  *  when no panel carries it. Used when a grid tab opens so the workspace
- *  panel is actually on screen even if another panel was active (F-11). */
+ *  panel is actually on screen even if another panel was active (F-11).
+ *  Dead-end fix: when the BUILT-IN panel for that type was closed, it is
+ *  re-created on screen (ensurePanel) before activating — grid/editor tabs
+ *  must never open into a dock that renders them nowhere. Types without a
+ *  built-in panel id (custom/retyped collisions) still return false. */
 export function dockActivateType(type: string): boolean {
-  const panelId = findPanelOfType(dockStore.getState().layout, type);
+  let panelId = findPanelOfType(dockStore.getState().layout, type);
+  if (panelId === null) {
+    const builtinId = (PANEL_ID as Record<string, string>)[type];
+    if (builtinId !== undefined) {
+      dockStore.setLayout(ensurePanel(dockStore.getState().layout, builtinId, type, typeTitle(type)));
+      panelId = findPanelOfType(dockStore.getState().layout, type);
+    }
+  }
   if (panelId === null) return false;
   dockActivate(panelId);
   return true;

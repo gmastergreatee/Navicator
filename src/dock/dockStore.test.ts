@@ -214,6 +214,39 @@ describe("dock actions", () => {
     expect(layout.floating).toEqual([PANEL_ID.connections]);
   });
 
+  it("dockActivateType re-creates a closed built-in panel (dead-end fix)", () => {
+    dockClose(PANEL_ID.queryEditor);
+    expect(currentLayout().panels[PANEL_ID.queryEditor]).toBeUndefined();
+    expect(dockActivateType("queryEditor")).toBe(true);
+    const layout = currentLayout();
+    expect(layout.panels[PANEL_ID.queryEditor]).toEqual({
+      id: "main:queryEditor",
+      type: "queryEditor",
+      title: "Query Editor",
+    });
+    // The recreated panel is active in its group.
+    const walk = (node: DockLayout["root"]): void => {
+      if (!node) return;
+      if (node.kind === "split") return node.children.forEach(walk);
+      if (node.panels.includes(PANEL_ID.queryEditor)) expect(node.active).toBe(PANEL_ID.queryEditor);
+    };
+    walk(layout.root);
+  });
+
+  it("dockActivateType works from an empty dock tree", () => {
+    dockClose(PANEL_ID.connections);
+    dockClose(PANEL_ID.tree);
+    dockClose(PANEL_ID.queryEditor);
+    expect(currentLayout().root).toBeNull();
+    expect(dockActivateType("queryEditor")).toBe(true);
+    expect(currentLayout().root).toMatchObject({ kind: "group", panels: [PANEL_ID.queryEditor] });
+  });
+
+  it("dockActivateType returns false for types without a built-in panel id", () => {
+    expect(dockActivateType("notAType")).toBe(false);
+    expect(currentLayout().root).not.toBeNull(); // nothing created
+  });
+
   it("M8: dockEnsure registers an opt-in panel and activates it", () => {
     dockEnsure("main:history", "history", "Query History");
     expect(dockStore.getState().dirty).toBe(true);
