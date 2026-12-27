@@ -184,6 +184,14 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
     return editing
       ? { ...base, name: editing.name, color: editing.color ?? "", note: editing.note ?? "" }
       : base;
+    // Audit #154: state.editingId is listed on purpose even though the body
+    // only reads `editing` (derived from it). Re-targeting to an id ABSENT
+    // from the connections list leaves `editing` null either way — without
+    // the id the memo would not re-run and the form (plus the test-on-save
+    // checkbox) would keep the previous target's state. state.connections
+    // stays OUT on purpose too: the post-save refresh must not clear a
+    // shown test result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.editingId, editing]);
 
   const [form, setForm] = useState<FormState>(initial);

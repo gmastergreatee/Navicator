@@ -325,6 +325,25 @@ describe("test-on-save (I-5)", () => {
     });
     expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(false);
   });
+
+  // Audit #154: the exhaustive-deps "unnecessary dep" flag on state.editingId
+  // was investigated and kept (see the disable comment in the component).
+  // Re-targeting between two real connections must reload the form.
+  it("re-targeting another connection reloads the form fields", () => {
+    const CONN2 = { ...CONN, id: "c2", name: "SecondDb" } as unknown as ConnectionSummary;
+    setup({ connections: [CONN, CONN2], engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    const nameInput = (): HTMLInputElement => view.container.querySelector<HTMLInputElement>("input")!;
+    expect(nameInput().value).toBe(""); // new-connection form
+    act(() => {
+      store.set({ editingId: "c1" });
+    });
+    expect(nameInput().value).toBe("LiveDb");
+    act(() => {
+      store.set({ editingId: "c2" });
+    });
+    expect(nameInput().value).toBe("SecondDb");
+  });
 });
 
 describe("integer-only port/timeout (GUI fix #18)", () => {
