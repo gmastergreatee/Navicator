@@ -1030,6 +1030,31 @@ describe("keyboard type-ahead (I-2)", () => {
     fireEvent.keyDown(items[0], { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
   });
+
+  // Audit #156: the buffer timeout reads Date.now() at key-event time (the
+  // purity rule cannot prove that for the component-local handler). Pinned:
+  // a concatenated in-window miss keeps focus via the first-char fallback;
+  // after the window elapses the buffer resets and the next key starts over.
+  it("the buffer expires after TYPE_AHEAD_MS and the next key starts fresh", () => {
+    vi.useFakeTimers();
+    try {
+      seedRoot([ALPHA, BETA, GAMMA]);
+      const view = render(<Tree connId="c1" />);
+      const items = treeitems(view.container);
+      items[0].focus();
+      fireEvent.keyDown(items[0], { key: "b" }); // → Beta, buffer re-arms
+      expect(document.activeElement).toBe(rowByLabel(view.container, "Beta"));
+      // In-window: "ba" has no match → first-char fallback keeps Beta.
+      fireEvent.keyDown(rowByLabel(view.container, "Beta"), { key: "a" });
+      expect(document.activeElement).toBe(rowByLabel(view.container, "Beta"));
+      // Past the window: a fresh buffer "a" wraps to Alpha.
+      vi.advanceTimersByTime(601);
+      fireEvent.keyDown(rowByLabel(view.container, "Beta"), { key: "a" });
+      expect(document.activeElement).toBe(rowByLabel(view.container, "Alpha"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("path breadcrumb (I-2)", () => {

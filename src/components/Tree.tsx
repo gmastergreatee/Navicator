@@ -214,6 +214,10 @@ export default function Tree({ connId }: { connId: string }) {
         // insensitive, wrapping); repeated presses cycle candidates.
         if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) break;
         e.preventDefault();
+        // Audit #156: onRowKeyDown runs only on real key events — the purity
+        // rule cannot prove that for a component-local function, so the
+        // Date.now here is a false positive, not render-phase work.
+        // eslint-disable-next-line react-hooks/purity
         const now = Date.now();
         const prevBuf = typeAhead.current;
         const buf = now - prevBuf.at < TYPE_AHEAD_MS ? prevBuf.buf + e.key : e.key;
