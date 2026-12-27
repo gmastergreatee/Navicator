@@ -373,10 +373,18 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   // user-edited scopes via the marker the handlers set synchronously).
   const widthsRef = useRef<ColWidths>({});
   const editedScopes = useRef<Set<string>>(new Set());
-  const scopeRef = useRef("");
-  scopeRef.current = widthScope;
+  const lastScopeRef = useRef<string | null>(null);
 
   useEffect(() => {
+    // Audit #152: on a scope change, forget the PREVIOUS scope's edit marker.
+    // Every save is synchronous, so persisted data is already current, and
+    // re-entering a scope must show THAT scope's widths — not the widths of
+    // the scope last visited (the stale marker used to block the reload and
+    // the grid kept the previous table's column widths). The marker still
+    // covers the drag-before-effect race inside the current scope.
+    const prev = lastScopeRef.current;
+    if (prev !== null && prev !== widthScope) editedScopes.current.delete(prev);
+    lastScopeRef.current = widthScope;
     if (editedScopes.current.has(widthScope)) return;
     const loaded = loadColWidths(widthScope);
     widthsRef.current = loaded;
@@ -385,7 +393,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   /** Drag-resize one column: the FIRST delta of a drag anchors on the
    *  column's current width (persisted, else the header's measured width),
-   *  then the cumulative delta moves absolutely — no state races. */
+   *  then the cumulative delta moves absolutely — no state races.
+   *  Audit #152: `widthScope` MUST be a dep — EditorWorkspace renders one
+   *  CrudGrid instance per grid tab WITHOUT a key, so switching tabs changes
+   *  the scope in place; a `[]`-memoized handler would persist the NEW
+   *  table's widths under the OLD table's scope. */
   const resizeColumn = useCallback((ci: number, deltaPx: number, measuredPx: number): void => {
     const prev = widthsRef.current;
     const base = prev[ci] ?? measuredPx;
@@ -395,7 +407,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     editedScopes.current.add(widthScope);
     saveColWidths(widthScope, next);
     setColWidths(next);
-  }, []);
+  }, [widthScope]);
 
   /** Reset one column to the fluid default (double-click / Enter). */
   const resetColumn = useCallback((ci: number): void => {
@@ -406,7 +418,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     editedScopes.current.add(widthScope);
     saveColWidths(widthScope, next);
     setColWidths(next);
-  }, []);
+  }, [widthScope]);
 
   // --- edit lifecycle --------------------------------------------------------------
 

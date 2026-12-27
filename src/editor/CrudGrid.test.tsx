@@ -2306,6 +2306,55 @@ describe("column resize handles (I-1)", () => {
     );
   });
 
+  // Audit #152: EditorWorkspace renders ONE CrudGrid instance for all grid
+  // tabs (no key) — switching tabs changes connectionId/nodeId in place. The
+  // resize/reset handlers must persist under the CURRENT scope, not the one
+  // captured at first render.
+  const N2_KEY = "nv.grid.colWidths.crud:c1:n2";
+
+  it("a tab switch persists widths under the NEW table's scope", async () => {
+    const view = await renderLoaded();
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 60);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 }));
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n2" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 70);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(N2_KEY) ?? "{}")).toEqual({ 0: 70 }));
+    // The old table's scope must be untouched by the new table's drag.
+    expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 });
+  });
+
+  it("double-click reset after a tab switch clears the NEW scope", async () => {
+    const view = await renderLoaded();
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 60);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 }));
+    localStorage.setItem(N2_KEY, JSON.stringify({ 0: 90 }));
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n2" />);
+    await waitFor(() =>
+      expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+        "90px",
+      ),
+    );
+    fireEvent.doubleClick(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(N2_KEY) ?? "{}")).toEqual({}));
+  });
+
+  it("switching back to the original table inherits its own persisted widths", async () => {
+    const view = await renderLoaded();
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 60);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(WIDTH_KEY) ?? "{}")).toEqual({ 0: 60 }));
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n2" />);
+    await waitFor(() => expect(view.container.querySelector(".nv-grid-header")).not.toBeNull());
+    dragHandle(view.container.querySelectorAll(".nv-col-resizer")[0] as HTMLElement, 70);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(N2_KEY) ?? "{}")).toEqual({ 0: 70 }));
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n1" />);
+    await waitFor(() =>
+      expect((view.container.querySelector(".nv-grid-header") as HTMLElement).style.gridTemplateColumns).toContain(
+        "60px",
+      ),
+    );
+  });
+
   it("add row hands keyboard focus to the grid container", async () => {
     const view = await renderLoaded();
     fireEvent.click(buttonsByLabel(view, t.grid.addRow)[0]);
