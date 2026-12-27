@@ -52,6 +52,9 @@ export interface AppState {
   settingsOpen: boolean;
   /** About dialog (Help menu). No exit phase in M1 — closes immediately. */
   aboutOpen: boolean;
+  /** Panel picker (Window > Open panel…): re-adds a closed built-in panel so
+   *  an empty workspace can be rebuilt from scratch. No exit phase. */
+  panelPickerOpen: boolean;
   /** M7 Stage D: CSV import wizard (Tools menu / palette). Two-phase close
    *  like the manager/palette/settings overlays. */
   importOpen: boolean;
@@ -111,6 +114,7 @@ const initialState: AppState = {
   paletteOpen: false,
   settingsOpen: false,
   aboutOpen: false,
+  panelPickerOpen: false,
   importOpen: false,
   managerClosing: false,
   paletteClosing: false,
@@ -389,6 +393,14 @@ export function closeSettings(): void {
   // hovering) must not leak past the dialog — restore the committed theme.
   store.set({ settingsOpen: false, settingsClosing: false, themePreview: null });
   applyTheme(store.getState());
+}
+
+export function openPanelPicker(): void {
+  store.set({ panelPickerOpen: true });
+}
+
+export function closePanelPicker(): void {
+  store.set({ panelPickerOpen: false });
 }
 
 export function openAbout(): void {

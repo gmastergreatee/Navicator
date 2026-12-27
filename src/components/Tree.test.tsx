@@ -69,6 +69,7 @@ function resetStore(patch: Partial<AppState> = {}): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,

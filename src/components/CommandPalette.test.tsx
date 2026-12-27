@@ -103,6 +103,7 @@ function resetStore(): void {
     paletteOpen: true, // requestClose* no-ops unless the palette is open
     settingsOpen: false,
     aboutOpen: false,
+    panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,

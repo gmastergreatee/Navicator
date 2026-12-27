@@ -66,6 +66,7 @@ function resetStore(): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,
@@ -244,6 +245,23 @@ describe("global keyboard shortcuts", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(store.getState().managerClosing).toBe(true);
+  });
+
+  it("the panel picker outranks everything — Escape closes it first", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({ panelPickerOpen: true, aboutOpen: true, settingsOpen: true });
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    const s = store.getState();
+    // The picker is the visually topmost overlay (rendered last): no exit
+    // phase — it closes immediately, everything below stays untouched.
+    expect(s.panelPickerOpen).toBe(false);
+    expect(s.aboutOpen).toBe(true);
+    expect(s.settingsClosing).toBe(false);
   });
 
   it("the import wizard outranks everything — Escape closes it first (audit #101)", async () => {

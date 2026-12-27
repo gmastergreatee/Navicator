@@ -57,6 +57,7 @@ function resetStore(): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
     settingsClosing: false,
@@ -161,6 +162,7 @@ describe("MenuBar mouse interaction", () => {
       en.menu.newConnection,
       en.menu.connectionManager,
       en.menu.newQuery,
+      en.menu.openPanel,
       en.menu.openFile,
       en.menu.save,
       en.menu.saveFile,
@@ -442,8 +444,9 @@ describe("MenuBar keyboard interaction", () => {
   it("type-ahead jumps to the next item starting with the typed letter (audit #87)", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.file)); // mouse-open: cursor parked
-    // File: new(0) manager(1) newQuery(2) open(3) save(4) saveAs(5) exit(6);
-    // newQuery/open/save/saveAs are disabled without a selection in this state.
+    // File: new(0) manager(1) newQuery(2) openPanel(3) open(4) save(5)
+    // saveAs(6) exit(7); newQuery/open/save/saveAs are disabled without a
+    // selection in this state.
     fireEvent.keyDown(bar, { key: "n" }); // "New connection…"
     expect(activeItemIndex(container)).toBe(0);
     fireEvent.keyDown(bar, { key: "c" }); // "Connection manager…"
@@ -457,8 +460,8 @@ describe("MenuBar keyboard interaction", () => {
     fireEvent.click(sectionButton(bar, en.menu.file));
     fireEvent.keyDown(bar, { key: "s" }); // "Save"/"Save file…" disabled → no match
     expect(activeItemIndex(container)).toBe(-1);
-    fireEvent.keyDown(bar, { key: "e" }); // "Exit" (6)
-    expect(activeItemIndex(container)).toBe(6);
+    fireEvent.keyDown(bar, { key: "e" }); // "Exit" (7)
+    expect(activeItemIndex(container)).toBe(7);
     fireEvent.keyDown(bar, { key: "n" }); // wraps past the end → "New connection…" (0)
     expect(activeItemIndex(container)).toBe(0);
   });
@@ -468,7 +471,7 @@ describe("MenuBar keyboard interaction", () => {
     fireEvent.click(sectionButton(bar, en.menu.file));
     expect(activeItemIndex(container)).toBe(-1); // parked
     fireEvent.keyDown(bar, { key: "End" }); // last runnable: Exit
-    expect(activeItemIndex(container)).toBe(6);
+    expect(activeItemIndex(container)).toBe(7);
     fireEvent.keyDown(bar, { key: "Home" }); // first runnable: New connection…
     expect(activeItemIndex(container)).toBe(0);
   });
@@ -510,17 +513,17 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     // Rendered File items (separators are .nv-menu-sep, not .nv-menu-item):
-    // new(0) manager(1) newQuery(2) open(3) save(4) saveAs(5) exit(6) —
-    // newQuery/open/save/saveAs are disabled without a selected connection /
-    // mounted editor in this test state.
+    // new(0) manager(1) newQuery(2) openPanel(3) open(4) save(5) saveAs(6)
+    // exit(7) — newQuery/open/save/saveAs are disabled without a selected
+    // connection / mounted editor in this test state.
     fireEvent.keyDown(bar, { key: "ArrowDown" }); // parked -> first runnable
     expect(activeItemIndex(container)).toBe(0);
 
     fireEvent.keyDown(bar, { key: "ArrowDown" });
     expect(activeItemIndex(container)).toBe(1);
 
-    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + 4 disabled
-    expect(activeItemIndex(container)).toBe(6);
+    fireEvent.keyDown(bar, { key: "ArrowDown" }); // steps over separator + disabled; openPanel is runnable
+    expect(activeItemIndex(container)).toBe(3);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" }); // back over them
     expect(activeItemIndex(container)).toBe(1);
@@ -530,7 +533,7 @@ describe("MenuBar keyboard interaction", () => {
 
     // Wrap: up from the first item lands on the last runnable.
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(6);
+    expect(activeItemIndex(container)).toBe(7);
   });
 
   it("ArrowUp from a parked cursor lands on the last runnable item", () => {
@@ -539,7 +542,7 @@ describe("MenuBar keyboard interaction", () => {
     expect(activeItemIndex(container)).toBe(-1);
 
     fireEvent.keyDown(bar, { key: "ArrowUp" });
-    expect(activeItemIndex(container)).toBe(6); // Exit is the last runnable
+    expect(activeItemIndex(container)).toBe(7); // Exit is the last runnable
   });
 
   it("the cursor stays put when every other item is disabled (Tools, no selection)", () => {

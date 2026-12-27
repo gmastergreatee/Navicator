@@ -34,6 +34,7 @@ import {
   typeTitle,
 } from "./layout";
 import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype, dockStore } from "./dockStore";
+import { openPanelPicker } from "../state/store";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
@@ -66,10 +67,15 @@ export interface DockRendererProps {
   collapsible?: (panelId: string) => boolean | undefined;
   /** Optional: collapse/expand toggle invoked from the panel header. */
   onCollapse?: (panelId: string) => void;
+  /** Empty-workspace recovery (all panels closed): "New query" action,
+   *  rendered only when a connection is selected (undefined = hidden). */
+  onEmptyNewQuery?: () => void;
+  /** Empty-workspace recovery: rebuild the active mode's default layout. */
+  onEmptyReset?: () => void;
 }
 
 export default function DockRenderer(props: DockRendererProps) {
-  const { layout, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse } =
+  const { layout, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse, onEmptyNewQuery, onEmptyReset } =
     props;
   return (
     <div className="nv-dock" data-layout-root={layout.root ? "docked" : "empty"}>
@@ -90,6 +96,28 @@ export default function DockRenderer(props: DockRendererProps) {
               docked={false}
             />
           ))}
+        </div>
+      )}
+      {!layout.root && layout.floating.length === 0 && (
+        /* Empty-workspace recovery: every panel closed — offer the ways back
+           (one-shot new query, the panel picker, or the mode default). */
+        <div className="nv-dock-empty-hint">
+          <p className="nv-muted">{t.dock.emptyAllClosed}</p>
+          <div className="nv-dock-empty-actions">
+            {onEmptyNewQuery && (
+              <button type="button" className="nv-btn primary" onClick={onEmptyNewQuery}>
+                {t.dock.emptyNewQuery}
+              </button>
+            )}
+            <button type="button" className="nv-btn" onClick={() => openPanelPicker()}>
+              {t.dock.emptyOpenPanel}
+            </button>
+            {onEmptyReset && (
+              <button type="button" className="nv-btn" onClick={onEmptyReset}>
+                {t.dock.emptyReset}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

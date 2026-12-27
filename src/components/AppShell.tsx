@@ -26,6 +26,7 @@ import {
   closeAbout,
   closeManager,
   closePalette,
+  closePanelPicker,
   closeSettings,
   closeImport,
   openPalette,
@@ -59,9 +60,11 @@ import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
 import AboutDialog from "./AboutDialog";
+import PanelPicker from "./PanelPicker";
 import ImportWizard from "../editor/ImportWizard";
 import DockRenderer from "../dock/DockRenderer";
 import {
+  dockActivateType,
   flushDockSession,
   initDockLayout,
   restoreDockSession,
@@ -70,7 +73,7 @@ import {
   useDockStore,
 } from "../dock/dockStore";
 import { findPanelSlot, PANEL_ID } from "../dock/layout";
-import { flushAll } from "../editor/workspace";
+import { flushAll, newTab } from "../editor/workspace";
 
 /** Caption-button cluster for the borderless titlebar (Windows/Linux
  *  convention: right-aligned, flush, full-height; close hover fills danger).
@@ -318,6 +321,16 @@ export default function AppShell() {
             panelClassName={(id) => (id === PANEL_ID.connections ? "nv-sidebar" : undefined)}
             collapsible={(id) => id === PANEL_ID.connections}
             onCollapse={() => toggleSidebarEdge()}
+            onEmptyNewQuery={
+              selected
+                ? () => {
+                    selectConnection(selected.id);
+                    newTab(selected.id);
+                    dockActivateType("queryEditor");
+                  }
+                : undefined
+            }
+            onEmptyReset={() => initDockLayout(mode.id, mode.layout)}
           />
         </main>
       </div>
@@ -331,6 +344,7 @@ export default function AppShell() {
       {state.paletteOpen && <CommandPalette onClose={closePalette} />}
       {state.settingsOpen && <SettingsPanel onClose={closeSettings} />}
       {state.aboutOpen && <AboutDialog onClose={closeAbout} />}
+      {state.panelPickerOpen && <PanelPicker onClose={closePanelPicker} />}
       {state.importOpen && selected && <ImportWizard connection={selected} onClose={closeImport} />}
     </div>
   );

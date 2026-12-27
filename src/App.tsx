@@ -12,6 +12,7 @@ import "./App.css";
 import {
   loadAll,
   closeAbout,
+  closePanelPicker,
   openManager,
   openPalette,
   openSettings,
@@ -161,16 +162,18 @@ export default function App() {
       if (e.key === "Escape") {
         // Audit #101: close ONLY the topmost overlay. Every overlay shares
         // the .nv-overlay scrim z-index, so the visual stacking order is the
-        // AppShell DOM order: Import > About > Settings > Palette > Manager.
-        // Overlays already in their exit phase are skipped — they are fading,
-        // not the visible topmost (a double-tap unwinds two levels). The
-        // requestCloseX helpers stay self-guarded; About has no exit phase.
+        // AppShell DOM order: Panel picker > Import > About > Settings >
+        // Palette > Manager. Overlays already in their exit phase are skipped
+        // — they are fading, not the visible topmost (a double-tap unwinds two
+        // levels). The requestCloseX helpers stay self-guarded; About and the
+        // panel picker have no exit phase.
         const s = store.getState();
         const importMounted =
           s.importOpen &&
           !s.importClosing &&
           s.connections.some((c) => c.id === s.selectedConnectionId);
-        if (importMounted) requestCloseImport();
+        if (s.panelPickerOpen) closePanelPicker();
+        else if (importMounted) requestCloseImport();
         else if (s.aboutOpen) closeAbout();
         else if (s.settingsOpen && !s.settingsClosing) requestCloseSettings();
         else if (s.paletteOpen && !s.paletteClosing) requestClosePalette();

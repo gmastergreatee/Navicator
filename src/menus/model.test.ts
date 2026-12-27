@@ -43,6 +43,7 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    panelPickerOpen: false,
     importOpen: false,
     managerClosing: false,
     paletteClosing: false,
@@ -68,6 +69,7 @@ function spyActions(): MenuActions {
     openSettings: vi.fn(),
     openPalette: vi.fn(),
     openAbout: vi.fn(),
+    openPanel: vi.fn(),
     checkUpdates: vi.fn(),
     toggleSidebar: vi.fn(),
     setMode: vi.fn(),
@@ -195,6 +197,7 @@ describe("File menu", () => {
       "file.manager",
       "file.newQuery",
       "file.sep1",
+      "file.openPanel",
       "file.open",
       "file.save",
       "file.saveAs",
@@ -229,6 +232,14 @@ describe("File menu", () => {
     expect(cmdOn.enabled).toBe(true);
     cmdOn.run!();
     expect(actions.newQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("Open panel… is always enabled and runs the picker (empty-workspace recovery)", () => {
+    const cmd = find(sections, "file.openPanel");
+    expect(cmd.label).toBe(en.menu.openPanel);
+    expect(cmd.enabled).not.toBe(false);
+    cmd.run!();
+    expect(actions.openPanel).toHaveBeenCalledTimes(1);
   });
 
   it("Open file is gated on a selected connection and runs openFile", () => {
@@ -642,14 +653,17 @@ describe("Window menu", () => {
     sections = buildMenu(baseState(), actions, en);
   });
 
-  it("ships minimize / maximize / close in order", () => {
+  it("ships Open panel… / minimize / maximize / close in order", () => {
     const win = sections.find((s) => s.id === "window")!;
     expect(win.commands.map((c) => c.id)).toEqual([
+      "window.openPanel",
+      "window.sep0",
       "window.minimize",
       "window.maximize",
       "window.sep1",
       "window.close",
     ]);
+    expect(find(sections, "window.openPanel").label).toBe(en.menu.openPanel);
     expect(find(sections, "window.minimize").label).toBe(en.menu.minimize);
     // Neutral default label; the MenuBar rewrites it from live window state.
     expect(find(sections, "window.maximize").label).toBe(en.menu.maximize);
@@ -660,6 +674,8 @@ describe("Window menu", () => {
     for (const id of ["window.minimize", "window.maximize", "window.close"]) {
       expect(find(sections, id).checked).toBeUndefined();
     }
+    find(sections, "window.openPanel").run!();
+    expect(actions.openPanel).toHaveBeenCalledTimes(1);
     find(sections, "window.minimize").run!();
     find(sections, "window.maximize").run!();
     find(sections, "window.close").run!();

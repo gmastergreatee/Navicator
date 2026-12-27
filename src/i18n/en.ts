@@ -150,6 +150,7 @@ export const en = {
     snippets: "Open snippets",
     queryLog: "Open query log",
     newQuery: "New query",
+    openPanel: "Open panel…",
     openFile: "Open file…",
     saveFile: "Save file…",
     switchMode: "Switch mode",
@@ -282,6 +283,15 @@ export const en = {
     type: "Window type",
     mirror: "Split into mirror",
     resizeSplit: "Resize split panel",
+    // Empty-workspace recovery (all panels closed): the hint offers the three
+    // ways back — one panel, the picker for any panel, or the default layout.
+    emptyAllClosed: "All panels are closed.",
+    emptyNewQuery: "New query",
+    emptyOpenPanel: "Open panel…",
+    emptyReset: "Reset default layout",
+    pickerTitle: "Open panel",
+    pickerHint: "Pick a panel to add it to the workspace — then drag tabs to arrange them.",
+    pickerClose: "Close",
   },
   diagram: {
     database: "Database",
@@ -549,6 +559,9 @@ export const en = {
     newConnection: "New connection…",
     // Audit #43: File > New query (SSMS parity; palette keeps its own key).
     newQuery: "New query",
+    // Custom-layout recovery: File/Window > Open panel… (re-creates closed
+    // panels; palette + dock empty-state share the same key).
+    openPanel: "Open panel…",
     connectionManager: "Connection manager…",
     openFile: "Open file…",
     // Audit #80: File > Save (SSMS parity — saves the active tab; the

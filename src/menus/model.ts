@@ -67,6 +67,8 @@ export interface MenuActions {
   openSettings: () => void;
   openPalette: () => void;
   openAbout: () => void;
+  /** Window > Open panel… — panel picker for rebuilding an empty workspace. */
+  openPanel: () => void;
   checkUpdates: () => void;
   toggleSidebar: () => void;
   setMode: (id: string) => void;
@@ -143,6 +145,9 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           run: actions.newQuery,
         },
         { id: "file.sep1", role: "separator" },
+        // Audit: every built-in panel the user closed is recoverable from here
+        // (SSMS/Navicat parity) — the picker re-creates it on screen.
+        { id: "file.openPanel", label: t.menu.openPanel, run: actions.openPanel },
         // SSMS parity: File > Open / Save file (.sql round-trip). Open needs a
         // selected connection (the tab belongs to it); Save file needs a
         // mounted editor tab.
@@ -307,6 +312,11 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
       id: "window",
       label: t.menu.window,
       commands: [
+        // Audit: the dock-recovery entry point — opens the panel picker so any
+        // built-in panel the user closed (including after closing ALL panels)
+        // can be re-added to rebuild a custom layout from scratch.
+        { id: "window.openPanel", label: t.menu.openPanel, run: actions.openPanel },
+        { id: "window.sep0", role: "separator" },
         { id: "window.minimize", label: t.menu.minimize, run: actions.minimize },
         // Label flips Maximize <-> Restore; the MenuBar rewrites it from the
         // live window state (async — the model keeps a neutral default).

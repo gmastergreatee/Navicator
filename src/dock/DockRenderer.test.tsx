@@ -70,7 +70,16 @@ const renderPanel = () => <div className="probe">content</div>;
 /** Harness: the renderer subscribes to the dock store exactly like AppShell —
  *  the test seeds dockStore, the component observes it. */
 type Hooks = Partial<
-  Pick<DockRendererProps, "getLegacyId" | "isCollapsed" | "panelClassName" | "collapsible" | "onCollapse">
+  Pick<
+    DockRendererProps,
+    | "getLegacyId"
+    | "isCollapsed"
+    | "panelClassName"
+    | "collapsible"
+    | "onCollapse"
+    | "onEmptyNewQuery"
+    | "onEmptyReset"
+  >
 >;
 
 function Harness(hooks: Hooks) {
@@ -201,6 +210,64 @@ describe("DockRenderer structure", () => {
       "empty",
     );
     expect(view.container.querySelectorAll(".nv-panel")).toHaveLength(0);
+  });
+});
+
+describe("DockRenderer empty-workspace recovery hint", () => {
+  /** Fully empty layout: the dead-end state the recovery hint must cover. */
+  function emptyHooks(): Hooks {
+    return { onEmptyNewQuery: vi.fn(), onEmptyReset: vi.fn() };
+  }
+
+  it("renders the hint with all three recovery actions on an empty dock", () => {
+    dockStore.setLayout(emptyLayout(), false);
+    const view = renderDock(emptyLayout(), emptyHooks());
+    const hint = view.container.querySelector(".nv-dock-empty-hint");
+    expect(hint).not.toBeNull();
+    expect(hint!.textContent).toContain(t.dock.emptyAllClosed);
+
+    const buttons = Array.from(hint!.querySelectorAll("button"));
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      t.dock.emptyNewQuery,
+      t.dock.emptyOpenPanel,
+      t.dock.emptyReset,
+    ]);
+  });
+
+  it("New query and Reset invoke their handlers; Open panel opens the picker", () => {
+    dockStore.setLayout(emptyLayout(), false);
+    const hooks = emptyHooks();
+    const view = renderDock(emptyLayout(), hooks);
+    const buttons = Array.from(
+      view.container.querySelectorAll(".nv-dock-empty-actions button"),
+    ) as HTMLButtonElement[];
+
+    fireEvent.click(buttons[0]!);
+    expect(hooks.onEmptyNewQuery).toHaveBeenCalledTimes(1);
+    fireEvent.click(buttons[2]!);
+    expect(hooks.onEmptyReset).toHaveBeenCalledTimes(1);
+    fireEvent.click(buttons[1]!);
+    expect(store.getState().panelPickerOpen).toBe(true);
+  });
+
+  it("hides New query when no connection is selected (handler omitted)", () => {
+    dockStore.setLayout(emptyLayout(), false);
+    const view = renderDock(emptyLayout(), { onEmptyReset: vi.fn() });
+    const labels = Array.from(
+      view.container.querySelectorAll(".nv-dock-empty-actions button"),
+    ).map((b) => b.textContent);
+    expect(labels).toEqual([t.dock.emptyOpenPanel, t.dock.emptyReset]);
+  });
+
+  it("no hint while any panel is docked or floating", () => {
+    dockStore.setLayout(
+      { root: group("g1", ["a"]), floating: [], panels: { a: panel("a") } },
+      false,
+    );
+    expect(renderDock().container.querySelector(".nv-dock-empty-hint")).toBeNull();
+
+    dockStore.setLayout({ root: null, floating: ["a"], panels: { a: panel("a") } }, false);
+    expect(renderDock().container.querySelector(".nv-dock-empty-hint")).toBeNull();
   });
 });
 
