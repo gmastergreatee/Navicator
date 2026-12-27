@@ -355,6 +355,23 @@ describe("MenuBar mouse interaction", () => {
       fireEvent.keyDown(bar, { key: "Alt" });
       expect(document.activeElement).toBe(sectionButton(bar, en.menu.file));
     });
+
+    // Audit #157: the window listener's deps omit openSection and
+    // sectionForAltLetter — both only read `sections` (plus stable setters),
+    // which the listed dep covers transitively. Pin that the mapping stays
+    // live across a sections rebuild (editorActive dep).
+    it("Alt+letter still maps after a sections rebuild", () => {
+      const { bar } = renderBar();
+      act(() => {
+        setActiveEditor({} as editor.IStandaloneCodeEditor, "c1", "t1"); // editorActive dep → rebuild
+      });
+      try {
+        fireEvent.keyDown(document.body, { key: "t", altKey: true });
+        expect(sectionButton(bar, en.menu.tools).getAttribute("aria-expanded")).toBe("true");
+      } finally {
+        resetActiveEditor();
+      }
+    });
   });
 
   it("New query is disabled without a selection and clicking does nothing", () => {

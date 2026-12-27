@@ -363,6 +363,11 @@ export default function MenuBar() {
     }
     window.addEventListener("keydown", onGlobalKey, true);
     return () => window.removeEventListener("keydown", onGlobalKey, true);
+    // Audit #157: openSection and sectionForAltLetter are plain functions
+    // that read `sections` (plus stable setters) — the listed dep covers
+    // them transitively: every sections rebuild re-subscribes with the fresh
+    // closures, so no stale state can survive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sections]);
 
   function onBarKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
