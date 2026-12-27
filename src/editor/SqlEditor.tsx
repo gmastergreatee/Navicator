@@ -75,15 +75,21 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   const [attempt, setAttempt] = useState(0);
 
   // Latest-callback refs: the editor is created once and must not be
-  // recreated when the parent re-renders with new closures.
+  // recreated when the parent re-renders with new closures. Audit #167: these
+  // are latest-value mirrors updated synchronously during render so the async
+  // create/import always calls the newest closure — justified refs disables.
   const onChangeRef = useRef(onChange);
+  // eslint-disable-next-line react-hooks/refs
   onChangeRef.current = onChange;
   const onReadyRef = useRef(onReady);
+  // eslint-disable-next-line react-hooks/refs
   onReadyRef.current = onReady;
   const darkRef = useRef(dark);
+  // eslint-disable-next-line react-hooks/refs
   darkRef.current = dark;
   // Prop value can change between render and the async import resolving.
   const valueRef = useRef(value);
+  // eslint-disable-next-line react-hooks/refs
   valueRef.current = value;
 
   /** Re-define + re-activate the theme from live :root variables. */
@@ -101,6 +107,11 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   useEffect(() => {
     let cancelled = false;
     let observer: MutationObserver | null = null;
+    // Audit #167: the create effect is keyed on the retry nonce — the loading
+    // flag must be set before the async import so the UI shows the loading
+    // state during the fetch (rule text blesses the async pattern; every
+    // other setState runs in the async continuation below).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoadState("loading");
 
     void (async () => {
