@@ -361,6 +361,16 @@ describe("listbox semantics (audit #72)", () => {
     expect(opt1.getAttribute("aria-selected")).toBe("true");
   });
 
+  // Audit #158: the cursor reset moved from a [query] effect into onChange.
+  it("typing resets the cursor to the first option", () => {
+    const view = mount();
+    const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe("nv-palette-opt-1");
+    fireEvent.change(input, { target: { value: "e" } });
+    expect(input.getAttribute("aria-activedescendant")).toBe("nv-palette-opt-0");
+  });
+
   it("an empty result set publishes no activedescendant", () => {
     const view = mount();
     const input = view.container.querySelector<HTMLInputElement>(".nv-palette-input input")!;

@@ -274,9 +274,9 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
     return scored.map((x) => x.item);
   }, [items, query, recentItems]);
 
-  useEffect(() => {
-    setActive(0);
-  }, [query]);
+  // Audit #158: the cursor reset moved from a [query] effect into the
+  // input's onChange (batched in the event — no cascading render). query is
+  // only ever set there, so the two are equivalent.
 
   // Keep the active row scrolled into view.
   useEffect(() => {
@@ -335,7 +335,10 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.currentTarget.value)}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
+              setActive(0); // audit #158: reset the cursor with the query
+            }}
             onKeyDown={onKeyDown}
             placeholder={t.palette.placeholder}
             // Audit #72: the listbox pattern — the input publishes the active
