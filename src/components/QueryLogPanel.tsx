@@ -119,6 +119,11 @@ export default function QueryLogPanel() {
   }, [category, search]);
 
   useEffect(() => {
+    // Audit #162: async IPC refresh — every setState runs in an await
+    // continuation (guarded by mounted.current); the effect is a legitimate
+    // external-system sync keyed on the user's submit/refresh tick. The rule
+    // flags the async call site conservatively.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [queryTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
