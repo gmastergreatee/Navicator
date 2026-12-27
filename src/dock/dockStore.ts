@@ -22,6 +22,7 @@ import {
   defaultLayout,
   deserializeLayout,
   dockFloating,
+  dockToEmptyRoot,
   dropOn,
   ensurePanel,
   findNodeById,
@@ -178,13 +179,16 @@ export function dockDock(panelId: string, targetId: string, zone: DockZone): voi
   dockStore.setLayout(dockFloating(dockStore.getState().layout, panelId, targetId, zone));
 }
 
-/** Dock a floating panel back into the first group found in the tree —
- *  dropOn targets a PANEL, so the target is that group's first panel. */
+/** Dock a floating panel back into the tree: the first docked group when one
+ *  exists (dockFloating merges it as a tab), otherwise a fresh root group
+ *  (dockToEmptyRoot) — a floating panel with an empty dock tree would
+ *  otherwise dead-end with no way back on screen. */
 export function dockBack(panelId: string): void {
   const layout = dockStore.getState().layout;
   const target = firstPanelId(layout.root);
-  if (!target) return;
-  dockStore.setLayout(dockFloating(layout, panelId, target, "center"));
+  dockStore.setLayout(
+    target ? dockFloating(layout, panelId, target, "center") : dockToEmptyRoot(layout, panelId),
+  );
 }
 
 export function dockRetype(panelId: string, type: string, title?: string): void {

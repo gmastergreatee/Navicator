@@ -252,15 +252,15 @@ describe("DockRenderer chrome actions", () => {
     expect(root && root.kind === "group" && root.panels).toContain("b");
   });
 
-  it("dock-back is a no-op when nothing is docked (root is null)", () => {
+  it("dock-back re-attaches the panel when nothing is docked (dead-end fix)", () => {
     const layout: DockLayout = { root: null, floating: ["b"], panels: { b: panel("b") } };
     dockStore.setLayout(layout, false);
     const view = renderDock();
 
     fireEvent.click(view.container.querySelector(".nv-dock-floating .nv-panel-float")!);
     const after = dockStore.getState().layout;
-    expect(after.floating).toEqual(["b"]);
-    expect(after.root).toBeNull();
+    expect(after.floating).toEqual([]);
+    expect(after.root).toMatchObject({ kind: "group", panels: ["b"] });
   });
 
   it("dock-back targets the clicked panel among several floating ones", () => {

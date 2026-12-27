@@ -191,6 +191,29 @@ describe("dock actions", () => {
     expect(currentLayout().floating).not.toContain(PANEL_ID.tree);
   });
 
+  it("dockBack re-attaches a floating panel when the dock tree is empty (dead-end fix)", () => {
+    dockFloat(PANEL_ID.connections);
+    dockFloat(PANEL_ID.tree);
+    dockFloat(PANEL_ID.queryEditor);
+    expect(currentLayout().root).toBeNull();
+    dockBack(PANEL_ID.tree);
+    const layout = currentLayout();
+    expect(layout.floating).not.toContain(PANEL_ID.tree);
+    expect(layout.root).toMatchObject({ kind: "group", panels: [PANEL_ID.tree] });
+    expect(layout.panels[PANEL_ID.tree]).toBeDefined();
+  });
+
+  it("a second dockBack merges into the group the first one created", () => {
+    dockFloat(PANEL_ID.connections);
+    dockFloat(PANEL_ID.tree);
+    dockFloat(PANEL_ID.queryEditor);
+    dockBack(PANEL_ID.tree);
+    dockBack(PANEL_ID.queryEditor);
+    const layout = currentLayout();
+    expect(layout.root).toMatchObject({ kind: "group", panels: [PANEL_ID.tree, PANEL_ID.queryEditor] });
+    expect(layout.floating).toEqual([PANEL_ID.connections]);
+  });
+
   it("M8: dockEnsure registers an opt-in panel and activates it", () => {
     dockEnsure("main:history", "history", "Query History");
     expect(dockStore.getState().dirty).toBe(true);

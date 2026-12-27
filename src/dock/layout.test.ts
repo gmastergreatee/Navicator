@@ -18,6 +18,7 @@ import {
   defaultLayout,
   deserializeLayout,
   dockFloating,
+  dockToEmptyRoot,
   dropOn,
   emptyLayout,
   ensurePanel,
@@ -269,6 +270,36 @@ describe("dropOn", () => {
     expect(() => dockFloating(normalLayout(), "main:queryEditor", "main:tree", "center")).toThrow(
       DockError,
     );
+  });
+});
+
+describe("dockToEmptyRoot (dockBack dead-end fix)", () => {
+  it("re-attaches a floating panel as the root when the tree is empty", () => {
+    // The real dead-end: float every panel, then dock one back — dockFloating
+    // has no target, so the engine re-attaches it as the fresh root group.
+    let layout = normalLayout();
+    for (const id of [PANEL_ID.connections, PANEL_ID.tree, PANEL_ID.queryEditor]) {
+      layout = floatPanel(layout, id);
+    }
+    expect(layout.root).toBeNull();
+    expect(layout.floating).toHaveLength(3);
+    const next = dockToEmptyRoot(layout, PANEL_ID.tree);
+    expect(next.root).toMatchObject({ kind: "group", panels: [PANEL_ID.tree] });
+    expect(next.floating).toEqual([PANEL_ID.connections, PANEL_ID.queryEditor]);
+    expect(next.panels[PANEL_ID.tree]).toBeDefined();
+    expectValid(next);
+  });
+
+  it("is a no-op (same reference) when the tree is non-empty", () => {
+    const layout = floatPanel(normalLayout(), PANEL_ID.queryEditor);
+    expect(dockToEmptyRoot(layout, PANEL_ID.queryEditor)).toBe(layout);
+    expect(layout.root).not.toBeNull();
+  });
+
+  it("throws for docked and unknown panels", () => {
+    const layout = normalLayout();
+    expect(() => dockToEmptyRoot(layout, PANEL_ID.tree)).toThrow(DockError); // docked
+    expect(() => dockToEmptyRoot(layout, "ghost")).toThrow(DockError); // unknown
   });
 });
 

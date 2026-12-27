@@ -600,6 +600,25 @@ export function dockFloating(
   return dropOn(layout, panelId, targetId, zone);
 }
 
+/** Re-dock a floating panel into an EMPTY dock tree: the panel becomes the
+ *  new root group (dead-end fix — dockFloating needs a docked target, so with
+ *  every panel closed there was no way to bring a floating panel back).
+ *  Non-empty tree: no-op, same layout reference (the caller merges into the
+ *  first group via dockFloating instead). Throws DockError when the panel is
+ *  unknown or not floating. */
+export function dockToEmptyRoot(layout: DockLayout, panelId: string): DockLayout {
+  requirePanel(layout, panelId);
+  if (!layout.floating.includes(panelId)) {
+    throw new DockError(`panel ${panelId} is not floating`);
+  }
+  if (layout.root) return layout;
+  return {
+    root: group(`g:${panelId}`, [panelId]),
+    floating: layout.floating.filter((id) => id !== panelId),
+    panels: layout.panels,
+  };
+}
+
 /** Convert a panel's window type in place (Blender converter, task 3).
  *  Title follows the type unless overridden. */
 export function retypePanel(
