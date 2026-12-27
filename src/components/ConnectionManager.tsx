@@ -8,7 +8,7 @@
  * (unsaved config), Save, and Delete-with-confirm.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   CONFIG_SCHEMA_VERSION,
   type ConnectTest,
@@ -204,14 +204,21 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   // I-5: when set, Save runs the connection test first and aborts on failure.
   const [testOnSave, setTestOnSave] = useState(false);
 
-  useEffect(() => {
+  // Audit #159: the retarget reset moved from a [initial] effect to the
+  // render-time "adjust state while rendering" pattern — React re-renders
+  // immediately with the fresh values instead of painting the old form and
+  // cascading an effect render after commit. Identity compare on the memo:
+  // a re-target produces a new object; a stable memo never resets.
+  const [appliedInitial, setAppliedInitial] = useState(initial);
+  if (appliedInitial !== initial) {
+    setAppliedInitial(initial);
     setForm(initial);
     setErrors([]);
     setTestResult(null);
     setConfirmDelete(false);
     setTestOnSave(false);
     setDuplicating(false);
-  }, [initial]);
+  }
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));

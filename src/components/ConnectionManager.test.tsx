@@ -344,6 +344,21 @@ describe("test-on-save (I-5)", () => {
     });
     expect(nameInput().value).toBe("SecondDb");
   });
+
+  // Audit #159: the retarget reset runs during render now — every derived
+  // flag (test-on-save checkbox included) must clear on a re-target between
+  // two REAL connections (memo genuinely re-runs, identity compare fires).
+  it("re-targeting between real connections clears derived flags", () => {
+    const CONN2 = { ...CONN, id: "c2", name: "SecondDb" } as unknown as ConnectionSummary;
+    setup({ connections: [CONN, CONN2], engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    checkTestOnSave(view);
+    expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(true);
+    act(() => {
+      store.set({ editingId: "c1" });
+    });
+    expect(view.container.querySelector<HTMLInputElement>(".nv-test-save input")!.checked).toBe(false);
+  });
 });
 
 describe("integer-only port/timeout (GUI fix #18)", () => {
