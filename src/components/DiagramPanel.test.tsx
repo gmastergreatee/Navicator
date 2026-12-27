@@ -21,6 +21,7 @@
  */
 
 import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DiagramPanel, {
   buildFlow,
@@ -512,6 +513,33 @@ describe("DiagramPanel", () => {
     expect(screen.getByText("dbo.orders")).toBeTruthy();
     fireEvent.click(screen.getByLabelText(t.diagram.focusClear));
     await waitFor(() => expect(screen.getByText("ghost")).toBeTruthy());
+  });
+
+  // Audit #160: the highlight/hover reset on graph/focus changes moved to the
+  // render-time pattern. Pinned: an edge-click highlight is cleared when the
+  // focus changes, and the narrowed graph is applied in the same render.
+  it("focus change clears the edge highlight (audit #160)", async () => {
+    render(<DiagramPanel connId="c1" defaultDatabase="TestDb" />);
+    await screen.findByText("customers");
+    const last = [...flowProps].reverse().find((p) => typeof p.onEdgeClick === "function");
+    expect(last).toBeTruthy();
+    act(() => {
+      (last!.onEdgeClick as (e: unknown, edge: { id: string }) => void)(
+        new MouseEvent("click"),
+        fk,
+      );
+    });
+    const customersCard = screen.getByText("customers").closest(".nv-diagram-card");
+    const ordersCard = screen.getByText("orders").closest(".nv-diagram-card");
+    expect(customersCard?.className).toContain("is-highlighted");
+    expect(ordersCard?.className).toContain("is-highlighted");
+    // Sorted cards are [customers, orders] — orders' focus button is index 1.
+    fireEvent.click(screen.getAllByLabelText(t.diagram.focusOn)[1] as HTMLElement);
+    await waitFor(() =>
+      expect(
+        screen.getByText("customers").closest(".nv-diagram-card")?.className,
+      ).not.toContain("is-highlighted"),
+    );
   });
 
   it("the hops selector widens the focus neighborhood (M6 Stage D)", async () => {

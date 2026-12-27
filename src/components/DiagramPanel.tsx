@@ -402,22 +402,44 @@ export default function DiagramPanel({ connId, defaultDatabase }: DiagramPanelPr
     [connId, setNodes, setEdges],
   );
 
+  // Audit #160: both effects synchronize with the external IPC layer — the
+  // rule's own text blesses "subscribe for updates from some external system,
+  // calling setState in a callback function when external state changes";
+  // every setState in loadDbs/loadGraph runs in an async continuation (the
+  // loading flag is set synchronously by design: this effect is the only
+  // trigger for db changes that originate programmatically from loadDbs).
+  // The rule flags the async call site conservatively.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadDbs();
   }, [loadDbs]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadGraph(db);
   }, [db, loadGraph]);
 
   // Re-apply on graph/focus changes: focus mode narrows to the N-hop
   // neighborhood; clearing restores the full graph. Positions survive.
-  useEffect(() => {
-    if (graph === null) return;
+  // Audit #160: moved from an effect to the render-time "adjust state while
+  // rendering" pattern (previous-value compare on graph+focus, #159 style) —
+  // the highlight/hover reset and the graph application happen in the same
+  // render that observes the change, with no cascading render. graph === null
+  // keeps the current highlight state (error path), like the old effect's
+  // early return.
+  const [applied, setApplied] = useState<{
+    g: api.DiagramGraph | null;
+    f: { id: string; hops: number } | null;
+  }>({ g: null, f: null });
+  if (graph !== null && (applied.g !== graph || applied.f !== focus)) {
+    setApplied({ g: graph, f: focus });
     setHlEdges(new Set());
     setHoverNodeId(null);
+    // posRef is the authoritative position map — applyGraph reads it during
+    // render by design; the compiler cannot express a previous-props compare.
+    // eslint-disable-next-line react-hooks/refs
     applyGraph(focus === null ? graph : focusSubgraph(graph, focus.id, focus.hops));
-  }, [graph, focus, applyGraph]);
+  }
 
   // Search dim + edge highlight are render-time data flags — never stored.
   const displayNodes = useMemo(() => {
