@@ -235,6 +235,27 @@ describe("AppShell sidebar collapse", () => {
     const view = render(<AppShell />);
     expect(view.container.querySelector(".nv-sidebar")).not.toBeNull();
   });
+
+  // Audit #155: the dock-rebuild effect keys on the MODE ID only. Custom
+  // mode layouts re-materialize with fresh identity on every allModes()
+  // call, but a same-id payload edit must NOT rebuild the dock.
+  it("a same-id custom layout payload edit does not rebuild the dock", () => {
+    resetStore({
+      customs: [customMode("cx", { layout: { sidebar: false } })],
+      settings: withMode("cx"),
+    });
+    const view = render(<AppShell />);
+    expect(view.container.querySelector(".nv-sidebar")).toBeNull();
+    act(() => {
+      // Same id, new payload (advanced defaults show the sidebar).
+      store.set({ customs: [customMode("cx", { layout: {} })] });
+    });
+    expect(view.container.querySelector(".nv-sidebar")).toBeNull(); // no rebuild
+    act(() => {
+      store.set({ settings: withMode("normal") });
+    });
+    expect(view.container.querySelector(".nv-sidebar")).not.toBeNull(); // id switch rebuilds
+  });
 });
 
 describe("AppShell Stage F: session restore beats mode default", () => {

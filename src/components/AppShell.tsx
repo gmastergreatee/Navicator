@@ -170,7 +170,14 @@ export default function AppShell() {
     const restored = first && restoreDockSession();
     if (!restored) initDockLayout(modeId, mode.layout);
     syncEdge(selectSidebarCollapsed(store.getState()));
-  }, [modeId]); // mode.layout is stable per mode id; modeId is the reactive input.
+    // Audit #155: mode.layout is the CONTENT of the mode keyed by modeId —
+    // built-in layouts are module constants; custom layouts re-materialize
+    // with fresh identity on every allModes() call, so listing them would
+    // re-run this effect on every render (harmless: the bootedFor guard
+    // no-ops same-mode re-runs, but noise). modeId is the reactive input;
+    // a same-id payload edit must NOT rebuild the dock.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modeId]);
 
   // Exit safety net (audit #10): the Tauri close path defers CloseRequested
   // until this handler flushes the dock session AND the editor tab autosaves,
