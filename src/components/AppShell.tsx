@@ -154,15 +154,18 @@ export default function AppShell() {
   // the mode default build. Every later mode switch rebuilds (saved
   // arrangements included, via initDockLayout). The effect flushes inside the
   // render's act() boundary, so observers see the final layout synchronously.
+  // `bootedFor` remembers WHICH mode the boot ran for: a StrictMode re-run
+  // (same modeId, ref preserved across the simulated remount) must be a
+  // no-op — otherwise the second run takes the switch branch and rebuilds the
+  // mode default over the restored session (the clobber bug).
   const modeId = mode.id;
-  const booted = useRef(false);
+  const bootedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!booted.current) {
-      booted.current = true;
-      if (!restoreDockSession()) initDockLayout(modeId, mode.layout);
-    } else {
-      initDockLayout(modeId, mode.layout);
-    }
+    if (bootedFor.current === modeId) return;
+    const first = bootedFor.current === null;
+    bootedFor.current = modeId;
+    const restored = first && restoreDockSession();
+    if (!restored) initDockLayout(modeId, mode.layout);
     syncEdge(selectSidebarCollapsed(store.getState()));
   }, [modeId]); // mode.layout is stable per mode id; modeId is the reactive input.
 

@@ -253,6 +253,43 @@ describe("AppShell Stage F: session restore beats mode default", () => {
     expect(view.container.querySelector('[data-panel-id="main:inspector"]')).toBeNull();
   });
 
+  it("StrictMode double-mount does not clobber the restored session", () => {
+    // React StrictMode re-runs effects on mount (dev). The boot must survive
+    // the re-run: the session stays restored, NOT rebuilt from the mode.
+    resetStore({
+      settings: withMode("minimal", { dockSession: serializeLayout(defaultLayout("advanced")) }),
+    });
+    const view = render(
+      <StrictMode>
+        <AppShell />
+      </StrictMode>,
+    );
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).not.toBeNull();
+  });
+
+  it("StrictMode double-mount with no session builds the mode default once", () => {
+    resetStore({ settings: withMode("minimal") });
+    const view = render(
+      <StrictMode>
+        <AppShell />
+      </StrictMode>,
+    );
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).toBeNull();
+  });
+
+  it("StrictMode boot then a mode switch still rebuilds the new arrangement", () => {
+    resetStore({ settings: withMode("minimal") });
+    const view = render(
+      <StrictMode>
+        <AppShell />
+      </StrictMode>,
+    );
+    act(() => {
+      store.set({ settings: withMode("advanced") });
+    });
+    expect(view.container.querySelector('[data-panel-id="main:inspector"]')).not.toBeNull();
+  });
+
   it("with no session, advanced mode builds its default (inspector present)", () => {
     resetStore({ settings: withMode("advanced") });
     const view = render(<AppShell />);
