@@ -63,6 +63,10 @@ export default function SnippetsPanel() {
   }, []);
 
   useEffect(() => {
+    // Audit #163: async IPC load — every setState runs in an await
+    // continuation (guarded by mounted.current); a legitimate mount-time
+    // sync with the external store. The rule flags the call conservatively.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
 
