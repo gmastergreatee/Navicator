@@ -9,7 +9,8 @@
  *   trimmed term; changing the category filter re-queries immediately.
  * - The connection filter is client-side: it narrows the rendered rows without
  *   re-querying (the wire command has no connection filter).
- * - Re-run creates a NEW editor tab on the entry's connection with the SQL.
+ * - Re-run creates a NEW editor tab on the entry's connection with the SQL,
+ *   selects that connection and surfaces the editor panel (fix #168).
  * - Copy hands the statement text to the clipboard helper.
  * - Snapshot disclosure renders the column headers and rows (null → NULL) and
  *   the "first N shown" note when truncated.
@@ -53,12 +54,17 @@ vi.mock("../theme/engine", () => ({
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
 }));
 
+// Fix #168: rerun must surface the editor panel — spy on the dock action.
+const { mockActivateType } = vi.hoisted(() => ({ mockActivateType: vi.fn(() => true) }));
+vi.mock("../dock/dockStore", () => ({ dockActivateType: mockActivateType }));
+
 const copyTextMock = vi.mocked(copyText);
 
 function resetStore(patch: Partial<AppState> = {}): void {
   invokeMock.mockReset();
   invokeMock.mockResolvedValue([]);
   copyTextMock.mockClear();
+  mockActivateType.mockClear();
   store.set({
     loaded: true,
     loadError: null,
@@ -285,6 +291,7 @@ describe("QueryLogPanel", () => {
   });
 
   it("re-run opens a new editor tab on the entry's connection with the SQL", async () => {
+    resetStore({ connections: [makeConnection("c1", "Local")] });
     invokeMock.mockResolvedValue([
       makeEntry(9, { sql: "UPDATE FeeInvoice SET x = 1", category: "grid" }),
     ]);
@@ -298,6 +305,26 @@ describe("QueryLogPanel", () => {
     expect(tabs[0].connectionId).toBe("c1");
     expect(isGridTab(tabs[0])).toBe(false);
     if (!isGridTab(tabs[0])) expect(tabs[0].sqlText).toBe("UPDATE FeeInvoice SET x = 1");
+    // Fix #168: the entry's connection is selected (tree node cleared) and
+    // the editor panel is surfaced — the tab is visible, not orphaned.
+    expect(store.getState().selectedConnectionId).toBe("c1");
+    expect(store.getState().selectedNode).toBeNull();
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
+  });
+
+  // Fix #168 adversarial: an entry whose connection was deleted must not
+  // hijack the selection — its tab still exists on the dangling id.
+  it("re-run of a dangling entry keeps the selection but still creates the tab", async () => {
+    resetStore(); // no connections at all
+    invokeMock.mockResolvedValue([makeEntry(9, { sql: "SELECT dangling", category: "grid" })]);
+    render(<QueryLogPanel />);
+    const rerun = await screen.findByLabelText(t.history.rerun);
+
+    fireEvent.click(rerun);
+
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1);
+    expect(store.getState().selectedConnectionId).toBeNull();
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
   });
 
   it("copy hands the statement text to the clipboard helper and flashes Copied (audit #132)", async () => {

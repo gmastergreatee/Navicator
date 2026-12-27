@@ -10,7 +10,8 @@
  *
  * Per-row actions:
  * - re-run → a NEW unsaved editor tab on that record's connection with the
- *   SQL loaded (workspace.newTab + setText); the user presses Run themselves.
+ *   SQL loaded (workspace.newTab + setText); the connection is selected and
+ *   the editor panel surfaced (fix #168 — the user presses Run themselves).
  * - copy → SQL to the clipboard (same helper as the tree's copy actions).
  * - delete → removes the row; list stays consistent without a refetch.
  * - clear all → two-step inline confirm (no browser dialog inside Tauri).
@@ -28,7 +29,8 @@ import type { HistoryRecord } from "../api";
 import { copyText } from "../util/clipboard";
 import { fmtTimestamp } from "../util/time";
 import { newTab, setText } from "../editor/workspace";
-import { useApp } from "../state/store";
+import { dockActivateType } from "../dock/dockStore";
+import { selectConnection, useApp } from "../state/store";
 
 function errText(e: unknown): string {
   if (typeof e === "string") return e;
@@ -145,11 +147,24 @@ export default function HistoryPanel() {
     }
   }, []);
 
-  /** Load the recorded SQL into a fresh editor tab on its connection. */
-  const onRerun = useCallback((rec: HistoryRecord) => {
-    const tab = newTab(rec.connection_id);
-    setText(tab.id, rec.sql);
-  }, []);
+  /** Load the recorded SQL into a fresh editor tab on its connection.
+   *  Fix #168: surface the tab exactly like the palette/menu/tab-strip entry
+   *  points — select the record's connection (which also clears a tree node
+   *  that would cover the tab strip) and re-create/activate the editor panel,
+   *  so a rerun from this panel never opens into a workspace that renders it
+   *  nowhere. A record whose connection was deleted keeps the current
+   *  selection; its tab still exists on the dangling id. */
+  const onRerun = useCallback(
+    (rec: HistoryRecord) => {
+      if (state.connections.some((c) => c.id === rec.connection_id)) {
+        selectConnection(rec.connection_id);
+      }
+      const tab = newTab(rec.connection_id);
+      setText(tab.id, rec.sql);
+      dockActivateType("queryEditor");
+    },
+    [state.connections],
+  );
 
   return (
     <div className="nv-history">

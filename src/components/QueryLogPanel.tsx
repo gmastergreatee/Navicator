@@ -11,7 +11,8 @@
  *
  * Per-row actions:
  * - re-run → a NEW unsaved editor tab on that entry's connection with the
- *   statement loaded (same flow as the history panel's re-run);
+ *   statement loaded (same flow as the history panel's re-run: select the
+ *   connection, surface the editor panel — fix #168);
  * - copy → statement text to the clipboard;
  * - clear all → two-step inline confirm (no browser dialog inside Tauri).
  *
@@ -34,7 +35,8 @@ import { copyText } from "../util/clipboard";
 import { rowToCsv } from "../util/rowCopy";
 import { fmtTimestamp } from "../util/time";
 import { newTab, setText } from "../editor/workspace";
-import { useApp } from "../state/store";
+import { dockActivateType } from "../dock/dockStore";
+import { selectConnection, useApp } from "../state/store";
 
 function errText(e: unknown): string {
   if (typeof e === "string") return e;
@@ -140,11 +142,22 @@ export default function QueryLogPanel() {
     }
   }, []);
 
-  /** Load the statement into a fresh editor tab on its connection. */
-  const onRerun = useCallback((entry: QueryLogEntry) => {
-    const tab = newTab(entry.connection_id);
-    setText(tab.id, entry.sql);
-  }, []);
+  /** Load the statement into a fresh editor tab on its connection.
+   *  Fix #168: select the entry's connection and surface the editor panel —
+   *  identical to the history panel's rerun and the palette/menu entry
+   *  points, so the tab is never opened into a workspace that renders it
+   *  nowhere. A deleted connection keeps the current selection. */
+  const onRerun = useCallback(
+    (entry: QueryLogEntry) => {
+      if (state.connections.some((c) => c.id === entry.connection_id)) {
+        selectConnection(entry.connection_id);
+      }
+      const tab = newTab(entry.connection_id);
+      setText(tab.id, entry.sql);
+      dockActivateType("queryEditor");
+    },
+    [state.connections],
+  );
 
   /** Fix #29: save the visible rows as CSV via the native Save dialog. */
   const onExport = useCallback(async () => {

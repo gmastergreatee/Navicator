@@ -6,7 +6,8 @@
  *   renders rows: SQL, database · duration · row count · status.
  * - Typing in the search box does NOT hit SQLite; Enter re-queries with the
  *   trimmed term; changing the connection filter re-queries immediately.
- * - Re-run creates a NEW editor tab on the record's connection with the SQL.
+ * - Re-run creates a NEW editor tab on the record's connection with the SQL,
+ *   selects that connection and surfaces the editor panel (fix #168).
  * - Copy hands the SQL to the clipboard helper.
  * - Delete removes the row locally after `history_delete`.
  * - Clear-all is a two-step inline confirm; confirming calls `history_clear`
@@ -42,12 +43,17 @@ vi.mock("../theme/engine", () => ({
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
 }));
 
+// Fix #168: rerun must surface the editor panel — spy on the dock action.
+const { mockActivateType } = vi.hoisted(() => ({ mockActivateType: vi.fn(() => true) }));
+vi.mock("../dock/dockStore", () => ({ dockActivateType: mockActivateType }));
+
 const copyTextMock = vi.mocked(copyText);
 
 function resetStore(patch: Partial<AppState> = {}): void {
   invokeMock.mockReset();
   invokeMock.mockResolvedValue([]);
   copyTextMock.mockClear();
+  mockActivateType.mockClear();
   store.set({
     loaded: true,
     loadError: null,
@@ -218,6 +224,7 @@ describe("HistoryPanel", () => {
   });
 
   it("re-run opens a new editor tab on the record's connection with the SQL", async () => {
+    resetStore({ connections: [makeConnection("c1", "Local")] });
     invokeMock.mockResolvedValue([makeRecord(9, { sql: "UPDATE FeeInvoice SET x = 1" })]);
     render(<HistoryPanel />);
     const rerun = await screen.findByLabelText(t.history.rerun);
@@ -229,6 +236,26 @@ describe("HistoryPanel", () => {
     expect(tabs[0].connectionId).toBe("c1");
     expect(isGridTab(tabs[0])).toBe(false);
     if (!isGridTab(tabs[0])) expect(tabs[0].sqlText).toBe("UPDATE FeeInvoice SET x = 1");
+    // Fix #168: the record's connection is selected (tree node cleared) and
+    // the editor panel is surfaced — the tab is visible, not orphaned.
+    expect(store.getState().selectedConnectionId).toBe("c1");
+    expect(store.getState().selectedNode).toBeNull();
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
+  });
+
+  // Fix #168 adversarial: a record whose connection was deleted must not
+  // hijack the selection — its tab still exists on the dangling id.
+  it("re-run of a dangling record keeps the selection but still creates the tab", async () => {
+    resetStore(); // no connections at all
+    invokeMock.mockResolvedValue([makeRecord(9, { sql: "SELECT dangling" })]);
+    render(<HistoryPanel />);
+    const rerun = await screen.findByLabelText(t.history.rerun);
+
+    fireEvent.click(rerun);
+
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1);
+    expect(store.getState().selectedConnectionId).toBeNull();
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
   });
 
   it("copy hands the SQL to the clipboard helper and flashes Copied (audit #132)", async () => {

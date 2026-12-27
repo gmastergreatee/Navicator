@@ -320,7 +320,10 @@ export function newTab(connectionId: string): SqlTabState {
 /** SSMS parity: open a .sql file's text in a new tab named after the file,
  *  remembering `filePath` so File > Save file writes back to the same path.
  *  The tab starts clean (its text came from disk); the regular autosave still
- *  persists it to the connection's tab store like any other tab. */
+ *  persists it to the connection's tab store like any other tab. Also surfaces
+ *  the workspace dock panel (fix #168 — same contract as openDdlTab: a file
+ *  opened while another panel is active must never land in a workspace that
+ *  renders it nowhere). */
 export function openFileTab(connectionId: string, filePath: string, sqlText: string): SqlTabState {
   const id = `new-${++newCounter}`;
   const name = filePath.split(/[\\/]/).pop() || filePath;
@@ -347,6 +350,7 @@ export function openFileTab(connectionId: string, filePath: string, sqlText: str
       [connectionId]: id,
     },
   });
+  dockActivateType("queryEditor");
   return tab;
 }
 

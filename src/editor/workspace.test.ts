@@ -201,6 +201,15 @@ describe("openFileTab (SSMS parity)", () => {
     expect(state().activeByConnection["conn-1"]).toBe(b.id);
     expect(tabsFor("conn-1")).toHaveLength(2);
   });
+
+  // Fix #168: a file opened while another panel is active must surface the
+  // workspace panel — same contract as openDdlTab/openGridTab (F-11).
+  it("surfaces the workspace panel (fix #168)", () => {
+    mockActivateType.mockClear();
+    openFileTab("conn-1", "/x/report.sql", "SELECT 1");
+    expect(mockActivateType).toHaveBeenCalledWith("queryEditor");
+    expect(mockActivateType).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("setText and autosave debounce", () => {
