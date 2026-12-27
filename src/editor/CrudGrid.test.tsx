@@ -2362,6 +2362,58 @@ describe("column resize handles (I-1)", () => {
   });
 });
 
+// Audit #153: the grid keydown handler's dep array must list undoSelection —
+// its triggers (connectionId, nodeId) match the handler's own, so the two
+// regenerate in lockstep; the test pins that Ctrl+Z still reverts committed
+// edits after an in-place tab switch (the instance is NOT remounted).
+describe("undo across in-place tab switches (audit #153)", () => {
+  function docOf(nodeId: string) {
+    const d = gridStore.getState().docs[docKey("c1", nodeId)];
+    if (d === undefined) throw new Error("grid doc missing");
+    return d;
+  }
+
+  /** Type-and-commit an edit in cell (0,1); returns once the store has it. */
+  function commitEdit(view: ReturnType<typeof render>, nodeId: string): void {
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    fireEvent.click(cellAt(view, 0, 1));
+    fireEvent.keyDown(grid, { key: "x" });
+    const input = view.container.querySelector(".nv-grid-cell-input") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: "xy" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(docOf(nodeId).edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: ["xy"] });
+  }
+
+  it("Ctrl+Z reverts the committed edit after switching tables in place", async () => {
+    const view = await renderLoaded();
+    commitEdit(view, "n1");
+
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n2" />);
+    await waitFor(() => expect(gridStore.getState().docs[docKey("c1", "n2")]).toBeDefined());
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThan(0));
+    commitEdit(view, "n2");
+
+    // Undo on BOTH scopes: the handler must call the CURRENT undoSelection
+    // (its (connectionId, nodeId) triggers match its own dep entries). One
+    // pop reverts the commit to the original value (empty stack remains).
+    // After a commit the cell stays selected with focus back on the grid, so
+    // the keydown reaches the undo branch directly — no extra click: a click
+    // on the already-selected cell re-opens the editor and the draft guard
+    // would swallow the key.
+    const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
+    expect(docOf("n2").selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+    fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
+    expect(docOf("n2").edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: [] });
+
+    view.rerender(<CrudGrid connectionId="c1" nodeId="n1" />);
+    await waitFor(() => expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThan(0));
+    expect(docOf("n1").selectedCell).toEqual({ rowToken: tokenOf(1), colIndex: 1 });
+    fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
+    expect(docOf("n1").edits.get(tokenOf(1))?.get(1)).toEqual({ original: "alice", stack: [] });
+  });
+});
+
 // Audit #136: Enter/F2/Escape closed the inline editors and dropped focus to
 // BODY — arrows and typing went dead until the next click. Every keyboard-driven
 // editor close must hand focus back to the grid container.

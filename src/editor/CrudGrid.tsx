@@ -966,7 +966,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         pasteClipboard();
       }
     },
-    [connectionId, nodeId, selectCell, startEdit, pasteClipboard, ctxMenu, longText, review, identityAllowed],
+    [connectionId, nodeId, selectCell, startEdit, pasteClipboard, ctxMenu, longText, review, identityAllowed, undoSelection],
   );
 
   // --- render -------------------------------------------------------------------------
