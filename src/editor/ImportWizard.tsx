@@ -159,15 +159,25 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
   }, [connection.id, connection.database, state.selectedNode]);
 
   useEffect(() => {
+    // Audit #165: async IPC load — every setState runs in an await
+    // continuation (loadTables guards internally); a legitimate external-store
+    // sync keyed on the connection/selection identity.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadTables();
   }, [loadTables]);
 
   // Target table columns (for the mapping dropdown + auto-map).
+  // Audit #165: the synchronous clear-on-target-change moved to the render-time
+  // adjust-state pattern (#159 style — previous-value compare via STATE) so a
+  // retarget clears the stale column list in the same render, with no cascading
+  // render; the async fetch keeps the cancelled-guard effect below.
+  const [colTarget, setColTarget] = useState<string | null>(targetId);
+  if (targetId !== colTarget) {
+    setColTarget(targetId);
+    if (targetId === null) setColumns([]);
+  }
   useEffect(() => {
-    if (targetId === null) {
-      setColumns([]);
-      return;
-    }
+    if (targetId === null) return;
     let cancelled = false;
     browseCatalog(connection.id, targetId, false)
       .then((nodes) => {
@@ -197,17 +207,26 @@ export default function ImportWizard({ connection, onClose }: ImportWizardProps)
 
   /** Case-insensitive header -> table column auto-map. Applied whenever BOTH
    *  the preview and the target columns are available (either can arrive
-   *  first: file pick vs. table selection order varies). */
-  useEffect(() => {
-    if (preview === null || columns.length === 0) return;
-    const byLower = new Map(columns.map((c) => [c.name.toLowerCase(), c.name]));
-    const next: Record<number, string> = {};
-    for (const col of preview.columns) {
-      const target = byLower.get(col.name.trim().toLowerCase());
-      if (target !== undefined) next[col.index] = target;
+   *  first: file pick vs. table selection order varies). Audit #165: moved to
+   *  the render-time adjust-state pattern (#159 style — previous-value compare
+   *  via STATE on both inputs) so the map applies in the same render the
+   *  second input arrives, with no cascading render. */
+  const [mapKey, setMapKey] = useState<{ p: ImportPreview | null; c: TableColumn[] }>({
+    p: preview,
+    c: columns,
+  });
+  if (mapKey.p !== preview || mapKey.c !== columns) {
+    setMapKey({ p: preview, c: columns });
+    if (preview !== null && columns.length > 0) {
+      const byLower = new Map(columns.map((c) => [c.name.toLowerCase(), c.name]));
+      const next: Record<number, string> = {};
+      for (const col of preview.columns) {
+        const target = byLower.get(col.name.trim().toLowerCase());
+        if (target !== undefined) next[col.index] = target;
+      }
+      setMapping(next);
     }
-    setMapping(next);
-  }, [preview, columns]);
+  }
 
   const runPreview = useCallback(
     async (p: string, o: ImportOptions) => {
