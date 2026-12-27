@@ -41,7 +41,7 @@ import {
   toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
-import { dockActivate, dockEnsure, saveArrangementToMode, useDockStore } from "../dock/dockStore";
+import { dockActivate, dockActivateType, dockEnsure, saveArrangementToMode, useDockStore } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { checkForUpdates } from "../updates";
 import { buildMenu, type MenuActions, type MenuCommand } from "../menus/model";
@@ -143,13 +143,15 @@ export default function MenuBar() {
       // tab on the selection, surface the editor panel). Reads through the
       // store at click time so the memo can't go stale. Audit #110: also
       // clear a selected tree node so the workspace/tab strip is visible —
-      // NodeDetail would otherwise cover the brand-new tab.
+      // NodeDetail would otherwise cover the brand-new tab. Dead-end fix:
+      // dockActivateType re-creates the closed built-in panel (a bare
+      // dockActivate throws "unknown panel id" when the user closed it).
       newQuery: () => {
         const id = store.getState().selectedConnectionId;
         if (id !== null) {
           selectConnection(id);
           newTab(id);
-          dockActivate(PANEL_ID.queryEditor);
+          dockActivateType("queryEditor");
         }
       },
       openManager: () => openManager(null),

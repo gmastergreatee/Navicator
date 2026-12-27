@@ -42,7 +42,7 @@ import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { gridStore, resetGridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
 import { resetWorkspace, workspace } from "../editor/workspace";
-import { dockStore } from "../dock/dockStore";
+import { dockClose, dockStore } from "../dock/dockStore";
 import { PANEL_ID, type DockNode } from "../dock/layout";
 import { en as t } from "../i18n/en";
 import type { ConnectionSummary } from "../api";
@@ -233,6 +233,19 @@ describe("New query command", () => {
     fireEvent.click(findByLabel(view, t.palette.newQuery));
     expect(store.getState().selectedNode).toBeNull(); // selection cleared
     expect(Object.keys(workspace.getState().tabs)).toHaveLength(1); // tab still created
+  });
+
+  // Dead-end fix: the palette entry must RE-CREATE the closed built-in editor
+  // panel too (dockActivateType path) — never a bare dockActivate that throws.
+  it("re-creates a closed editor panel on screen", () => {
+    if (dockStore.getState().layout.panels[PANEL_ID.queryEditor]) {
+      dockClose(PANEL_ID.queryEditor);
+    }
+    const view = mount();
+    fireEvent.click(findByLabel(view, t.palette.newQuery));
+    expect(dockStore.getState().layout.panels[PANEL_ID.queryEditor]).toBeDefined();
+    expect(activePanelIds()).toContain(PANEL_ID.queryEditor);
+    expect(Object.keys(workspace.getState().tabs)).toHaveLength(1);
   });
 });
 

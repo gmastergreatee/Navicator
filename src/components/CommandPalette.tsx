@@ -38,7 +38,7 @@ import {
   saveActiveTab,
   toggleCommentActive,
 } from "../editor/actions";
-import { dockActivate, dockEnsure } from "../dock/dockStore";
+import { dockActivate, dockActivateType, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { newTab } from "../editor/workspace";
 
@@ -142,9 +142,11 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         run: () => {
           // Audit #110: clear a selected tree node first — NodeDetail covers
           // the tab strip, so the new tab would otherwise be invisible.
+          // Dead-end fix: dockActivateType re-creates the closed built-in
+          // editor panel (a bare dockActivate throws when it was closed).
           selectConnection(connId);
           newTab(connId);
-          dockActivate(PANEL_ID.queryEditor);
+          dockActivateType("queryEditor");
         },
       });
       // M7 Stage D: CSV import needs a selected connection (Tools → Import

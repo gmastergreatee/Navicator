@@ -22,7 +22,7 @@ import { isWindowMaximized } from "../util/window";
 import { modCombo, modKey } from "../util/platform";
 import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { dockClose, dockStore } from "../dock/dockStore";
-import { PANEL_ID } from "../dock/layout";
+import { PANEL_ID, findPanelOfType } from "../dock/layout";
 import { resetGridStore, gridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
 import { newTab, resetWorkspace, workspace } from "../editor/workspace";
@@ -278,6 +278,28 @@ describe("MenuBar mouse interaction", () => {
     fireEvent.click(nq!);
     expect(store.getState().selectedNode).toBeNull(); // selection cleared
     expect(Object.values(workspace.getState().tabs)).toHaveLength(1); // tab still created
+  });
+
+  // Dead-end fix: File > New query must RE-CREATE the built-in editor panel
+  // when the user closed it — a bare dockActivate would throw "unknown panel
+  // id" and the click would die with nothing on screen.
+  it("New query re-creates a closed editor panel on screen", () => {
+    resetWorkspace();
+    store.set({ selectedConnectionId: "c1" });
+    if (dockStore.getState().layout.panels[PANEL_ID.queryEditor]) {
+      dockClose(PANEL_ID.queryEditor);
+    }
+    const { bar, container } = renderBar();
+    fireEvent.click(sectionButton(bar, en.menu.file));
+    const nq = menuItems(container).find(
+      (el) => el.querySelector(".nv-menu-label")?.textContent === en.menu.newQuery,
+    );
+    expect(nq).toBeDefined();
+    fireEvent.click(nq!);
+    expect(findPanelOfType(dockStore.getState().layout, "queryEditor")).not.toBeNull();
+    expect(Object.values(workspace.getState().tabs)).toHaveLength(1);
+    // leave the shared dock singleton clean for the next tests
+    dockClose(PANEL_ID.queryEditor);
   });
 
   // Audit #113: Alt+<letter> opens the matching top menu from anywhere.
