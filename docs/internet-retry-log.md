@@ -147,3 +147,8 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
 - webfetch of https://docs.rs/tiberius/latest/tiberius/enum.Error.html failed (tool.error unknown)
   while confirming the tiberius Error Display format for audit #151. No impact: the fix
   parses the SQL Server 515 text with an engine-agnostic regex and tests cover it.
+
+## 2026-12-27 - git push failed (PENDING)
+
+- `git push Github master` after dc46b61 + 0df28f9 failed: Could not resolve host github.com
+  (offline window). Commits are local; push when connectivity returns.
