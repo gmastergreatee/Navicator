@@ -3025,6 +3025,16 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   flex: 0 0 auto;
 }
 
+/* Hover-height fix: the reveal must be LAYOUT-NEUTRAL. The row's height is
+   set by the caret's 16px footprint (22px minus the -3px margins, Fix #6);
+   the default 28px .nv-icon-btn would grow the row ~22px → ~34px on hover.
+   Same pattern as the caret: 22px control, negative vertical margins. */
+.nv-tree-actions .nv-icon-btn {
+  width: 22px;
+  height: 22px;
+  margin: -3px 0;
+}
+
 .nv-tree-row:hover .nv-tree-actions,
 .nv-tree-row.selected .nv-tree-actions,
 .nv-tree-row:focus-visible .nv-tree-actions,

@@ -456,6 +456,44 @@ describe("App.css: tree row actions reveal on keyboard focus (audit #107)", () =
   });
 });
 
+describe("App.css: the tree-actions hover reveal is layout-neutral (hover-height fix)", () => {
+  /**
+   * Hovering a tree row used to grow it ~22px -> ~34px: the revealed
+   * .nv-icon-btn children are 28px (--nv-control-h) while the row's height
+   * is set by the caret's 16px footprint (22px minus -3px margins, fix #6).
+   * The reveal buttons must therefore carry the SAME caret geometry —
+   * 22px control with -3px vertical margins — so hover never changes the
+   * row's box. A regression here re-introduces the layout jump.
+   */
+  it("the action buttons match the caret footprint (22px - 3px margins)", () => {
+    const rule = ruleBlock(stripped, "\n.nv-tree-actions .nv-icon-btn {");
+    expect(rule).toMatch(/width:\s*22px;/);
+    expect(rule).toMatch(/height:\s*22px;/);
+    expect(rule).toMatch(/margin:\s*-3px 0;/);
+  });
+
+  it("the actions container stays a neutral flex slot (display:none, no sizing)", () => {
+    const base = ruleBlock(stripped, "\n.nv-tree-actions {");
+    expect(base).toMatch(/display:\s*none;/);
+    expect(base).toMatch(/flex:\s*0 0 auto;/);
+  });
+
+  it("no other :hover rule changes a box size (width/height/padding/margin)", () => {
+    // The whole hover audit: every :hover rule may touch color/background/
+    // transform only — width/height/padding/margin changes are what grow
+    // rows on hover. Transform is excluded (translateY lift, not size).
+    const offenders: string[] = [];
+    for (const m of stripped.matchAll(/([^{}]*:hover[^{}]*)\{([^{}]*)\}/g)) {
+      const selector = m[1].trim().replace(/\s+/g, " ");
+      for (const _prop of m[2].matchAll(/(width|height|padding|margin)\s*:/g)) {
+        offenders.push(selector);
+        break;
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe("App.css: the fixed-viewport shell (audit #106)", () => {
   /**
    * The app is a fixed-viewport shell: every pane owns its own scroller and
