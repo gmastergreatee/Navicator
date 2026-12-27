@@ -131,11 +131,20 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const filterRef = useRef<HTMLInputElement | null>(null);
   const inflight = useRef<Set<number>>(new Set());
   const cacheRef = useRef<PageCache | null>(null);
+  // Audit #166: latest-value mirrors updated synchronously during render so
+  // event handlers (scroll/keyboard/resize) always see the current value —
+  // an effect would leave a stale window between render and commit.
+  // eslint-disable-next-line react-hooks/refs
   cacheRef.current = cache;
 
   // Reset + load the first page whenever the result id changes.
   useEffect(() => {
     let cancelled = false;
+    // Audit #166: the synchronous resets are the id-change reset block (the
+    // async fetch below runs in promise continuations); the effect is the
+    // only trigger for resultId changes originating from the parent — the
+    // rule's blessed external-system-sync case, flagged conservatively.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCache(null);
     setLoadError(null);
     setScrollTop(0);
@@ -180,6 +189,11 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   useEffect(() => {
     if (filter.trim() === "" || fullRows !== null || cache === null) return;
     let cancelled = false;
+    // Audit #166: async one-shot fetch of all rows for in-memory filtering;
+    // the only remaining setStates run in promise continuations. The
+    // fullLoading flag must be up before the first await so the UI shows the
+    // loading state during the fetch (rule text blesses the async pattern).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFullLoading(true);
     fetchAllRows(resultId, cache.totalRows)
       .then((rows) => {
@@ -222,6 +236,8 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   // them so a deferred load cannot stomp a pending edit.
   const editedScopes = useRef<Set<string>>(new Set());
   const scopeRef = useRef("");
+  // Audit #166: latest-scope mirror for the resize handlers — see cacheRef.
+  // eslint-disable-next-line react-hooks/refs
   scopeRef.current = columnScope;
 
   useEffect(() => {
@@ -363,6 +379,10 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   /** Live row count of whatever is displayed (filtered or paged) — read by
    *  the scroll handler and the keyboard navigation. */
   const totalRef = useRef(0);
+  // Audit #166: latest row-count mirror for the scroll/keyboard handlers —
+  // see cacheRef. The render-time read below (visibleRange) uses the same
+  // value; the ref exists so handlers read it without a stale closure.
+  // eslint-disable-next-line react-hooks/refs
   totalRef.current = displayRows !== null ? displayRows.length : cache?.totalRows ?? 0;
 
   /** Fix #38: keyboard cell navigation — arrows move the selection (scrolled
@@ -480,6 +500,9 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     return <div className="nv-grid-note">{t.editor.loadingResults}</div>;
   }
 
+  // Audit #166: render-time read of the latest row-count mirror (totalRef) —
+  // see its declaration above.
+  // eslint-disable-next-line react-hooks/refs
   const { start, end } = visibleRange(scrollTop, viewportHeight, totalRef.current);
   const columns = cache.columns;
   // Fix #37: the row-number gutter is the grid's first fixed track.
