@@ -125,6 +125,21 @@ and status bar are fixed chrome. Drag a tab to any edge or the centre to
 re-dock; drag a panel's handle outward to split it into a mirror with
 independent view state.
 
+<img src="screenshots/dock-split.gif" alt="Splitting a panel into a mirror" width="720">
+
+**Split into a mirror** - dragging the Connections panel's mirror handle to
+the right creates a mirror panel beside it (independent view state, shared
+document); dragging the splitter bar then resizes the two halves. The capture
+shows the handle drag producing the mirror, followed by the splitter resize.
+
+<img src="screenshots/dock-combine.gif" alt="Combining panels by dragging a tab" width="720">
+
+**Combine by dropping** - dragging a dock tab over another panel lights up a
+nine-zone drop overlay: edge zones split beside the target, corner zones
+quadrant-split, and the centre zone merges the panels into one tab group. The
+capture ends with the centre drop: the two panels are combined into a single
+tab group (see the merged tab strip).
+
 <img src="screenshots/m5-save-arrangement.png" alt="Save arrangement to mode" width="720">
 
 **Modes = arrangements** — View → Save arrangement to mode persists the live
