@@ -1,6 +1,6 @@
 [package]
 name = "navicator"
-version = "1.0.0"
+version = "1.1.0"
 description = "Navicator — free, open-source, customizable database administration tool (SQL Server first)"
 license = "MIT"
 authors = ["Navicator contributors"]
