@@ -541,8 +541,6 @@ function PanelHost({
       {floating && (
         <div
           className="nv-float-resize"
-          role="separator"
-          aria-orientation="diagonal"
           aria-label={t.dock.resizeWindow}
           title={t.dock.resizeWindow}
           onPointerDown={startFloatResize}

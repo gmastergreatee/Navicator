@@ -1062,14 +1062,14 @@ describe("DockRenderer floating windows (GUI fix #192.2)", () => {
   it("floating panels render as positioned windows; docked ones do not", () => {
     dockStore.setLayout(floatLayout(), false);
     const view = renderDock();
-    const hostA = view.container.querySelector('.nv-panel[data-panel-id="a"]')!;
+    const hostA = view.container.querySelector<HTMLElement>('.nv-panel[data-panel-id="a"]')!;
     expect(hostA.classList.contains("nv-float-window")).toBe(true);
     expect(hostA.style.left).toBe("40px");
     expect(hostA.style.top).toBe("60px");
     expect(hostA.style.width).toBe("700px");
     expect(hostA.style.height).toBe("500px");
     expect(hostA.querySelector(".nv-float-resize")).not.toBeNull();
-    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+    const hostB = view.container.querySelector<HTMLElement>('.nv-panel[data-panel-id="b"]')!;
     expect(hostB.classList.contains("nv-float-window")).toBe(false);
     expect(hostB.style.left).toBe("");
     expect(hostB.querySelector(".nv-float-resize")).toBeNull();
@@ -1081,7 +1081,8 @@ describe("DockRenderer floating windows (GUI fix #192.2)", () => {
     const view = renderDock();
     pressDrag(view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-panel-head')!, 50, 40);
     expect(dockStore.getState().layout.floatBoxes?.["a"]).toEqual({ x: 90, y: 100, w: 700, h: 500 });
-    expect(view.container.querySelector('.nv-panel[data-panel-id="a"]')!.style.left).toBe("90px");
+    const hostA = view.container.querySelector<HTMLElement>('.nv-panel[data-panel-id="a"]')!;
+    expect(hostA.style.left).toBe("90px");
   });
 
   it("header buttons do not start a window drag (their own clicks work)", () => {
