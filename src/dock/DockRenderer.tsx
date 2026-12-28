@@ -489,24 +489,33 @@ function PanelHost({
 
 /** Stage E — the Blender split→mirror gesture: drag this handle outward and
  *  the panel splits into a MIRROR of the same live window (same type/title,
- *  independent view state) on the dominant edge of the drag. Docked panels
- *  only — the engine's splitMirror needs a docked source. */
+ *  independent view state) on the dominant edge of the drag. GUI fix #192.1:
+ *  a plain CLICK (below the drag threshold) or Enter/Space ALSO mirrors — the
+ *  handle is a button and must work like one (mirror lands on the right,
+ *  Blender-style adjacent split). Docked panels only — the engine's
+ *  splitMirror needs a docked source. */
 function MirrorHandle({ panelId }: { panelId: string }) {
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
     const startY = e.clientY;
+    let acted = false;
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return; // below threshold
+      acted = true;
       cleanup();
       const edge =
         Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "bottom" : "top";
       dockMirrorFrom(panelId, edge);
     };
-    const onUp = () => cleanup();
+    const onUp = () => {
+      // GUI fix #192.1: pointerup below the threshold = a click → mirror right.
+      if (!acted) dockMirrorFrom(panelId, "right");
+      cleanup();
+    };
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -516,6 +525,11 @@ function MirrorHandle({ panelId }: { panelId: string }) {
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
   };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    dockMirrorFrom(panelId, "right");
+  };
   return (
     <button
       type="button"
@@ -523,6 +537,7 @@ function MirrorHandle({ panelId }: { panelId: string }) {
       title={t.dock.mirror}
       aria-label={t.dock.mirror}
       onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
     >
       <Icon name="split" />
     </button>

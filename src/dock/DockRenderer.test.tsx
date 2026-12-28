@@ -970,15 +970,36 @@ describe("DockRenderer split mirror (Stage E)", () => {
     expect(all).toContain(mirrorId);
   });
 
-  it("a drag below the threshold creates no mirror", () => {
+  it("a click below the threshold mirrors right (GUI fix #192.1)", () => {
     dockStore.setLayout(pairLayout(), false);
     const view = renderDock();
     const handle = view.container
       .querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle')!;
 
-    dragMirror(handle, 5, 3); // below 12px
+    dragMirror(handle, 5, 3); // below 12px — a click, not a drag
 
-    expect(Object.keys(dockStore.getState().layout.panels)).toEqual(["a", "b"]);
+    const layout = dockStore.getState().layout;
+    const mirrorId = Object.keys(layout.panels).find((id) => id.startsWith("mirror:"));
+    expect(mirrorId).toBeDefined();
+    expect(layout.panels[mirrorId!].type).toBe("queryEditor");
+    // The click-mirror lands beside the source (a new split holds both).
+    expect(JSON.stringify(layout.root)).toContain(mirrorId);
+  });
+
+  it("Enter/Space on the handle mirrors right (keyboard parity)", () => {
+    dockStore.setLayout(pairLayout(), false);
+    const view = renderDock();
+    const handle = view.container
+      .querySelector('.nv-panel[data-panel-id="a"] .nv-mirror-handle')!;
+
+    act(() => {
+      fireEvent.keyDown(handle, { key: "Enter" });
+    });
+
+    const mirrorId = Object.keys(dockStore.getState().layout.panels).find((id) =>
+      id.startsWith("mirror:"),
+    );
+    expect(mirrorId).toBeDefined();
   });
 
   it("the mirror is an independent instance: close it, original stays", () => {
