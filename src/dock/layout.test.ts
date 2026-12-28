@@ -25,6 +25,9 @@ import {
   findNodeById,
   findPanelOfType,
   floatPanel,
+  defaultFloatBox,
+  getFloatBox,
+  moveFloatBox,
   isBasePanelType,
   moveToGroup,
   panelTypeCollection,
@@ -334,6 +337,78 @@ describe("floatPanel", () => {
   });
 });
 
+describe("float window geometry (GUI fix #192.2)", () => {
+  it("floatPanel gives the panel a cascade default window box", () => {
+    const layout = floatPanel(normalLayout(), "main:queryEditor");
+    expect(layout.floatBoxes?.["main:queryEditor"]).toEqual(defaultFloatBox(0));
+    expect(getFloatBox(layout, "main:queryEditor")).toEqual(defaultFloatBox(0));
+    expectValid(layout);
+  });
+
+  it("successive floats cascade to distinct default boxes", () => {
+    let layout = floatPanel(normalLayout(), "main:connections");
+    layout = floatPanel(layout, "main:tree");
+    expect(layout.floatBoxes?.["main:connections"]).toEqual(defaultFloatBox(0));
+    expect(layout.floatBoxes?.["main:tree"]).toEqual(defaultFloatBox(1));
+    expect(getFloatBox(layout, "main:tree").x).toBeGreaterThan(
+      getFloatBox(layout, "main:connections").x,
+    );
+  });
+
+  it("getFloatBox falls back to the cascade default when no box is stored", () => {
+    // Old persisted sessions deserialize without floatBoxes — geometry must
+    // still resolve deterministically (no crash, no NaN positioning).
+    const layout = floatPanel(normalLayout(), "main:tree");
+    const legacy: DockLayout = {
+      root: layout.root,
+      floating: ["main:tree"],
+      panels: layout.panels,
+    };
+    expect(getFloatBox(legacy, "main:tree")).toEqual(defaultFloatBox(0));
+  });
+
+  it("moveFloatBox stores and overwrites the window box", () => {
+    let layout = floatPanel(normalLayout(), "main:tree");
+    layout = moveFloatBox(layout, "main:tree", { x: 40, y: 60, w: 700, h: 500 });
+    expect(layout.floatBoxes?.["main:tree"]).toEqual({ x: 40, y: 60, w: 700, h: 500 });
+    expect(getFloatBox(layout, "main:tree")).toEqual({ x: 40, y: 60, w: 700, h: 500 });
+    // Overwrite replaces the whole box.
+    layout = moveFloatBox(layout, "main:tree", { x: 10, y: 20, w: 300, h: 200 });
+    expect(getFloatBox(layout, "main:tree")).toEqual({ x: 10, y: 20, w: 300, h: 200 });
+    expectValid(layout);
+  });
+
+  it("moveFloatBox throws on unknown or docked panels", () => {
+    const layout = normalLayout();
+    expect(() => moveFloatBox(layout, "ghost", defaultFloatBox(0))).toThrow(DockError);
+    expect(() => moveFloatBox(layout, "main:tree", defaultFloatBox(0))).toThrow(DockError);
+    expect(layout.floatBoxes).toBeUndefined(); // untouched on failure
+  });
+
+  it("closing a floating panel drops its box; re-docking drops it too", () => {
+    let layout = floatPanel(defaultLayout("advanced"), "main:tree");
+    layout = floatPanel(layout, "main:inspector");
+    layout = closePanel(layout, "main:tree");
+    expect(layout.floatBoxes?.["main:tree"]).toBeUndefined();
+    expect(layout.floatBoxes?.["main:inspector"]).toBeTruthy();
+    // Re-dock the remaining floating panel: its box goes with it.
+    layout = dropOn(layout, "main:inspector", "main:connections", "center");
+    expect(layout.floatBoxes?.["main:inspector"]).toBeUndefined();
+    expectValid(layout);
+  });
+
+  it("detaching one panel keeps the others' boxes (detach preserves geometry)", () => {
+    let layout = floatPanel(normalLayout(), "main:connections");
+    layout = floatPanel(layout, "main:tree");
+    layout = moveFloatBox(layout, "main:connections", { x: 5, y: 7, w: 400, h: 300 });
+    // dropOn detaches the dragged panel first — the OTHER floating panel's
+    // stored box must survive the detach.
+    layout = dropOn(layout, "main:connections", "main:queryEditor", "center");
+    expect(layout.floatBoxes?.["main:tree"]).toEqual(defaultFloatBox(1));
+    expect(layout.floatBoxes?.["main:connections"]).toBeUndefined();
+  });
+});
+
 describe("retypePanel", () => {
   it("changes the type and refreshes the title", () => {
     const next = retypePanel(normalLayout(), "main:tree", "queryEditor");
@@ -424,6 +499,54 @@ describe("serialize / deserialize", () => {
     const back = deserializeLayout(json, emptyLayout());
     expect(back).toEqual(layout);
     expectValid(back);
+  });
+
+  it("float geometry survives serialization; v1 payloads keep working", () => {
+    let layout = floatPanel(normalLayout(), "main:tree");
+    layout = moveFloatBox(layout, "main:tree", { x: 123, y: 45, w: 640, h: 480 });
+    const back = deserializeLayout(serializeLayout(layout), emptyLayout());
+    expect(back.floatBoxes?.["main:tree"]).toEqual({ x: 123, y: 45, w: 640, h: 480 });
+    // v1 payload (no floatBoxes key at all) deserializes with geometry absent —
+    // getFloatBox then falls back to the cascade default.
+    const v1 = JSON.stringify({
+      v: 1,
+      root: null,
+      floating: ["main:tree"],
+      panels: { "main:tree": { id: "main:tree", type: "tree", title: "Schema Tree" } },
+    });
+    const legacy = deserializeLayout(v1, emptyLayout());
+    expect(legacy.floatBoxes).toBeUndefined();
+    expect(getFloatBox(legacy, "main:tree")).toEqual(defaultFloatBox(0));
+  });
+
+  it("malformed or stale float boxes are dropped, not trusted", () => {
+    const base = {
+      v: 1,
+      root: null,
+      floating: ["p", "q"],
+      panels: {
+        p: { id: "p", type: "tree", title: "t" },
+        q: { id: "q", type: "tree", title: "t" },
+      },
+    };
+    const back = deserializeLayout(
+      JSON.stringify({
+        ...base,
+        floatBoxes: {
+          p: { x: 1, y: 2, w: 3, h: 4 }, // valid
+          q: { x: "nope", y: 2, w: 3, h: 4 }, // bad coordinate
+          ghost: { x: 0, y: 0, w: 10, h: 10 }, // stale: not floating
+        },
+      }),
+      emptyLayout(),
+    );
+    expect(back.floatBoxes).toEqual({ p: { x: 1, y: 2, w: 3, h: 4 } });
+    // A non-object floatBoxes payload is ignored entirely.
+    const junk = deserializeLayout(
+      JSON.stringify({ ...base, floatBoxes: "nope" }),
+      emptyLayout(),
+    );
+    expect(junk.floatBoxes).toBeUndefined();
   });
 
   it("falls back on malformed input", () => {

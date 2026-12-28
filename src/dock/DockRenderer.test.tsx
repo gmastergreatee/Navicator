@@ -33,6 +33,8 @@ import {
   dropOn,
   emptyLayout,
   type DockLayout,
+  FLOAT_MIN_H,
+  FLOAT_MIN_W,
   type GroupNode,
   type SplitNode,
 } from "./layout";
@@ -1018,5 +1020,104 @@ describe("DockRenderer split mirror (Stage E)", () => {
     expect(after.panels[mirrorId]).toBeUndefined();
     expect(after.panels["a"]).toBeDefined();
     expect(after.panels["b"]).toBeDefined();
+  });
+});
+
+describe("DockRenderer floating windows (GUI fix #192.2)", () => {
+  const box = { x: 40, y: 60, w: 700, h: 500 };
+
+  function floatLayout(): DockLayout {
+    return {
+      root: group("g1", ["b"]),
+      floating: ["a"],
+      floatBoxes: { a: { ...box } },
+      panels: { a: panel("a"), b: panel("b") },
+    };
+  }
+
+  /** jsdom rects are 0; fake a 1200x800 floating layer so clamp math is exact. */
+  function mockLayerRect(): void {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1200,
+      height: 800,
+      right: 1200,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  }
+
+  /** Press-and-drag on an element: pointerdown, then window pointermove/up. */
+  function pressDrag(el: Element, dx: number, dy: number): void {
+    act(() => {
+      fireEvent.pointerDown(el, { clientX: 100, clientY: 100, pointerId: 9 });
+      fireEvent(window, new PointerEvent("pointermove", { clientX: 100 + dx, clientY: 100 + dy }));
+      fireEvent(window, new PointerEvent("pointerup", {}));
+    });
+  }
+
+  it("floating panels render as positioned windows; docked ones do not", () => {
+    dockStore.setLayout(floatLayout(), false);
+    const view = renderDock();
+    const hostA = view.container.querySelector('.nv-panel[data-panel-id="a"]')!;
+    expect(hostA.classList.contains("nv-float-window")).toBe(true);
+    expect(hostA.style.left).toBe("40px");
+    expect(hostA.style.top).toBe("60px");
+    expect(hostA.style.width).toBe("700px");
+    expect(hostA.style.height).toBe("500px");
+    expect(hostA.querySelector(".nv-float-resize")).not.toBeNull();
+    const hostB = view.container.querySelector('.nv-panel[data-panel-id="b"]')!;
+    expect(hostB.classList.contains("nv-float-window")).toBe(false);
+    expect(hostB.style.left).toBe("");
+    expect(hostB.querySelector(".nv-float-resize")).toBeNull();
+  });
+
+  it("dragging the header moves the window and the DOM follows the store", () => {
+    dockStore.setLayout(floatLayout(), false);
+    mockLayerRect();
+    const view = renderDock();
+    pressDrag(view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-panel-head')!, 50, 40);
+    expect(dockStore.getState().layout.floatBoxes?.["a"]).toEqual({ x: 90, y: 100, w: 700, h: 500 });
+    expect(view.container.querySelector('.nv-panel[data-panel-id="a"]')!.style.left).toBe("90px");
+  });
+
+  it("header buttons do not start a window drag (their own clicks work)", () => {
+    dockStore.setLayout(floatLayout(), false);
+    mockLayerRect();
+    const view = renderDock();
+    pressDrag(view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-panel-close')!, 300, 300);
+    expect(dockStore.getState().layout.floatBoxes?.["a"]).toEqual(box);
+  });
+
+  it("the resize grip grows the window; the minimum clamp holds", () => {
+    dockStore.setLayout(floatLayout(), false);
+    const view = renderDock();
+    const grip = () =>
+      view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-float-resize')!;
+
+    pressDrag(grip(), 100, 100); // 740x560 grip corner → +100/+100
+    expect(dockStore.getState().layout.floatBoxes?.["a"]).toEqual({ x: 40, y: 60, w: 800, h: 600 });
+
+    pressDrag(grip(), -640, -460); // far below minimum
+    expect(dockStore.getState().layout.floatBoxes?.["a"]).toEqual({
+      x: 40,
+      y: 60,
+      w: FLOAT_MIN_W,
+      h: FLOAT_MIN_H,
+    });
+  });
+
+  it("dragging clamps so the window stays reachable inside the layer", () => {
+    dockStore.setLayout(floatLayout(), false);
+    mockLayerRect();
+    const view = renderDock();
+    pressDrag(view.container.querySelector('.nv-panel[data-panel-id="a"] .nv-panel-head')!, 5000, 5000);
+    const boxes = dockStore.getState().layout.floatBoxes;
+    expect(boxes?.["a"]).toBeDefined();
+    expect(boxes?.["a"]?.x).toBe(1200 - 80); // keep 80px visible
+    expect(boxes?.["a"]?.y).toBe(800 - 32); // keep 32px visible
   });
 });

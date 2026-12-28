@@ -29,11 +29,13 @@ import {
   findPanelOfType,
   findPanelSlot,
   floatPanel,
+  moveFloatBox,
   retypePanel,
   resizeSplit,
   serializeLayout,
   splitMirror,
   type DockZone,
+  type FloatBox,
   typeTitle,
 } from "./layout";
 import {
@@ -205,6 +207,11 @@ export function dockBack(panelId: string): void {
 
 export function dockRetype(panelId: string, type: string, title?: string): void {
   dockStore.setLayout(retypePanel(dockStore.getState().layout, panelId, type, title));
+}
+
+/** GUI fix #192.2: move/resize a floating window (px box, renderer-clamped). */
+export function dockMoveFloat(panelId: string, box: FloatBox): void {
+  dockStore.setLayout(moveFloatBox(dockStore.getState().layout, panelId, box));
 }
 
 /** M8 Stage B: bring an opt-in panel (history/snippets) on-screen. Idempotent

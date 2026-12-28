@@ -26,14 +26,18 @@ import { Icon } from "../components/icons";
 import {
   type DockLayout,
   type DockNode,
+  type FloatBox,
   type SplitNode,
   type DockZone,
+  FLOAT_MIN_H,
+  FLOAT_MIN_W,
   MIN_SPLIT,
   findNodeById,
+  getFloatBox,
   panelTypeCollection,
   typeTitle,
 } from "./layout";
-import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockResize, dockRetype, dockStore } from "./dockStore";
+import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockMoveFloat, dockResize, dockRetype, dockStore } from "./dockStore";
 import { openPanelPicker } from "../state/store";
 import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
@@ -94,6 +98,7 @@ export default function DockRenderer(props: DockRendererProps) {
               collapsible={collapsible}
               onCollapse={onCollapse}
               docked={false}
+              floatBox={getFloatBox(layout, panelId)}
             />
           ))}
         </div>
@@ -381,6 +386,7 @@ function PanelHost({
   collapsible,
   onCollapse,
   docked,
+  floatBox,
 }: {
   layout: DockLayout;
   panelId: string;
@@ -391,6 +397,8 @@ function PanelHost({
   collapsible?: DockRendererProps["collapsible"];
   onCollapse?: DockRendererProps["onCollapse"];
   docked: boolean;
+  /** GUI fix #192.2: floating-window geometry (only set for floating hosts). */
+  floatBox?: FloatBox;
 }) {
   const drag = useDragStore();
   const panel = layout.panels[panelId];
@@ -418,16 +426,77 @@ function PanelHost({
     endDrag();
   };
 
+  // GUI fix #192.2: floating panels are freely movable windows. Dragging the
+  // header moves the window (buttons/selects keep their own clicks); the
+  // bottom-right grip resizes it. Both clamp to a MIN window and keep the
+  // window at least partially inside the floating layer.
+  const floating = !docked && floatBox !== undefined;
+  const startFloatDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!floating || !floatBox) return;
+    if ((e.target as HTMLElement).closest("button, select, input, a")) return;
+    e.preventDefault();
+    const layer = e.currentTarget.closest(".nv-dock-floating") as HTMLElement | null;
+    const rect = layer?.getBoundingClientRect() ?? null;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const start = floatBox;
+    const onMove = (ev: PointerEvent) => {
+      const vw = rect?.width ?? window.innerWidth;
+      const vh = rect?.height ?? window.innerHeight;
+      const x = Math.min(Math.max(start.x + ev.clientX - startX, -(start.w - 80)), Math.max(0, vw - 80));
+      const y = Math.min(Math.max(start.y + ev.clientY - startY, -(start.h - 40)), Math.max(0, vh - 32));
+      dockMoveFloat(panelId, { ...start, x, y });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+  const startFloatResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!floating || !floatBox) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const start = floatBox;
+    const onMove = (ev: PointerEvent) => {
+      dockMoveFloat(panelId, {
+        ...start,
+        w: Math.max(FLOAT_MIN_W, start.w + ev.clientX - startX),
+        h: Math.max(FLOAT_MIN_H, start.h + ev.clientY - startY),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   return (
     <section
-      className={extra ? `nv-panel ${extra}` : "nv-panel"}
+      className={
+        (extra ? `nv-panel ${extra}` : "nv-panel") + (floating ? " nv-float-window" : "")
+      }
       data-panel-id={panelId}
       id={legacy}
       data-collapsed={isCollapsed?.(panelId) ? "" : undefined}
+      style={
+        floating && floatBox
+          ? { left: floatBox.x, top: floatBox.y, width: floatBox.w, height: floatBox.h }
+          : undefined
+      }
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
-      <div className="nv-panel-head">
+      <div className="nv-panel-head" onPointerDown={startFloatDrag}>
         <TypeSelect panelId={panelId} current={panel.type} layout={layout} />
         <span className="nv-panel-title">{panel.title}</span>
         <span className="nv-panel-actions">
@@ -469,6 +538,16 @@ function PanelHost({
         </span>
       </div>
       <div className="nv-panel-body">{renderPanel(panelId)}</div>
+      {floating && (
+        <div
+          className="nv-float-resize"
+          role="separator"
+          aria-orientation="diagonal"
+          aria-label={t.dock.resizeWindow}
+          title={t.dock.resizeWindow}
+          onPointerDown={startFloatResize}
+        />
+      )}
       {isTarget && (
         <div className="nv-drop-overlay" aria-hidden="true">
           {DROP_CELLS.map(({ zone, kind }) => (

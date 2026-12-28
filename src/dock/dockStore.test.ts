@@ -24,6 +24,7 @@ import {
   dockEnsure,
   dockFloat,
   dockMirror,
+  dockMoveFloat,
   dockResize,
   dockRetype,
   dockStore,
@@ -155,6 +156,18 @@ describe("dock actions", () => {
   it("dockRetype updates the panel type and title", () => {
     dockRetype(PANEL_ID.queryEditor, "Query Log", "Query Log");
     expect(currentLayout().panels[PANEL_ID.queryEditor].type).toBe("Query Log");
+  });
+
+  it("dockMoveFloat moves a floating window and dirties the layout", () => {
+    dockFloat(PANEL_ID.tree);
+    dockMoveFloat(PANEL_ID.tree, { x: 90, y: 70, w: 640, h: 480 });
+    expect(dockStore.getState().layout.floatBoxes?.[PANEL_ID.tree]).toEqual({
+      x: 90,
+      y: 70,
+      w: 640,
+      h: 480,
+    });
+    expect(dockStore.getState().dirty).toBe(true);
   });
 
   it("dockActivateType activates the panel of the given type (F-11)", () => {

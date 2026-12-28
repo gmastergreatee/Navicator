@@ -67,11 +67,33 @@ export interface SplitNode {
 
 export type DockNode = GroupNode | SplitNode;
 
+/** GUI fix #192.2 — a floating panel's window geometry, in px relative to the
+ *  floating layer's top-left (the `.nv-dock-floating` container). Floating
+ *  panels are freely movable windows, not a full-width stack. */
+export interface FloatBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Default float-window size and the cascade step for newly floated panels. */
+export const FLOAT_DEFAULT_W = 560;
+export const FLOAT_DEFAULT_H = 420;
+export const FLOAT_CASCADE_STEP = 32;
+/** Smallest a floating window may be resized to (renderer clamps). */
+export const FLOAT_MIN_W = 280;
+export const FLOAT_MIN_H = 180;
+
 export interface DockLayout {
   /** null ⇔ no docked panels. */
   root: DockNode | null;
   /** Panels floating inside the app window (rendered as overlays). */
   floating: string[];
+  /** Per-floating-panel window geometry (GUI fix #192.2). Optional so old
+   *  persisted sessions deserialize unchanged; missing entries fall back to
+   *  the deterministic cascade default via `getFloatBox`. */
+  floatBoxes?: Record<string, FloatBox>;
   /** The panel registry — every known instance. */
   panels: Record<string, PanelState>;
 }
@@ -312,11 +334,18 @@ export function closePanel(layout: DockLayout, panelId: string): DockLayout {
   requirePanel(layout, panelId);
   const panels = { ...layout.panels };
   delete panels[panelId];
+  const floatBoxes = { ...(layout.floatBoxes ?? {}) };
+  delete floatBoxes[panelId];
   if (layout.floating.includes(panelId)) {
-    return { root: layout.root, floating: layout.floating.filter((f) => f !== panelId), panels };
+    return {
+      root: layout.root,
+      floating: layout.floating.filter((f) => f !== panelId),
+      floatBoxes,
+      panels,
+    };
   }
   const g = findGroup(layout, panelId);
-  if (!g) return { root: layout.root, floating: layout.floating, panels };
+  if (!g) return { root: layout.root, floating: layout.floating, floatBoxes, panels };
 
   const rest = g.panels.filter((p) => p !== panelId);
   let root: DockNode | null;
@@ -330,7 +359,7 @@ export function closePanel(layout: DockLayout, panelId: string): DockLayout {
       active: g.active === panelId ? rest[0] : g.active,
     });
   }
-  return { root, floating: layout.floating, panels };
+  return { root, floating: layout.floating, floatBoxes, panels };
 }
 
 /** Collapse removed children out of splits recursively; a split reduced to
@@ -368,9 +397,12 @@ export function moveToGroup(layout: DockLayout, panelId: string, groupId: string
     const targetNow = findNodeById(root, groupId);
     if (!targetNow || targetNow.kind !== "group") throw new DockError("target group vanished");
     root = replaceNode(root, targetNow.id, { ...targetNow, panels: [...targetNow.panels, panelId], active: panelId });
-    return { root, floating: layout.floating, panels: layout.panels };
+    return { root, floating: layout.floating, floatBoxes: layout.floatBoxes, panels: layout.panels };
   }
   if (layout.floating.includes(panelId)) {
+    // GUI fix #192.2: re-docking removes the panel's window box.
+    const floatBoxes = { ...(layout.floatBoxes ?? {}) };
+    delete floatBoxes[panelId];
     return {
       root: replaceNode(layout.root, target.id, {
         ...target,
@@ -378,6 +410,7 @@ export function moveToGroup(layout: DockLayout, panelId: string, groupId: string
         active: panelId,
       }),
       floating: layout.floating.filter((f) => f !== panelId),
+      floatBoxes,
       panels: layout.panels,
     };
   }
@@ -461,6 +494,9 @@ export function dropOn(
     const g = findGroup(detached, targetId);
     if (!g) throw new DockError(`target has no group: ${targetId}`);
     if (g.panels.includes(draggedId)) return detached; // already tabbed there
+    // GUI fix #192.2: keep float geometry; drop the re-docked panel's box.
+    const floatBoxes = { ...(detached.floatBoxes ?? {}) };
+    delete floatBoxes[draggedId];
     return {
       root: replaceNode(detached.root, g.id, {
         ...g,
@@ -468,6 +504,7 @@ export function dropOn(
         active: draggedId,
       }),
       floating: detached.floating,
+      floatBoxes,
       panels: detached.panels,
     };
   }
@@ -498,7 +535,10 @@ export function dropOn(
   } else {
     newRoot = split(`s:root:${draggedId}`, dir, children, [0.5, 0.5]);
   }
-  return { root: enforceMin(newRoot), floating: detached.floating, panels: detached.panels };
+  // GUI fix #192.2: keep float geometry; drop the re-docked panel's box.
+  const floatBoxes = { ...(detached.floatBoxes ?? {}) };
+  delete floatBoxes[draggedId];
+  return { root: enforceMin(newRoot), floating: detached.floating, floatBoxes, panels: detached.panels };
 }
 
 /** Corner → dominant edge (deterministic; the drag overlay offers all four
@@ -538,7 +578,7 @@ function detach(layout: DockLayout, panelId: string): DockLayout {
     rest.length === 0
       ? pruneSplit(replaceNode(layout.root, g.id, null))
       : replaceNode(layout.root, g.id, { ...g, panels: rest, active: rest[0] });
-  return { root, floating: layout.floating, panels: layout.panels };
+  return { root, floating: layout.floating, floatBoxes: layout.floatBoxes, panels: layout.panels };
 }
 
 /** Split a panel out into a MIRROR of the same window (task 4): a new panel
@@ -575,15 +615,51 @@ export function splitMirror(
   } else {
     root = split(`s:root:${newId}`, dir, children, [0.5, 0.5]);
   }
-  return { root: enforceMin(root), floating: layout.floating, panels };
+  return { root: enforceMin(root), floating: layout.floating, floatBoxes: layout.floatBoxes, panels };
 }
 
-/** Undock a panel into the floating list (overlays inside the app window). */
+/** The cascade default for a floating panel at slot `index` (deterministic —
+ *  also the fallback for sessions persisted before floatBoxes existed). */
+export function defaultFloatBox(index: number): FloatBox {
+  return {
+    x: 60 + FLOAT_CASCADE_STEP * index,
+    y: 48 + FLOAT_CASCADE_STEP * index,
+    w: FLOAT_DEFAULT_W,
+    h: FLOAT_DEFAULT_H,
+  };
+}
+
+/** The window geometry of a floating panel: the stored box when present,
+ *  otherwise the cascade default for its position in the floating list. */
+export function getFloatBox(layout: DockLayout, panelId: string): FloatBox {
+  const stored = layout.floatBoxes?.[panelId];
+  if (stored) return stored;
+  return defaultFloatBox(Math.max(0, layout.floating.indexOf(panelId)));
+}
+
+/** Float a panel: undock it AND give it window geometry (stored default when
+ *  it has none yet) so it renders as a freely movable window. */
 export function floatPanel(layout: DockLayout, panelId: string): DockLayout {
   requirePanel(layout, panelId);
   if (layout.floating.includes(panelId)) return layout;
   const detached = detach(layout, panelId);
-  return { ...detached, floating: [...detached.floating, panelId] };
+  const boxes = { ...(detached.floatBoxes ?? {}) };
+  if (!boxes[panelId]) boxes[panelId] = defaultFloatBox(detached.floating.length);
+  return { ...detached, floating: [...detached.floating, panelId], floatBoxes: boxes };
+}
+
+/** Move/resize a floating window to `box` (GUI fix #192.2). Throws DockError
+ *  when the panel is unknown or not floating. Clamping is the caller's job
+ *  (the renderer knows the viewport); the engine stores what it is given. */
+export function moveFloatBox(layout: DockLayout, panelId: string, box: FloatBox): DockLayout {
+  requirePanel(layout, panelId);
+  if (!layout.floating.includes(panelId)) {
+    throw new DockError(`panel ${panelId} is not floating`);
+  }
+  return {
+    ...layout,
+    floatBoxes: { ...(layout.floatBoxes ?? {}), [panelId]: { ...box } },
+  };
 }
 
 /** Drag a floating panel back onto a docked target (same zones as dropOn). */
@@ -612,9 +688,13 @@ export function dockToEmptyRoot(layout: DockLayout, panelId: string): DockLayout
     throw new DockError(`panel ${panelId} is not floating`);
   }
   if (layout.root) return layout;
+  // GUI fix #192.2: re-docking removes the panel's window box.
+  const floatBoxes = { ...(layout.floatBoxes ?? {}) };
+  delete floatBoxes[panelId];
   return {
     root: group(`g:${panelId}`, [panelId]),
     floating: layout.floating.filter((id) => id !== panelId),
+    floatBoxes,
     panels: layout.panels,
   };
 }
@@ -659,14 +739,17 @@ export function ensurePanel(
         active: panelId,
       }),
       floating: layout.floating,
+      floatBoxes: layout.floatBoxes,
       panels,
     };
   }
   // No anchor group: split beside whatever exists (or become the root).
-  if (!layout.root) return { root: group(`g:${panelId}`, [panelId]), floating: layout.floating, panels };
+  if (!layout.root)
+    return { root: group(`g:${panelId}`, [panelId]), floating: layout.floating, floatBoxes: layout.floatBoxes, panels };
   return {
     root: enforceMin(split(`s:root:${panelId}`, "h", [layout.root, group(`g:${panelId}`, [panelId])])),
     floating: layout.floating,
+    floatBoxes: layout.floatBoxes,
     panels,
   };
 }
@@ -756,6 +839,8 @@ interface SerializedLayout {
   v: number;
   root: DockNode | null;
   floating: string[];
+  /** GUI fix #192.2: float-window geometry (absent in v1 payloads → defaults). */
+  floatBoxes?: Record<string, FloatBox>;
   panels: Record<string, PanelState>;
 }
 
@@ -766,6 +851,7 @@ export function serializeLayout(layout: DockLayout): string {
     floating: layout.floating,
     panels: layout.panels,
   };
+  if (layout.floatBoxes) data.floatBoxes = layout.floatBoxes;
   return JSON.stringify(data);
 }
 
@@ -808,5 +894,21 @@ export function deserializeLayout(json: string, fallback: DockLayout): DockLayou
   if (new Set(seen).size !== seen.length) return fallback; // duplicate panel ids
   if (!Array.isArray(data.floating) || !data.floating.every((f) => ids.has(f))) return fallback;
   if (new Set(data.floating).size !== data.floating.length) return fallback;
-  return { root: data.root, floating: [...data.floating], panels: { ...panels } };
+  // GUI fix #192.2: float geometry is optional; keep only well-formed boxes
+  // for panels that are actually floating (stale entries are dropped).
+  let floatBoxes: Record<string, FloatBox> | undefined;
+  if (data.floatBoxes && typeof data.floatBoxes === "object") {
+    floatBoxes = {};
+    for (const f of data.floating) {
+      const b = data.floatBoxes[f];
+      if (
+        b &&
+        typeof b === "object" &&
+        [b.x, b.y, b.w, b.h].every((n) => typeof n === "number" && !Number.isNaN(n))
+      ) {
+        floatBoxes[f] = { x: b.x, y: b.y, w: b.w, h: b.h };
+      }
+    }
+  }
+  return { root: data.root, floating: [...data.floating], floatBoxes, panels: { ...panels } };
 }

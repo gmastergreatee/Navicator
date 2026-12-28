@@ -904,21 +904,41 @@ html[data-motion="off"] *::after {
   color: var(--nv-text);
 }
 
-/* Floating panels overlay the docked area (Stage C makes them draggable). */
+/* Floating panels overlay the docked area as FREE-MOVABLE windows (GUI fix
+   #192.2): each panel is absolutely positioned at its stored geometry and
+   dragged by its header (the layer itself is pointer-transparent). */
 .nv-dock-floating {
   position: absolute;
   inset: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   pointer-events: none;
 }
 
 .nv-dock-floating .nv-panel {
+  position: absolute;
   pointer-events: auto;
-  flex: 0 0 auto;
-  max-height: 60%;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+/* The header of a floating panel is the move grip (inline geometry wins over
+   the docked 100% sizing; the grip cursor signals free movement). */
+.nv-float-window > .nv-panel-head {
+  cursor: grab;
+  user-select: none;
+}
+
+.nv-float-window > .nv-panel-head:active {
+  cursor: grabbing;
+}
+
+/* Bottom-right resize grip — shrinks/grows the floating window. */
+.nv-float-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  z-index: 2;
 }
 
 .nv-dock-hint {

@@ -283,6 +283,7 @@ export const en = {
     type: "Window type",
     mirror: "Split into mirror",
     resizeSplit: "Resize split panel",
+    resizeWindow: "Resize floating window",
     // Empty-workspace recovery (all panels closed): the hint offers the three
     // ways back — one panel, the picker for any panel, or the default layout.
     emptyAllClosed: "All panels are closed.",
