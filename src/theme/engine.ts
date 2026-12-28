@@ -18,8 +18,13 @@ export interface FontSettings {
   lineHeight: number;
 }
 
+/** Monospace everywhere by default: the UI and the editor share ONE family
+ *  stack (Cascadia Code ships with Windows 11/10 + Terminal, Consolas and
+ *  JetBrains Mono are common fallbacks); the ONLY difference between UI and
+ *  editor typography is the font size (editorSize). Users can change the
+ *  family and size later in Settings > Theme > Fonts. */
 export const DEFAULT_FONTS: FontSettings = {
-  ui: "system-ui, 'Segoe UI', Roboto, sans-serif",
+  ui: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
   editor: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
   editorSize: 13,
   lineHeight: 1.5,

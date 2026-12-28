@@ -50,7 +50,9 @@
   --nv-accent-soft: color-mix(in srgb, var(--nv-accent) 15%, transparent);
   --nv-accent-line: color-mix(in srgb, var(--nv-accent) 70%, transparent);
 
-  --nv-font-ui: system-ui, "Segoe UI", Roboto, sans-serif;
+  /* One monospace family everywhere (matches DEFAULT_FONTS in theme/engine.ts);
+     only the font size differs between UI chrome and the editor. */
+  --nv-font-ui: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   --nv-font-editor: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   --nv-editor-size: 13px;
   --nv-line-height: 1.5;
