@@ -18,7 +18,7 @@ PENDING entry and flip it to `DONE`.
 | 10 | 2026-12-23T05:15Z | git | `git push Github master` (11 commits `4411df5..8cbffb7`: M9 packaging, geometry/updater, F-08, audit docs, F-02/03/04, F-11, screenshot regenerations) | github.com does not resolve (re-probed 2026-12-23 post-audit, still offline) | DONE — pushed `4411df5..4955b3f` (12 commits incl. `4955b3f` retry-log note) in one pass on 2026-12-23 |
 | 11 | 2026-12-23T05:15Z | cargo | `cargo metadata --offline` license audit (android_system_properties 0.1.7 not in local cache) | blocked until network | DONE — full graph resolved online (527 packages); all licenses permissive (MIT/Apache/BSD/ISC/MPL/Zlib/Unicode-3.0/CDLA-Permissive-2.0); only gap was navicator's own missing `license` field, fixed (`license = "MIT"`) (2026-12-23) |
 | 12 | 2026-12-24T00:00Z | git | `git push Github master` (commit 9e2e935, audit #14) | Could not resolve host: github.com | DONE — retried immediately, `94024cb..9e2e935` pushed (2026-12-24) |
-| 13 | 2026-12-24T03:40Z | (user report) | general internet access | user reported "internet is now offline" during GUI audit round 2 | PENDING — GUI/SSMS/intellisense audits proceed locally (CDP + source); websearch/webfetch deferred; retry pushes + any doc lookups when back |
+| 13 | 2026-12-24T03:40Z | (user report) | general internet access | user reported "internet is now offline" during GUI audit round 2 | DONE — connectivity restored 2026-12-28 (websearch works, `git push` verified: remote `Github/master` = local `8d60eca`, 0 behind) |
 
 **Entry #5 detail â€” RESOLVED 2026-12-17:** all keyring code was implemented
 and unit-tested in `src-tauri/src/storage/secrets.rs`: `KeyringSecretStore`
@@ -135,31 +135,37 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
   Watcher automation removed.
 
 
-## 2026-12-26T18:27Z - websearch unavailable (PENDING)
+## 2026-12-26T18:27Z - websearch unavailable — DONE 2026-12-28
 
 - websearch tool returned tool.execution error (no results) while identifying the Windows
   file-dialog 'Path does not exist' message source during batch-4 GUI probe.
-- Retried later; no impact on app code (message is OS-level, not app strings).
+- DONE 2026-12-28: websearch works again (verified with a tiberius query); no impact
+  on app code (message is OS-level, not app strings).
 
 
-## 2026-12-26T19:05Z - docs.rs fetch failed (PENDING)
+## 2026-12-26T19:05Z - docs.rs fetch failed — DONE 2026-12-28
 
 - webfetch of https://docs.rs/tiberius/latest/tiberius/enum.Error.html failed (tool.error unknown)
   while confirming the tiberius Error Display format for audit #151. No impact: the fix
   parses the SQL Server 515 text with an engine-agnostic regex and tests cover it.
+- DONE 2026-12-28: docs.rs direct fetch still fails, but websearch retrieved the same
+  fact — TokenError Display is `'{}' on server {} executing {} on line {} (code: {}, state: {}, class: {})`,
+  matching the runtime error text observed in probes.
 
-## 2026-12-27 - git push failed (PENDING)
+## 2026-12-27 - git push failed — DONE 2026-12-28
 
 - `git push Github master` after dc46b61 + 0df28f9 failed: Could not resolve host github.com
-  (offline window). Commits are local; push when connectivity returns.
+  (offline window). DONE 2026-12-28: connectivity restored; `git push` verified
+  "Everything up-to-date" — remote `Github/master` = `8d60eca` = local HEAD, 0 behind.
 
-## 2026-12-27T14:2xZ - git push failed again (PENDING)
+## 2026-12-27T14:2xZ - git push failed again — DONE 2026-12-28
 
 - `git push Github master` after b825f5c (#167) failed: Could not resolve host github.com
-  (offline window continues). Commits 8044422..b825f5c are local; push when connectivity returns.
+  (offline window continues). DONE 2026-12-28: queue verified empty (remote in sync).
 
-## 2026-12-27T15:4xZ - git push failed again (PENDING)
+## 2026-12-27T15:4xZ - git push failed again — DONE 2026-12-28
 
 - `git push Github master` after 2c5ac00 (#168) failed: Could not resolve host github.com
-  (offline window continues). Commits 8044422..2c5ac00 are local; push when connectivity returns.
+  (offline window continues). DONE 2026-12-28: queue verified empty (remote in sync).
+
 
