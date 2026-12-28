@@ -1854,75 +1854,9 @@ html[data-motion="off"] *::after {
   width: 100%;
 }
 
-/* VS-style auto-hide strip: rendered only while the sidebar is collapsed —
-   a full-height rail at the window edge carrying the panel name vertically
-   (GUI fix #41); clicking it expands the panel back. */
-
-.nv-edge-toggle {
-  position: absolute;
-  top: 50%;
-  left: var(--nv-sidebar-w);
-  transform: translateY(-50%);
-  z-index: 6;
-  /* Fix #6: 14×48 was a sliver; 20×64 gives a real grab target while
-     staying unobtrusive against the sidebar edge. */
-  width: 20px;
-  height: 64px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--nv-border);
-  border-left: none;
-  border-radius: 0 var(--nv-radius) var(--nv-radius) 0;
-  background: var(--nv-bg-raised);
-  color: var(--nv-text-muted);
-  cursor: pointer;
-  transition: left var(--nv-motion-slow) var(--nv-motion-ease),
-    background var(--nv-transition), color var(--nv-transition);
-}
-
-.nv-edge-toggle:hover {
-  background: var(--nv-bg-sunken);
-  color: var(--nv-text);
-}
-
-.nv-edge-toggle svg {
-  width: 12px;
-  height: 12px;
-}
-
-.nv-body[data-sidebar-collapsed] .nv-edge-toggle {
-  left: 0;
-}
-
-/* GUI fix #41: collapsed state becomes a full-height vertical title strip
-   (Visual-Studio style) — chevron on top, panel name written vertically,
-   so the hidden panel is labelled instead of a bare orphan chevron. */
-.nv-body[data-sidebar-collapsed] .nv-edge-toggle.nv-edge-collapsed {
-  top: 0;
-  transform: none;
-  height: 100%;
-  width: 24px;
-  border-radius: 0;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
-}
-
-.nv-edge-label {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--nv-text-muted);
-}
-
-.nv-edge-toggle.nv-edge-collapsed:hover .nv-edge-label {
-  color: var(--nv-text);
-}
+/* GUI fix #192: the "Collapse Connections List" edge strip (.nv-edge-toggle)
+   is removed for now — collapse/expand lives in the panel header icon and the
+   View > Connections List menu item. */
 
 .nv-sidebar-head {
   display: flex;

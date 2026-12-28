@@ -6,8 +6,9 @@
  * override:
  *
  * - Minimal (default): sidebar collapsed via `data-sidebar-collapsed` on
- *   `.nv-body` and `data-collapsed` on the aside; the edge toggle is the
- *   only affordance and persists a per-mode override on click.
+ *   `.nv-body` and `data-collapsed` on the aside; GUI fix #192 removed the
+ *   edge strip — the header collapse icon (and View menu) toggle the state
+ *   and persist a per-mode override on click.
  * - Normal/Advanced: sidebar expanded; unknown mode ids fall back to
  *   Minimal; built-in ids win de-duplication over customs.
  * - Custom modes reuse the same structure and may hide the sidebar.
@@ -169,20 +170,17 @@ describe("AppShell chrome", () => {
 });
 
 describe("AppShell sidebar collapse", () => {
-  it("Minimal (default) renders the collapsed sidebar with the edge toggle ready to expand", () => {
+  it("Minimal (default) renders the collapsed sidebar with NO edge strip (GUI fix #192)", () => {
     const view = render(<AppShell />);
     const body = view.container.querySelector(".nv-body")!;
     expect(body.getAttribute("data-sidebar-collapsed")).toBe("");
     const aside = view.container.querySelector("#nv-connection-list")!;
     expect(aside.getAttribute("data-collapsed")).toBe("");
-    const toggle = view.container.querySelector(".nv-edge-toggle")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.getAttribute("aria-controls")).toBe("nv-connection-list");
-    expect(toggle.getAttribute("title")).toBe(t.sidebar.expand);
-    expect(toggle.getAttribute("aria-label")).toBe(t.sidebar.expand);
-    // GUI fix #41: the collapsed rail is a labelled VS-style vertical strip.
-    expect(toggle.className).toContain("nv-edge-collapsed");
-    expect(toggle.querySelector(".nv-edge-label")?.textContent).toBe(t.connections.title);
+    // The floating strip is gone; expansion lives in the header icon + View menu.
+    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
+    const header = aside.querySelector(".nv-panel-collapse");
+    expect(header).not.toBeNull();
+    expect(header!.getAttribute("title")).toBe(t.sidebar.expand);
   });
 
   it.each(["normal", "advanced"])("the %s mode renders an expanded sidebar", (modeId) => {
@@ -319,11 +317,11 @@ describe("AppShell Stage F: session restore beats mode default", () => {
   });
 });
 
-describe("AppShell edge toggle", () => {
-  it("clicking in Minimal writes a per-mode override, persists it and flips the UI", async () => {
+describe("AppShell sidebar collapse toggles", () => {
+  it("the header expand icon in Minimal writes a per-mode override, persists it and flips the UI", async () => {
     const view = render(<AppShell />);
     await act(async () => {
-      fireEvent.click(view.container.querySelector(".nv-edge-toggle")!);
+      fireEvent.click(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!);
     });
 
     // Store: override written for the ACTIVE mode only; mode default untouched.
@@ -336,8 +334,7 @@ describe("AppShell edge toggle", () => {
       value: expect.objectContaining({ mode: "minimal", sidebarCollapsed: { minimal: false } }),
     });
 
-    // DOM flipped: expanded — and the edge toggle is gone, replaced by the
-    // header collapse icon (VS-style auto-hide).
+    // DOM flipped: expanded — and the header icon now offers collapse again.
     expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
       false,
     );
@@ -349,7 +346,7 @@ describe("AppShell edge toggle", () => {
     expect(header!.getAttribute("title")).toBe(t.sidebar.collapse);
   });
 
-  it("the header collapse icon collapses back (VS-style) via a per-mode override", async () => {
+  it("the header collapse icon collapses back (no strip returns — GUI fix #192)", async () => {
     resetStore({ settings: withMode("normal") });
     const view = render(<AppShell />);
     await act(async () => {
@@ -359,10 +356,8 @@ describe("AppShell edge toggle", () => {
     expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
       true,
     );
-    // Collapsed: the labelled vertical strip returns; the header icon is gone
-    // with the hidden panel.
-    const strip = view.container.querySelector(".nv-edge-toggle.nv-edge-collapsed");
-    expect(strip!.getAttribute("aria-label")).toBe(t.sidebar.expand);
+    // Collapsed: NO strip — the hidden panel's header icon is the only label.
+    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
     expect(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!.getAttribute("title")).toBe(
       t.sidebar.expand,
     );
@@ -382,10 +377,10 @@ describe("AppShell edge toggle", () => {
     expect(Object.keys(store.getState().settings.sidebarCollapsed)).toEqual(["normal"]);
   });
 
-  it("expand via the strip then collapse via the header icon round-trips the same key", async () => {
+  it("expand via the header icon then collapse again round-trips the same key", async () => {
     const view = render(<AppShell />);
     await act(async () => {
-      fireEvent.click(view.container.querySelector(".nv-edge-toggle")!);
+      fireEvent.click(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!);
     });
     expect(store.getState().settings.sidebarCollapsed).toEqual({ minimal: false });
     await act(async () => {

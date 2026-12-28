@@ -185,12 +185,13 @@ describe("App.css: keyframes and shorthands", () => {
     const declarations = [...stripped.matchAll(/(?<![-\w])transition:\s*([^;]+);/g)].map(
       (m) => m[1],
     );
-    // Nine chrome transitions (menu items, icon buttons, sidebar edge, ...)
+    // Eight chrome transitions (menu items, icon buttons, sidebar rail, ...)
     // plus the titlebar brand hover transition, plus the two M2 tree
     // transitions (row hover background, caret rotation), plus the M4
     // review-row hover/dim transition. Every entry must name a var duration
-    // so motion levels can scale or kill them globally.
-    expect(declarations).toHaveLength(13);
+    // so motion levels can scale or kill them globally. (GUI fix #192:
+    // removing the edge strip dropped one chrome transition.)
+    expect(declarations).toHaveLength(12);
     for (const declaration of declarations) {
       for (const entry of declaration.split(",")) {
         const parts = entry.trim().split(/\s+/);
@@ -393,26 +394,21 @@ describe("App.css: sidebar width has one source of truth", () => {
     expect(stripped).not.toMatch(/width:\s*260px/);
   });
 
-  it("the rail, its inner wrapper and the edge toggle all ride the variable", () => {
+  it("the rail and its inner wrapper ride the variable", () => {
     const rail = ruleBlock(stripped, "\n.nv-sidebar {");
     expect(rail).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
     expect(rail).toMatch(/transition:\s*width\s+var\(--nv-motion-slow\)/);
     expect(ruleBlock(stripped, "\n.nv-sidebar-inner {")).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
-    const toggle = ruleBlock(stripped, "\n.nv-edge-toggle {");
-    expect(toggle).toMatch(/left:\s*var\(--nv-sidebar-w\);/);
-    expect(toggle).toMatch(/transition:\s*left\s+var\(--nv-motion-slow\)/);
   });
 
-  it("collapse zeroes the rail width and parks the toggle at the edge", () => {
+  it("collapse zeroes the rail width (GUI fix #192: the edge strip is gone)", () => {
     const collapsedRail = ruleBlock(
       stripped,
       "\n.nv-body[data-sidebar-collapsed] .nv-sidebar {",
     );
     expect(collapsedRail).toMatch(/width:\s*0;/);
     expect(collapsedRail).toMatch(/border-right-width:\s*0;/);
-    expect(
-      ruleBlock(stripped, "\n.nv-body[data-sidebar-collapsed] .nv-edge-toggle {"),
-    ).toMatch(/left:\s*0;/);
+    expect(stripped).not.toMatch(/\.nv-edge-toggle\b/);
   });
 
   it("the other 260px in the file is the palette's max-height, not a width", () => {

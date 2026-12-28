@@ -72,7 +72,7 @@ import {
   toggleSidebarEdge,
   useDockStore,
 } from "../dock/dockStore";
-import { findPanelSlot, PANEL_ID } from "../dock/layout";
+import { PANEL_ID } from "../dock/layout";
 import { flushAll, newTab } from "../editor/workspace";
 
 /** Caption-button cluster for the borderless titlebar (Windows/Linux
@@ -195,9 +195,7 @@ export default function AppShell() {
     };
   }, []);
 
-  // The edge toggle exists only while the connections panel is docked —
-  // custom modes with layout.sidebar false float it (no toggle, no sidebar).
-  const sidebarDocked = findPanelSlot(layout, PANEL_ID.connections) !== null;
+
 
   // Panel content registry (M5 Stage B; Stage D made it TYPE-driven). The
   // type dropdown converts a panel in place, so content follows the panel's
@@ -290,23 +288,9 @@ export default function AppShell() {
       <MenuBar />
 
       <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
-        {/* VS-style auto-hide strip: rendered ONLY while the sidebar is
-            collapsed (GUI fix #41 labels it vertically). The collapse itself
-            is triggered from the panel header icon, so nothing floats over
-            the workspace edge while expanded. */}
-        {sidebarDocked && collapsed && (
-          <button
-            className="nv-edge-toggle nv-edge-collapsed"
-            onClick={() => toggleSidebarEdge()}
-            title={t.sidebar.expand}
-            aria-label={t.sidebar.expand}
-            aria-expanded={false}
-            aria-controls="nv-connection-list"
-          >
-            <Icon name="chevronRight" />
-            <span className="nv-edge-label">{t.connections.title}</span>
-          </button>
-        )}
+        {/* GUI fix #192: the "Collapse Connections List" edge strip is REMOVED
+            for now — collapsing happens from the panel header icon and the
+            View > Connections List menu item; there is no floating strip. */}
 
         <main
           className="nv-workspace"
