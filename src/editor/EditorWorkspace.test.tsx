@@ -380,8 +380,8 @@ async function flush(): Promise<void> {
 }
 
 /** Mount and wait for the initial tabs load to have been issued. */
-async function mount() {
-  const view = render(<EditorWorkspace connection={CONNECTION} />);
+async function mount(panelId?: string) {
+  const view = render(<EditorWorkspace connection={CONNECTION} panelId={panelId} />);
   await waitFor(() =>
     expect(invokeMock).toHaveBeenCalledWith("editor_tabs_list", { connectionId: "conn1" }),
   );
@@ -880,6 +880,79 @@ describe("view state persistence", () => {
     });
     expect(req.scroll_top).toBe(120);
     expect(view.container.querySelector(".nv-unsaved-dot")).toBeNull();
+  });
+
+  // #192 follow-up: dock tabs/mirrors must keep their OWN view state. The
+  // shared tab record is one row for the whole connection, so each panel's
+  // last view is overlaid per panel id and wins on restore.
+  it("keeps per-panel view state across dock tab switches", async () => {
+    tabRows = [row({ id: "a", sql_text: "SELECT 1", selection: null, scroll_top: null })];
+    await mount("p1");
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    act(() => {
+      scrollListener?.({ scrollTop: 120 });
+    });
+    // A second panel records a different scroll — the shared record is now 300.
+    await mount("p2");
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
+    act(() => {
+      scrollListener?.({ scrollTop: 300 });
+    });
+    // Remounting p1 restores ITS own view (120), not the shared 300.
+    cleanup();
+    await mount("p1");
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(3));
+    expect((mockCreate.mock.results[2].value as FakeEditor).setScrollTop).toHaveBeenLastCalledWith(
+      120,
+    );
+  });
+
+  it("ignores the overlay for panels without a panelId (legacy behavior)", async () => {
+    // The persisted record is 300; a legacy (panel-less) mount must restore
+    // that shared value — the per-panel overlay must not shadow it.
+    tabRows = [row({ id: "a", sql_text: "SELECT 1", scroll_top: 300 })];
+    await mount();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect((mockCreate.mock.results[0].value as FakeEditor).setScrollTop).toHaveBeenCalledWith(300);
+  });
+
+  it("restores each workspace tab's own view when switching tabs inside one panel", async () => {
+    // Adversarial: a panel-scoped-only overlay would leak tab b's scroll onto
+    // tab a. The overlay key must be (panel, tab), so tab a gets its own
+    // (empty) view and tab b restores 250.
+    tabRows = [
+      row({ id: "a", sql_text: "SELECT A", scroll_top: null }),
+      row({ id: "b", sql_text: "SELECT B", scroll_top: null }),
+    ];
+    await mount("p1"); // active tab = "b" (most recent)
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    act(() => {
+      scrollListener?.({ scrollTop: 250 });
+    });
+    const ids = Object.values(workspace.getState().tabs).map((tab) => tab.id);
+    act(() => {
+      selectTab(ids[0]); // switch to "a"
+    });
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
+    expect(
+      (mockCreate.mock.results[1].value as FakeEditor).setScrollTop,
+    ).not.toHaveBeenCalledWith(250);
+    act(() => {
+      selectTab(ids[1]); // switch back to "b"
+    });
+    await flush();
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(3));
+    expect((mockCreate.mock.results[2].value as FakeEditor).setScrollTop).toHaveBeenLastCalledWith(
+      250,
+    );
+  });
+
+  it("falls back to the shared tab record for a panel with no overlay entry", async () => {
+    tabRows = [row({ id: "a", sql_text: "SELECT 1", scroll_top: 40 })];
+    await mount("pFresh");
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect((mockCreate.mock.results[0].value as FakeEditor).setScrollTop).toHaveBeenCalledWith(40);
   });
 });
 

@@ -221,7 +221,7 @@ export default function AppShell() {
         return state.selectedNode !== null && selected ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
         ) : selected ? (
-          <EditorWorkspace connection={selected} />
+          <EditorWorkspace connection={selected} panelId={panelId} />
         ) : (
           <Welcome />
         );

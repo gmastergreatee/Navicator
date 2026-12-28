@@ -44,6 +44,7 @@ import {
   useEditorWorkspace,
   workspace,
   type EditorTabState,
+  type SqlTabState,
 } from "./workspace";
 import { docKey, hasPendingChanges, useGridStore } from "./gridStore";
 import { applyTabOrder, loadTabOrder, moveBefore, saveTabOrder } from "./tabOrder";
@@ -60,40 +61,71 @@ function tabIconKind(tab: EditorTabState): IconName {
   return "code";
 }
 
-/** Restore persisted view state and keep it recorded for autosave. */
-function wireView(instance: editor.IStandaloneCodeEditor, id: string): void {
+/** Per-(dock-panel, workspace-tab) view state overlay. The workspace tab
+ *  record is ONE shared document-state row per connection, so without this
+ *  overlay every panel/tab switch converges onto the last written shared
+ *  cursor/scroll (#192 follow-up: "what is the use of tabs if the views do
+ *  not change?"). Each panel keeps its own view per tab for the session; the
+ *  shared tab record still autosaves so a restart restores something sane. */
+type PanelView = Partial<Pick<SqlTabState, "cursor" | "selection" | "scrollTop">>;
+const panelViewStates = new Map<string, PanelView>();
+
+/** Restore persisted view state and keep it recorded for autosave. When the
+ *  (panel, tab) pair has its own overlay entry, that wins over the shared
+ *  tab record. SqlEditor is keyed by tab id, so wireView re-runs on every
+ *  workspace-tab switch — the overlay is what keeps each pair's view stable. */
+function wireView(
+  instance: editor.IStandaloneCodeEditor,
+  id: string,
+  panelId?: string,
+): void {
   const tab = workspace.getState().tabs[id];
   if (!tab || !isEditorTab(tab)) return; // grid tabs carry no view state
-  if (tab.cursor) {
-    instance.setPosition({ lineNumber: tab.cursor.line, column: tab.cursor.col });
+  const overlayKey = panelId !== undefined ? `${panelId}|${id}` : undefined;
+  const overlay = overlayKey !== undefined ? panelViewStates.get(overlayKey) : undefined;
+  const cursor = overlay?.cursor !== undefined ? overlay.cursor : tab.cursor;
+  const selection = overlay?.selection !== undefined ? overlay.selection : tab.selection;
+  const scrollTop = overlay?.scrollTop !== undefined ? overlay.scrollTop : tab.scrollTop;
+  if (cursor) {
+    instance.setPosition({ lineNumber: cursor.line, column: cursor.col });
   }
-  if (tab.selection) {
+  if (selection) {
     instance.setSelection({
-      startLineNumber: tab.selection.start_line,
-      startColumn: tab.selection.start_col,
-      endLineNumber: tab.selection.end_line,
-      endColumn: tab.selection.end_col,
+      startLineNumber: selection.start_line,
+      startColumn: selection.start_col,
+      endLineNumber: selection.end_line,
+      endColumn: selection.end_col,
     });
   }
-  if (tab.scrollTop !== null && tab.scrollTop !== undefined) {
-    instance.setScrollTop(tab.scrollTop);
+  if (scrollTop !== null && scrollTop !== undefined) {
+    instance.setScrollTop(scrollTop);
   }
+  const remember = (patch: PanelView): void => {
+    if (overlayKey === undefined) return;
+    panelViewStates.set(overlayKey, { ...panelViewStates.get(overlayKey), ...patch });
+  };
 
   instance.onDidChangeCursorPosition((e) => {
-    setViewState(id, { cursor: { line: e.position.lineNumber, col: e.position.column } });
+    const view = { cursor: { line: e.position.lineNumber, col: e.position.column } };
+    setViewState(id, view);
+    remember(view);
   });
   instance.onDidChangeCursorSelection((e) => {
-    setViewState(id, {
+    const view = {
       selection: {
         start_line: e.selection.startLineNumber,
         start_col: e.selection.startColumn,
         end_line: e.selection.endLineNumber,
         end_col: e.selection.endColumn,
       },
-    });
+    };
+    setViewState(id, view);
+    remember(view);
   });
   instance.onDidScrollChange((e) => {
-    setViewState(id, { scrollTop: e.scrollTop });
+    const view = { scrollTop: e.scrollTop };
+    setViewState(id, view);
+    remember(view);
   });
 }
 
@@ -108,7 +140,15 @@ function progressText(rs: ReturnType<typeof runStateFor>): string {
   return t.editor.running;
 }
 
-export default function EditorWorkspace({ connection }: { connection: ConnectionSummary }) {
+export default function EditorWorkspace({
+  connection,
+  panelId,
+}: {
+  connection: ConnectionSummary;
+  /** Dock panel hosting this workspace — keys the per-panel view-state
+   *  overlay so mirrored/tabbbed panels keep independent views. */
+  panelId?: string;
+}) {
   const ws = useEditorWorkspace();
   useRuns(); // subscribe to run progress/outcomes
   const app = useApp();
@@ -500,7 +540,7 @@ export default function EditorWorkspace({ connection }: { connection: Connection
           dark={dark}
           onChange={(v) => setText(active.id, v)}
           onReady={(instance) => {
-            wireView(instance, active.id);
+            wireView(instance, active.id, panelId);
             // Registry hub: expose the instance to menu/palette/shortcuts and
             // bind the five editor-scoped commands (once per instance).
             registeredRef.current = instance;
