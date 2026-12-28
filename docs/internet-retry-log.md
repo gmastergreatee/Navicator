@@ -128,7 +128,7 @@ All entries #1â€“#8 are now `DONE`. Restored in one pass:
   host: github.com`. Retry when connectivity returns; queue: `999c3fe`,
   `d5b8731` (backend audit round + F-12/F-13 GUI fixes).
 
-## 2026-12-24T11:25Z - audit-round pushes still offline (PENDING)
+## 2026-12-24T11:25Z - audit-round pushes still offline — DONE
 
 - DONE 2026-12-24: connectivity restored; watcher pushed all queued commits
   (`999c3fe..f8ebc24`) to `Github master`; queue verified empty (0 ahead).
