@@ -97,6 +97,12 @@ impl Session for LoggingSession {
         }
     }
 
+    async fn ping(&self) -> DriverResult<()> {
+        // #169: the liveness probe is pool plumbing, not a user statement —
+        // delegate to the engine's own probe so it stays out of the query log.
+        self.inner.ping().await
+    }
+
     async fn browse(&self, parent: NodeId, opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
         let target = if parent.is_root() {
             "(root)".to_owned()
@@ -263,6 +269,12 @@ pub trait Driver: Send + Sync {
 pub trait Session: Send + Sync {
     /// Execute and return every result set the batch produces, in order.
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>>;
+    /// #169 liveness probe: a trivial round trip that answers `Ok(())` iff the
+    /// session is alive. Default: `SELECT 1` through [`Session::query`]; an
+    /// engine with a cheaper native probe may override.
+    async fn ping(&self) -> DriverResult<()> {
+        self.query(&QueryRequest::sql("SELECT 1")).await.map(|_| ())
+    }
     /// Fetch children of `parent` (root for the top level). Engines return
     /// whatever tree shape they have; the frontend renders it generically.
     /// `opts` controls system-object visibility (default: hidden).
@@ -428,7 +440,20 @@ impl SessionPool {
         cfg: &ConnectionConfig,
     ) -> DriverResult<Arc<dyn Session>> {
         if let Some(existing) = self.get(id) {
-            return Ok(existing);
+            // #169: a pooled session may have died while idle (server restart,
+            // dropped connection). Probe before handing it out so no caller
+            // ever receives a dead handle; a dead one is discarded here and
+            // the fresh-connect path below builds its replacement.
+            if existing.ping().await.is_ok() {
+                return Ok(existing);
+            }
+            {
+                let mut map = self.lock();
+                if matches!(map.get(id), Some(cur) if Arc::ptr_eq(cur, &existing)) {
+                    map.remove(id);
+                }
+            }
+            let _ = existing.close().await;
         }
         // Connect outside the lock (connect is slow; the lock must not be
         // held across an await).
@@ -466,6 +491,51 @@ impl SessionPool {
         let taken = self.lock().remove(id);
         if let Some(session) = taken {
             let _ = session.close().await;
+        }
+    }
+
+    /// #169 liveness probe for the pooled session `id`. `Ok(())` iff a
+    /// session exists for `id` and answers [`Session::ping`]; a dead one is
+    /// removed and closed (best-effort) so the next [`SessionPool::open`]
+    /// builds a replacement, and the engine's error propagates so callers
+    /// know the session died. An unknown id counts as dead.
+    pub async fn reconnect(&self, id: &str) -> DriverResult<()> {
+        let session = self
+            .get(id)
+            .ok_or_else(|| DriverError::Config(format!("no open session for '{id}'")))?;
+        match session.ping().await {
+            Ok(()) => {
+                // Alive: the slot still holds this exact session unless a
+                // concurrent close removed it or an open replaced it — in
+                // both cases our clone is an extra copy to discard. The
+                // guard is scoped with no await inside it (Send future);
+                // the discard close happens only after it is released.
+                let discard = {
+                    let mut map = self.lock();
+                    match map.get(id) {
+                        None => {
+                            map.insert(id.to_owned(), session.clone());
+                            false
+                        }
+                        Some(cur) if !Arc::ptr_eq(cur, &session) => true,
+                        _ => false,
+                    }
+                };
+                if discard {
+                    let _ = session.close().await;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                {
+                    let mut map = self.lock();
+                    if matches!(map.get(id), Some(cur) if Arc::ptr_eq(cur, &session)) {
+                        map.remove(id);
+                    }
+                }
+                let _ = session.close().await;
+                Err(e)
+            }
         }
     }
 }
@@ -511,6 +581,85 @@ mod tests {
     impl Session for FakeSession {
         async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
             Ok(Vec::new())
+        }
+        async fn browse(
+            &self,
+            _parent: NodeId,
+            _opts: &BrowseOptions,
+        ) -> DriverResult<Vec<TreeNode>> {
+            Ok(Vec::new())
+        }
+        async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
+            Ok(String::new())
+        }
+        async fn completion_context(
+            &self,
+            _database: Option<&str>,
+        ) -> DriverResult<Vec<CompletionItem>> {
+            Ok(Vec::new())
+        }
+        async fn close(&self) -> DriverResult<()> {
+            self.closed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// #169 probe fixture: sessions whose liveness the test flips through a
+    /// shared `dead` flag. Every `connect` makes a fresh session and records
+    /// its closed flag in `made` so tests can watch discards.
+    struct PingDriver {
+        dead: Arc<AtomicBool>,
+        made: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+    }
+
+    #[async_trait]
+    impl Driver for PingDriver {
+        fn id(&self) -> &'static str {
+            "ping-fixture"
+        }
+        fn display_name(&self) -> &'static str {
+            "Ping fixture"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                sql_editor: true,
+                catalog_browser: true,
+                crud_grid: true,
+                er_diagrams: true,
+                transactions: true,
+                bulk_import: true,
+                batch_execution: true,
+            }
+        }
+        async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
+            let closed = Arc::new(AtomicBool::new(false));
+            self.made.lock().unwrap().push(closed.clone());
+            Ok(Box::new(PingSession {
+                closed,
+                dead: self.dead.clone(),
+            }))
+        }
+    }
+
+    struct PingSession {
+        closed: Arc<AtomicBool>,
+        dead: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Session for PingSession {
+        async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+            Ok(Vec::new())
+        }
+        async fn ping(&self) -> DriverResult<()> {
+            if self.dead.load(Ordering::SeqCst) {
+                Err(DriverError::Engine {
+                    engine: "ping-fixture",
+                    message: "connection reset by peer".into(),
+                })
+            } else {
+                Ok(())
+            }
         }
         async fn browse(
             &self,
@@ -690,6 +839,65 @@ mod tests {
         pool.close("never-opened").await;
         pool.close("never-opened").await;
         assert!(!pool.contains("never-opened"));
+    }
+
+    // -- #169 liveness probe ---------------------------------------------------
+
+    #[tokio::test]
+    async fn reconnect_reports_alive_and_discards_dead() {
+        let pool = SessionPool::new();
+        let dead = Arc::new(AtomicBool::new(false));
+        let driver = PingDriver {
+            dead: dead.clone(),
+            made: Arc::new(Mutex::new(Vec::new())),
+        };
+        pool.open(&driver, "c1", &dummy_cfg()).await.expect("open");
+        // Alive: stays pooled, untouched.
+        pool.reconnect("c1").await.expect("alive");
+        assert!(pool.contains("c1"));
+        assert!(!driver.made.lock().unwrap()[0].load(Ordering::SeqCst));
+        // Dead: removed from the pool, closed, engine error propagates.
+        dead.store(true, Ordering::SeqCst);
+        let err = pool.reconnect("c1").await.expect_err("dead");
+        assert!(err.to_string().contains("connection reset by peer"));
+        assert!(!pool.contains("c1"));
+        assert!(driver.made.lock().unwrap()[0].load(Ordering::SeqCst));
+        // Unknown id is dead too — and never panics.
+        assert!(pool.reconnect("ghost").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn open_replaces_a_dead_pooled_session() {
+        let dead = Arc::new(AtomicBool::new(false));
+        let driver = PingDriver {
+            dead: dead.clone(),
+            made: Arc::new(Mutex::new(Vec::new())),
+        };
+        let pool = SessionPool::new();
+        let first = pool.open(&driver, "c1", &dummy_cfg()).await.expect("open");
+        dead.store(true, Ordering::SeqCst);
+        // The reuse path pings before handing out: the dead entry is
+        // discarded (and closed) and the caller gets a fresh replacement.
+        let second = pool.open(&driver, "c1", &dummy_cfg()).await.expect("reopen");
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(pool.contains("c1"));
+        assert!(driver.made.lock().unwrap()[0].load(Ordering::SeqCst));
+        assert!(!driver.made.lock().unwrap()[1].load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn reconnect_alive_session_is_not_duplicated() {
+        let dead = Arc::new(AtomicBool::new(false));
+        let driver = PingDriver {
+            dead: dead.clone(),
+            made: Arc::new(Mutex::new(Vec::new())),
+        };
+        let pool = SessionPool::new();
+        let first = pool.open(&driver, "c1", &dummy_cfg()).await.expect("open");
+        pool.reconnect("c1").await.expect("alive");
+        // The alive probe restored the very same Arc — no duplicate session.
+        assert!(Arc::ptr_eq(&first, &pool.get("c1").expect("still pooled")));
+        assert_eq!(driver.made.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

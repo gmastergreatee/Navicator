@@ -208,6 +208,13 @@ export async function openConnection(id: string): Promise<void> {
   await invoke<void>("connection_open", { id });
 }
 
+/** #169 liveness probe for the pooled session `id`. `Ok` iff the session
+ *  answers a ping; a dead (or unknown) session is discarded backend-side, so
+ *  the next `openConnection` builds a replacement. */
+export async function pingConnection(id: string): Promise<void> {
+  await invoke<void>("connection_ping", { id });
+}
+
 /** Close the pooled session for `id`. Idempotent — closing an unknown or
  *  already-closed id is a no-op. */
 export async function closeConnection(id: string): Promise<void> {

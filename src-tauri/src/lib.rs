@@ -146,6 +146,7 @@ pub fn run() {
             commands::engines_list,
             commands::connection_open,
             commands::connection_close,
+            commands::connection_ping,
             commands::catalog_browse,
             commands::object_ddl,
             commands::table_open,

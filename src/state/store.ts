@@ -766,6 +766,46 @@ export async function refreshConnection(connId: string): Promise<void> {
   await loadChildren(connId, "");
 }
 
+/** #169: window regained visibility — probe every session the frontend
+ * believes is open. Dead ones are flagged closed, their cached tree wiped,
+ * and re-bootstrapped so the UI recovers without manual intervention.
+ * Concurrent calls for one connection coalesce into a single probe.
+ * Never rejects. */
+const reconnectInFlight: Record<string, Promise<void>> = {};
+
+export async function reconnectIfLost(): Promise<void> {
+  const s = store.getState();
+  const openIds = Object.keys(s.sessionsOpen).filter((id) => s.sessionsOpen[id]);
+  await Promise.all(
+    openIds.map(async (id) => {
+      const running = reconnectInFlight[id];
+      if (running) return running;
+      const job = (async () => {
+        try {
+          await api.pingConnection(id);
+        } catch {
+          // The user may have closed the connection while the probe ran —
+          // closeSession already cleared its state; do not resurrect it.
+          const cur = store.getState();
+          if (cur.sessionsOpen[id] !== true) return;
+          store.set({
+            sessionsOpen: { ...cur.sessionsOpen, [id]: false },
+            trees: { ...cur.trees, [id]: emptyTreeState() },
+          });
+          killSeqs(id);
+          await bootstrapConnection(id);
+        }
+      })();
+      reconnectInFlight[id] = job;
+      try {
+        await job;
+      } finally {
+        delete reconnectInFlight[id];
+      }
+    }),
+  );
+}
+
 /** Expand/collapse a node. Expanding lazily fetches children the first time
  * (cached subtrees are reused — refresh is explicit). Selecting is a
  * separate action (`selectNode`); the tree wires both to the same gesture. */

@@ -16,6 +16,7 @@ import {
   openManager,
   openPalette,
   openSettings,
+  reconnectIfLost,
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
@@ -40,6 +41,16 @@ export default function App() {
   useEffect(() => {
     startSystemWatch();
     void loadAll();
+  }, []);
+
+  // #169: when the window becomes visible again (un-minimized, alt-tab back),
+  // probe the pooled sessions and re-bootstrap any that died while hidden.
+  useEffect(() => {
+    function onVisibility() {
+      if (document.visibilityState === "visible") void reconnectIfLost();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
   // Capture phase on window: Monaco swallows Ctrl+K/P (chord prefix, quick

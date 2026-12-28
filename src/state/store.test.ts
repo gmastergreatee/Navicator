@@ -51,6 +51,7 @@ import {
   openSettings,
   refreshConnection,
   refreshNode,
+  reconnectIfLost,
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
@@ -936,6 +937,164 @@ describe("M2 bootstrapConnection", () => {
     expect(s.sessionsOpen["c1"]).toBeUndefined();
     expect(s.trees["c1"].errors[""]).toBe("connect boom");
     expect(s.trees["c1"].nodes[""]).toBeUndefined();
+  });
+});
+
+describe("M2 reconnectIfLost (#169)", () => {
+  beforeEach(resetStore);
+
+  it("alive session: probes it and changes nothing", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_ping") return undefined;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await reconnectIfLost();
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("connection_ping", { id: "c1" });
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(true);
+    expect(s.trees["c1"].nodes[""]).toEqual(roots);
+  });
+
+  it("dead session: clears the stale state and re-bootstraps", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_ping") throw new Error("connection reset");
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return roots;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await reconnectIfLost();
+
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(true);
+    expect(s.trees["c1"].nodes[""]).toEqual(roots);
+    expect(s.trees["c1"].errors[""]).toBeNull();
+  });
+
+  it("no open sessions: no calls at all", async () => {
+    store.set({ sessionsOpen: {} });
+    invokeMock.mockResolvedValue(undefined);
+
+    await reconnectIfLost();
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("a stale false flag is not probed", async () => {
+    store.set({ sessionsOpen: { c1: false } });
+    invokeMock.mockResolvedValue(undefined);
+
+    await reconnectIfLost();
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("close during the probe wins: the connection is not resurrected", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    const gate = deferred<void>();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "connection_ping") return gate.promise;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    const probe = reconnectIfLost();
+    await settle();
+    // User closes the connection while the probe is still in flight.
+    await closeSession("c1");
+    gate.resolve();
+    await probe;
+
+    // ping + closeSession's own close — but no reopen of any kind.
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "connection_open"),
+    ).toHaveLength(0);
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBeUndefined();
+    expect(s.trees["c1"]).toBeUndefined();
+  });
+
+  it("re-bootstrap failure lands in the root error slot and never throws", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_ping") throw new Error("connection reset");
+      if (cmd === "connection_open") throw new Error("connect boom");
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await expect(reconnectIfLost()).resolves.toBeUndefined();
+
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(false);
+    expect(s.trees["c1"].errors[""]).toBe("connect boom");
+    expect(s.trees["c1"].nodes[""]).toBeUndefined();
+  });
+
+  it("concurrent probes for one connection coalesce into a single ping", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    seedTree("c1", roots);
+    const gate = deferred<void>();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "connection_ping") return gate.promise;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    const first = reconnectIfLost();
+    const second = reconnectIfLost();
+    await settle();
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "connection_ping"),
+    ).toHaveLength(1);
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "connection_ping"),
+    ).toHaveLength(1);
+  });
+
+  it("probes every open session and revives only the dead ones", async () => {
+    const roots = [treeNode("db:db_test", "db", "db_test", true)];
+    store.set({
+      connections: [summary("c1", "a"), summary("c2", "b")],
+      selectedConnectionId: "c1",
+      sessionsOpen: { c1: true, c2: true },
+      trees: {
+        c1: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {} },
+        c2: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {} },
+      },
+    });
+    invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => {
+      if (cmd === "connection_ping") {
+        if (args?.id === "c2") throw new Error("connection reset");
+        return undefined;
+      }
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return roots;
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await reconnectIfLost();
+
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "connection_ping"),
+    ).toHaveLength(2);
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "connection_open"),
+    ).toHaveLength(1);
+    const s = store.getState();
+    expect(s.sessionsOpen["c1"]).toBe(true);
+    expect(s.sessionsOpen["c2"]).toBe(true);
+    expect(s.trees["c1"].nodes[""]).toEqual(roots);
+    expect(s.trees["c2"].nodes[""]).toEqual(roots);
   });
 });
 

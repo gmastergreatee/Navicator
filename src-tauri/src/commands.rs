@@ -215,6 +215,18 @@ pub async fn connection_open(
     Ok(())
 }
 
+/// #169 liveness probe for connection `id`'s pooled session: `Ok(())` iff
+/// the session answers a ping. A dead (or unknown) session is discarded by
+/// the pool, so the next `connection_open` builds a replacement — any error
+/// here means "the session died".
+#[tauri::command]
+pub async fn connection_ping(
+    pool: State<'_, SessionPool>,
+    id: String,
+) -> Result<(), String> {
+    pool.reconnect(&id).await.map_err(|e| e.to_string())
+}
+
 /// Close the pooled session for `id`. Idempotent: closing an unknown or
 /// already-closed id is a no-op, never an error. M3: also tears down the
 /// connection's EDITOR side — the dedicated editor session and every result

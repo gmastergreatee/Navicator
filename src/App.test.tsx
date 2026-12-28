@@ -672,3 +672,67 @@ describe("boot screen", () => {
     expect(store.getState().loadError).toBe("config db missing");
   });
 });
+
+describe("#169 visibility reconnect", () => {
+  /** Point `document.visibilityState` at a value and fire the event. */
+  function setVisibility(state: string): void {
+    Object.defineProperty(document, "visibilityState", {
+      value: state,
+      configurable: true,
+    });
+    fireEvent(document, new Event("visibilitychange"));
+  }
+
+  it("hidden→visible probes the open sessions; hidden alone does not", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({ sessionsOpen: { c1: true } });
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_ping") return undefined;
+      return null;
+    });
+
+    setVisibility("hidden");
+    await flush();
+    expect(
+      invokeMock.mock.calls.some((c) => c[0] === "connection_ping"),
+    ).toBe(false);
+
+    setVisibility("visible");
+    await flush();
+    expect(invokeMock).toHaveBeenCalledWith("connection_ping", { id: "c1" });
+  });
+
+  it("a dead session is revived through the full chain", async () => {
+    render(<App />);
+    await flush();
+    act(() => {
+      store.set({
+        sessionsOpen: { c1: true },
+        trees: {
+          c1: {
+            nodes: { "": [] },
+            expanded: {},
+            loading: {},
+            errors: {},
+          },
+        },
+      });
+    });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_ping") throw new Error("connection reset");
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "catalog_browse") return [];
+      return null;
+    });
+
+    setVisibility("visible");
+    await flush();
+
+    expect(invokeMock).toHaveBeenCalledWith("connection_open", { id: "c1" });
+    expect(store.getState().sessionsOpen["c1"]).toBe(true);
+    expect(store.getState().trees["c1"].errors[""]).toBeNull();
+  });
+});
