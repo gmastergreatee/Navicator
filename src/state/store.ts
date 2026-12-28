@@ -846,7 +846,14 @@ export function collapseAll(connId: string): void {
  *  Every cached expandable node is marked expanded; expandable nodes whose
  *  children are not cached yet are fetched (they land collapsed — pressing
  *  expand-all again walks one level deeper, the lazy-loading-friendly
- *  behaviour). No-op without a tree. */
+ *  behaviour). No-op without a tree.
+ *
+ *  Audit #187: an expanded parent's cached subtree is walked too. The old
+ *  code skipped expanded parents entirely, so the FIRST press expanded one
+ *  level and every later press was a no-op — the "one level deeper per
+ *  press" contract above was only reachable when the whole subtree happened
+ *  to be cached at press time (the live tree's schema level is fetched by
+ *  the first press, so the table level was unreachable forever). */
 export function expandAll(connId: string): void {
   const s = store.getState();
   const tree = s.trees[connId];
@@ -855,11 +862,17 @@ export function expandAll(connId: string): void {
   const toLoad: string[] = [];
   const walk = (nodes: TreeNode[]): void => {
     for (const n of nodes) {
-      if (!n.has_children || expanded[n.id]) continue;
-      expanded[n.id] = true;
+      if (!n.has_children) continue;
       const kids = tree.nodes[n.id];
-      if (kids !== undefined) walk(kids);
-      else toLoad.push(n.id);
+      if (expanded[n.id]) {
+        // Audit #187: descend into the cached subtree of an already-expanded
+        // node — its deeper (unexpanded) children become this press's targets.
+        if (kids !== undefined) walk(kids);
+      } else {
+        expanded[n.id] = true;
+        if (kids !== undefined) walk(kids);
+        else toLoad.push(n.id);
+      }
     }
   };
   walk(tree.nodes[""] ?? []);
