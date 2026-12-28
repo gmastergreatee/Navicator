@@ -4,8 +4,8 @@ A free, open-source, customizable database administration tool — a Navicat
 alternative focused first on **Microsoft SQL Server**, with a modern,
 revamped UI you can theme and rearrange.
 
-> **Status:** v1.0 — first stable release. See the [changelog](CHANGELOG.md)
-> and the [roadmap](docs/roadmap.md).
+> **Status:** v1.1 — stable. See the [changelog](CHANGELOG.md) and the
+> [roadmap](docs/roadmap.md).
 
 ## Screenshots
 
