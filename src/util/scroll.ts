@@ -186,6 +186,13 @@ export function cancelScroll(el: HTMLElement): void {
   animators.get(el)?.cancel();
 }
 
+/** True while a jump animation is in flight on `el`. Scroll handlers use
+ *  this to skip window updates for the intermediate positions (the final
+ *  position re-fires a scroll event once the animator settles). */
+export function isAnimatingScroll(el: HTMLElement): boolean {
+  return animators.get(el)?.active ?? false;
+}
+
 function currentMotion(): string | undefined {
   if (typeof document === "undefined") return undefined;
   return document.documentElement.dataset.motion;

@@ -2164,7 +2164,9 @@ describe("pager (M4 Stage F)", () => {
     fireEvent.keyDown(goto, { key: "Enter" });
     await waitFor(() => expect(docState().pages.has(GRID_PAGE_SIZE)).toBe(true));
     const grid = view.container.querySelector(".nv-result-grid") as HTMLElement;
-    expect(grid.scrollTop).toBe(599 * ROW_HEIGHT);
+    // Perf pass §4: the jump is lerped (motion setting defaults to normal in
+    // tests), so the target is reached when the animation settles.
+    await waitFor(() => expect(grid.scrollTop).toBe(599 * ROW_HEIGHT));
   });
 
   it("an out-of-range jump clamps to the last row", async () => {

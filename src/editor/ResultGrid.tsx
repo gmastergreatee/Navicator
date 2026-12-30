@@ -16,6 +16,7 @@ import {
   useState,
   type KeyboardEvent,
   type UIEvent,
+  type WheelEvent,
 } from "react";
 import type { ColumnMeta, GridSort } from "../api";
 import { queryPage, sortResult, unsortResult } from "../api";
@@ -26,6 +27,7 @@ import { Icon } from "../components/icons";
 import { copyText } from "../util/clipboard";
 import { columnLabel } from "../util/columnLabel";
 import { createFrameScheduler } from "../util/perf";
+import { animateScroll, cancelScroll, isAnimatingScroll } from "../util/scroll";
 import { csvField, rowToCsv, rowToSql } from "../util/rowCopy";
 import {
   MAX_COL_WIDTH,
@@ -445,15 +447,23 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         if (el !== null) {
           const top = HEADER_HEIGHT + next.row * ROW_HEIGHT;
           const bottom = top + ROW_HEIGHT;
-          if (top < el.scrollTop) el.scrollTop = Math.max(0, top - HEADER_HEIGHT);
-          else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
-          setScrollTop(el.scrollTop);
+          const target =
+            top < el.scrollTop
+              ? Math.max(0, top - HEADER_HEIGHT)
+              : bottom > el.scrollTop + el.clientHeight
+                ? bottom - el.clientHeight
+                : el.scrollTop;
+          // Perf pass §4: lerp the jump (motion-gated) while fetching the
+          // target window immediately so data arrives mid-scroll. Intermediate
+          // positions are skipped by the isAnimatingScroll guard in onScroll.
+          setScrollTop(target);
           const { start, end } = visibleRange(
-            el.scrollTop,
+            target,
             Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT),
             totalRef.current,
           );
           void ensure(resultId, start, end);
+          void animateScroll(el, target);
         }
         return;
       }
@@ -475,6 +485,9 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     (e: UIEvent<HTMLDivElement>): void => {
       const el = e.currentTarget;
       scrollSched.current.schedule(() => {
+        // Mid-jump animation: intermediate positions must not re-window —
+        // the final position re-fires a scroll event once the animator ends.
+        if (isAnimatingScroll(el)) return;
         setScrollTop(el.scrollTop);
         const current = cacheRef.current;
         // Filter mode virtualizes the in-memory row list instead of pages.
@@ -488,6 +501,12 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     },
     [ensure, resultId],
   );
+
+  // Perf pass §4: user wheel input cancels a jump animation outright —
+  // the scroll handler then takes over from the current position.
+  const onWheel = useCallback((e: WheelEvent<HTMLDivElement>): void => {
+    cancelScroll(e.currentTarget);
+  }, []);
 
   if (loadError !== null) {
     // Audit #121: a load failure gets a Retry (CrudGrid parity) — the bump
@@ -548,6 +567,7 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
         className="nv-result-grid"
         ref={scrollRef}
         onScroll={onScroll}
+        onWheel={onWheel}
         onKeyDown={onKeyDown}
         tabIndex={0}
         role="grid"

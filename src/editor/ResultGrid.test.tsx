@@ -32,6 +32,7 @@ import ResultGrid, {
   cellDisplay,
   visibleRange,
   GUTTER_WIDTH,
+  HEADER_HEIGHT,
   OVERSCAN_ROWS,
   PAGE_SIZE,
   ROW_HEIGHT,
@@ -785,6 +786,63 @@ describe("audit #56: PageUp/PageDown/Ctrl+Home navigation", () => {
     fireEvent.keyDown(grid, { key: "PageDown" });
     fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
     expect(view.container.querySelectorAll(".nv-grid-cell-sel")).toHaveLength(0);
+  });
+});
+
+describe("perf pass: lerped jump animation (docs/post-v1/performance.md §4)", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.motion;
+  });
+
+  /** Render a 100-row grid and wait until the first window is on screen. */
+  async function renderHundred(): Promise<HTMLDivElement> {
+    const rows = Array.from({ length: 100 }, (_, i) => [i, `r${i}`]);
+    queryPageMock.mockResolvedValue(page(rows, 100));
+    const view = render(<ResultGrid resultId="r1" />);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-grid-row").length).toBeGreaterThanOrEqual(2),
+    );
+    return view.container.querySelector(".nv-result-grid") as HTMLDivElement;
+  }
+
+  /** PageDown-from-row-0 target (jsdom clientHeight is 0). */
+  const pageDownTarget = (grid: HTMLDivElement): number =>
+    HEADER_HEIGHT + 14 * ROW_HEIGHT - grid.clientHeight;
+
+  it("PageDown lerps through intermediate positions when motion is on", async () => {
+    document.documentElement.dataset.motion = "normal";
+    const grid = await renderHundred();
+    const target = pageDownTarget(grid);
+
+    fireEvent.keyDown(grid, { key: "PageDown" });
+    // Poll for an intermediate frame: strictly between start and target.
+    let mid = -1;
+    const deadline = Date.now() + 600;
+    while (Date.now() < deadline && mid < 0) {
+      await new Promise((r) => setTimeout(r, 8));
+      if (grid.scrollTop > 0 && grid.scrollTop < target) mid = grid.scrollTop;
+    }
+    expect(mid).toBeGreaterThan(0);
+    await waitFor(() => expect(grid.scrollTop).toBe(target));
+  });
+
+  it("PageDown is instant when motion is off", async () => {
+    document.documentElement.dataset.motion = "off";
+    const grid = await renderHundred();
+    fireEvent.keyDown(grid, { key: "PageDown" });
+    expect(grid.scrollTop).toBe(pageDownTarget(grid));
+  });
+
+  it("wheel input cancels a running jump animation", async () => {
+    document.documentElement.dataset.motion = "normal";
+    const grid = await renderHundred();
+    fireEvent.keyDown(grid, { key: "PageDown" });
+    // Wait until the animation is in flight, then interrupt it.
+    await waitFor(() => expect(grid.scrollTop).toBeGreaterThan(0));
+    fireEvent.wheel(grid);
+    const at = grid.scrollTop;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(grid.scrollTop).toBe(at); // frozen at the interruption point
   });
 });
 

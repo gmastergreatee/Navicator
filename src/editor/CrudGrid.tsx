@@ -34,6 +34,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type UIEvent,
+  type WheelEvent,
 } from "react";
 import type { GridChange, GridColumn, GridMeta } from "../api";
 import { en as t } from "../i18n/en";
@@ -44,6 +45,7 @@ import { columnLabel } from "../util/columnLabel";
 import { copyText, readText } from "../util/clipboard";
 import { csvField } from "../util/rowCopy";
 import { createFrameScheduler } from "../util/perf";
+import { animateScroll, cancelScroll, isAnimatingScroll } from "../util/scroll";
 import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
@@ -700,6 +702,9 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     (e: UIEvent<HTMLDivElement>): void => {
       const el = e.currentTarget;
       scrollSched.current.schedule(() => {
+        // Mid-jump animation: intermediate positions must not re-window —
+        // the final position re-fires a scroll event once the animator ends.
+        if (isAnimatingScroll(el)) return;
         setScrollTop(el.scrollTop);
         const fresh = docAt(docKey(connectionId, nodeId));
         if (fresh === undefined || fresh.meta === null) return;
@@ -720,6 +725,12 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     },
     [connectionId, nodeId],
   );
+
+  // Perf pass §4: user wheel input cancels a jump animation outright —
+  // the scroll handler then takes over from the current position.
+  const onWheel = useCallback((e: WheelEvent<HTMLDivElement>): void => {
+    cancelScroll(e.currentTarget);
+  }, []);
 
   // --- M4 Stage F: navigation ------------------------------------------------------
 
@@ -770,8 +781,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
       await ensurePage(connectionId, nodeId, off);
       const el = scrollRef.current;
       if (el !== null) {
-        el.scrollTop = idx * ROW_HEIGHT;
-        setScrollTop(idx * ROW_HEIGHT);
+        // Perf pass §4: lerp the jump (motion-gated). The window state moves
+        // immediately so the just-fetched page renders during the scroll.
+        const target = idx * ROW_HEIGHT;
+        setScrollTop(target);
+        void animateScroll(el, target);
       }
     },
     [connectionId, nodeId],
@@ -1330,6 +1344,7 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
         // virtualized editable grid (omitted when the server total is unknown).
         aria-rowcount={doc.totalRows ?? undefined}
         onScroll={onScroll}
+        onWheel={onWheel}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >
