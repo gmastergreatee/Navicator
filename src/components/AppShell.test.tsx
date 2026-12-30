@@ -82,6 +82,8 @@ function resetStore(patch: Partial<AppState> = {}): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    welcomeOpen: false,
+    welcomeClosing: false,
     panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
@@ -151,11 +153,35 @@ afterEach(() => {
 });
 
 describe("AppShell chrome", () => {
-  it("renders the menu bar and status bar unconditionally, plus the welcome screen", () => {
+  it("renders the menu bar and status bar unconditionally; welcome lives in a dialog, not a panel", () => {
     const view = render(<AppShell />);
     expect(view.container.querySelector(".nv-menubar")).not.toBeNull();
     expect(view.container.querySelector(".nv-statusbar")).not.toBeNull();
-    expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
+    // The welcome screen left the query-editor panel (it is the startup
+    // dialog now); with welcomeOpen false nothing renders in its place.
+    expect(view.container.querySelector(".nv-welcome")).toBeNull();
+  });
+
+  it("welcomeOpen renders the startup dialog and its X closes it", () => {
+    resetStore({ welcomeOpen: true });
+    const view = render(<AppShell />);
+    const card = view.container.querySelector(".nv-modal-card.welcome-card");
+    expect(card).not.toBeNull();
+    // Two-phase close: the X starts the exit phase (still mounted), then
+    // the fallback timeout (jsdom fires no animationend) finishes it.
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(card!.querySelector(".nv-slide-head .nv-icon-btn")!);
+      expect(store.getState().welcomeClosing).toBe(true);
+      expect(store.getState().welcomeOpen).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(800);
+      });
+      expect(store.getState().welcomeOpen).toBe(false);
+      expect(view.container.querySelector(".nv-modal-card.welcome-card")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the menu bar and status bar render in EVERY built-in mode", () => {
@@ -490,7 +516,8 @@ describe("AppShell workspace", () => {
     fireEvent.click(view.container.querySelector(".nv-workspace")!);
     expect(store.getState().selectedConnectionId).toBeNull();
     expect(view.container.querySelector(".nv-editor-workspace")).toBeNull();
-    expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
+    expect(view.container.querySelector(".nv-welcome")).toBeNull();
+    expect(view.container.querySelector(".nv-dock-hint")).not.toBeNull();
   });
 
   it("loadError renders the error banner in the workspace", () => {
@@ -526,7 +553,7 @@ describe("AppShell node-detail workspace (M2)", () => {
     expect(detail!.querySelector(".nv-detail-grid")!.textContent).toContain("dbo.Users");
   });
 
-  it("node detail requires a selected connection too — the guard falls back to welcome", () => {
+  it("node detail requires a selected connection too — the guard falls back to the empty dock hint", () => {
     resetStore({
       connections: [makeConnection("c1", "Dev SQL")],
       settings: withMode("normal"),
@@ -536,7 +563,8 @@ describe("AppShell node-detail workspace (M2)", () => {
     const view = render(<AppShell />);
 
     expect(view.container.querySelector(".nv-node-detail")).toBeNull();
-    expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
+    expect(view.container.querySelector(".nv-welcome")).toBeNull();
+    expect(view.container.querySelector(".nv-dock-hint")).not.toBeNull();
   });
 
   it("Advanced mode keeps the query tabs: node detail lives only in the inspector", () => {

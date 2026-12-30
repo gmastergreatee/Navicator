@@ -23,6 +23,7 @@ import {
   setThemeVariant,
   setWindowOverride,
   setShowSystemObjects,
+  setWelcomeEnabled,
   setHistoryEnabled,
   setHistoryCap,
   useApp,
@@ -233,6 +234,22 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
             </div>
+          </section>
+
+          {/* Startup: the welcome dialog is shown once per launch while this
+              is on. Takes effect on the NEXT start (the current session
+              already made its decision in loadAll). */}
+          <section>
+            <h3>{t.settings.startup}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.welcomeEnabled}
+                onChange={(e) => void setWelcomeEnabled(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.welcomeEnabled}
+            </label>
+            <p className="nv-hint">{t.settings.welcomeEnabledHint}</p>
           </section>
 
           {/* M2: schema browser preference. Persisted only — open trees

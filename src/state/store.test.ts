@@ -40,6 +40,8 @@ import {
   closePalette,
   closeSession,
   closeSettings,
+  closeWelcome,
+  requestCloseWelcome,
   deleteConnection,
   emptyTreeState,
   loadAll,
@@ -66,6 +68,7 @@ import {
   setMode,
   setMotion,
   setShowSystemObjects,
+  setWelcomeEnabled,
   setWindowOverride,
   startSystemWatch,
   store,
@@ -128,6 +131,8 @@ function resetStore(): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    welcomeOpen: false,
+    welcomeClosing: false,
     panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
@@ -327,6 +332,31 @@ describe("loadAll", () => {
     expect(s.connections).toHaveLength(1);
     expect(s.engines).toHaveLength(1);
     expect(s.settings.mode).toBe(DEFAULT_SETTINGS.mode);
+    // Startup dialog: default settings allow it, so it opens once per launch.
+    expect(s.welcomeOpen).toBe(true);
+  });
+
+  it("a stored welcomeEnabled=false keeps the startup dialog shut", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "connections_list":
+          return [];
+        case "engines_list":
+          return [];
+        case "modes_list":
+          return [];
+        case "settings_get":
+          return { welcomeEnabled: false };
+        default:
+          throw new Error(`unexpected command: ${cmd}`);
+      }
+    });
+
+    await loadAll();
+
+    const s = store.getState();
+    expect(s.settings.welcomeEnabled).toBe(false);
+    expect(s.welcomeOpen).toBe(false);
   });
 
   it("records the load error and still marks the app loaded", async () => {
@@ -336,6 +366,37 @@ describe("loadAll", () => {
     const s = store.getState();
     expect(s.loaded).toBe(true);
     expect(s.loadError).toBe("db locked");
+  });
+});
+
+describe("welcome dialog state", () => {
+  beforeEach(resetStore);
+
+  it("closeWelcome dismisses the dialog for this session", () => {
+    store.set({ welcomeOpen: true });
+    closeWelcome();
+    expect(store.getState().welcomeOpen).toBe(false);
+    expect(store.getState().welcomeClosing).toBe(false);
+  });
+
+  it("requestCloseWelcome starts the exit phase; a second call is a no-op", () => {
+    store.set({ welcomeOpen: true });
+    requestCloseWelcome();
+    expect(store.getState().welcomeClosing).toBe(true);
+    expect(store.getState().welcomeOpen).toBe(true);
+    requestCloseWelcome(); // already closing — must not reset
+    expect(store.getState().welcomeClosing).toBe(true);
+  });
+
+  it("requestCloseWelcome is a no-op when the dialog is closed", () => {
+    requestCloseWelcome();
+    expect(store.getState().welcomeClosing).toBe(false);
+  });
+
+  it("setWelcomeEnabled persists the opt-out", async () => {
+    await setWelcomeEnabled(false);
+    expect(store.getState().settings.welcomeEnabled).toBe(false);
+    expect(invokeMock).toHaveBeenCalled();
   });
 });
 

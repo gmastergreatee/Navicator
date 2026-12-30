@@ -29,6 +29,7 @@ import {
   closePanelPicker,
   closeSettings,
   closeImport,
+  closeWelcome,
   openPalette,
   selectActiveMode,
   selectConnection,
@@ -48,7 +49,7 @@ import { Icon } from "./icons";
 import MenuBar from "./MenuBar";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
-import Welcome from "./Welcome";
+import WelcomeDialog from "./Welcome";
 import Tree from "./Tree";
 import EditorWorkspace from "../editor/EditorWorkspace";
 import NodeDetail from "./NodeDetail";
@@ -203,9 +204,10 @@ export default function AppShell() {
   // default, so the pre-dock semantics are preserved exactly: the connections
   // panel renders the Sidebar; the tree panel renders the schema Tree for the
   // selected connection; the queryEditor panel shows the SQL editor for the
-  // selected connection, else the welcome screen — except when a tree node
-  // is selected AND the layout has no inspector panel (Minimal/Normal), where
-  // it covers with the node property pane so node details stay reachable.
+  // selected connection (the startup Welcome moved to its own dialog), and
+  // except when a tree node is selected AND the layout has no inspector panel
+  // (Minimal/Normal), where it covers with the node property pane so node
+  // details stay reachable.
   // Composite types render as their first base type (mirror in Stage E/F).
   const renderPanel = (panelId: string): ReactNode => {
     const type = layout.panels[panelId]?.type ?? panelId;
@@ -231,7 +233,7 @@ export default function AppShell() {
         ) : selected ? (
           <EditorWorkspace connection={selected} panelId={panelId} />
         ) : (
-          <Welcome />
+          <div className="nv-dock-hint">{t.dock.empty}</div>
         );
       }
       case "inspector":
@@ -344,6 +346,7 @@ export default function AppShell() {
       {state.paletteOpen && <CommandPalette onClose={closePalette} />}
       {state.settingsOpen && <SettingsPanel onClose={closeSettings} />}
       {state.aboutOpen && <AboutDialog onClose={closeAbout} />}
+      {state.welcomeOpen && <WelcomeDialog onClose={closeWelcome} />}
       {state.panelPickerOpen && <PanelPicker onClose={closePanelPicker} />}
       {state.importOpen && selected && <ImportWizard connection={selected} onClose={closeImport} />}
     </div>

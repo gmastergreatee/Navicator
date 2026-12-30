@@ -52,6 +52,15 @@ export interface AppState {
   settingsOpen: boolean;
   /** About dialog (Help menu). No exit phase in M1 — closes immediately. */
   aboutOpen: boolean;
+  /** Welcome dialog. Transient (not persisted): set once from
+   * `settings.welcomeEnabled` on every startup/reload, then closed for the
+   * rest of the session. The dialog's checkbox + the Settings panel share
+   * the persisted `settings.welcomeEnabled` key. Two-phase close like the
+   * other overlays: `welcomeClosing` keeps it mounted while the exit
+   * animation plays (motion Off = instant, which is the only level where a
+   * pop-out is acceptable). */
+  welcomeOpen: boolean;
+  welcomeClosing: boolean;
   /** Panel picker (Window > Open panel…): re-adds a closed built-in panel so
    *  an empty workspace can be rebuilt from scratch. No exit phase. */
   panelPickerOpen: boolean;
@@ -114,6 +123,8 @@ const initialState: AppState = {
   paletteOpen: false,
   settingsOpen: false,
   aboutOpen: false,
+  welcomeOpen: false,
+  welcomeClosing: false,
   panelPickerOpen: false,
   importOpen: false,
   managerClosing: false,
@@ -211,13 +222,17 @@ export async function loadAll(): Promise<void> {
       api.modesList(),
       api.settingsGet(SETTINGS_KEY),
     ]);
+    const settings = mergeSettings(settingsJson);
     store.set({
       loaded: true,
       loadError: null,
       connections,
       engines,
       customs,
-      settings: mergeSettings(settingsJson),
+      settings,
+      // Startup-only dialog: open once per launch when the user hasn't
+      // opted out (Settings panel / the dialog's own checkbox).
+      welcomeOpen: settings.welcomeEnabled,
     });
     applyTheme(store.getState());
   } catch (e) {
@@ -956,6 +971,28 @@ export async function loadNodeDdl(connId: string, node: TreeNode): Promise<strin
 export async function setShowSystemObjects(show: boolean): Promise<void> {
   const s = store.getState();
   await persistSettings({ ...s.settings, showSystemObjects: show });
+}
+
+/** Close the welcome dialog for this session (it never reopens until the
+ * next startup/reload). Finishes the exit phase — the only caller is the
+ * overlay's animation-end hook. */
+export function closeWelcome(): void {
+  store.set({ welcomeOpen: false, welcomeClosing: false });
+}
+
+/** Start the welcome dialog's exit phase; `closeWelcome` finishes it once
+ * the exit animation ends. */
+export function requestCloseWelcome(): void {
+  const s = store.getState();
+  if (!s.welcomeOpen || s.welcomeClosing) return;
+  store.set({ welcomeClosing: true });
+}
+
+/** Persist the welcome-dialog opt-out. Shared by the dialog's checkbox and
+ * the Settings panel; takes effect on the NEXT startup. */
+export async function setWelcomeEnabled(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, welcomeEnabled: enabled });
 }
 
 /** M8: persist the history privacy toggle. Mirrored into the flat

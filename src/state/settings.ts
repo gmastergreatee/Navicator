@@ -42,6 +42,9 @@ export interface UiSettings {
    * `information_schema`, `is_ms_shipped`). Default off — matches the
    * backend `BrowseOptions` default. */
   showSystemObjects: boolean;
+  /** Show the welcome dialog once per startup. Default on; the dialog itself
+   * carries a matching opt-out checkbox (same key). */
+  welcomeEnabled: boolean;
   /** M8: record every editor run in the local history (backend honors the
    * same `history.enabled` key when pruning/recording). Default on. */
   historyEnabled: boolean;
@@ -80,6 +83,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   motion: "normal",
   sidebarCollapsed: {},
   showSystemObjects: false,
+  welcomeEnabled: true,
   historyEnabled: true,
   historyCap: 500,
   gridIdentityEditing: {},
@@ -212,6 +216,11 @@ export function mergeSettings(stored: unknown): UiSettings {
     // (off), so a corrupt stored value degrades safely.
     showSystemObjects:
       typeof raw.showSystemObjects === "boolean" ? raw.showSystemObjects : d.showSystemObjects,
+    // Same defensive merge for the welcome-dialog opt-out (default ON — it
+    // only stops when the user explicitly turns it off, via the dialog's
+    // checkbox or the Settings panel).
+    welcomeEnabled:
+      typeof raw.welcomeEnabled === "boolean" ? raw.welcomeEnabled : d.welcomeEnabled,
     // Same defensive merge for the M8 privacy toggle (default ON — recording
     // only stops when the user explicitly turns it off).
     historyEnabled:

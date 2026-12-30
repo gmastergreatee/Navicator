@@ -2304,6 +2304,33 @@ html[data-motion="off"] *::after {
   width: 980px;
 }
 
+/* Welcome dialog (startup-only overlay): a narrower centered modal. The
+   in-card welcome content keeps its staggered entrance; the panel's
+   height:100% fill and radial backdrop are neutralised inside the card. */
+
+.nv-modal-card.welcome-card {
+  width: 540px;
+}
+
+.nv-modal-card .nv-welcome {
+  height: auto;
+  padding: 8px 24px 14px;
+}
+
+.nv-welcome-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--nv-border);
+}
+
+.nv-welcome-foot label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+  cursor: pointer;
+}
+
 /* About dialog: centered small modal. No exit phase in M1 (the three main
    overlays carry the two-phase close machinery). */
 

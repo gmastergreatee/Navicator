@@ -21,6 +21,7 @@ import {
   requestClosePalette,
   requestCloseSettings,
   requestCloseImport,
+  requestCloseWelcome,
   selectNode,
   startSystemWatch,
   store,
@@ -146,6 +147,7 @@ export default function App() {
           (s.paletteOpen && !s.paletteClosing) ||
           (s.settingsOpen && !s.settingsClosing) ||
           s.aboutOpen ||
+          s.welcomeOpen ||
           (s.importOpen &&
             !s.importClosing &&
             s.connections.some((c) => c.id === s.selectedConnectionId));
@@ -174,10 +176,12 @@ export default function App() {
         // Audit #101: close ONLY the topmost overlay. Every overlay shares
         // the .nv-overlay scrim z-index, so the visual stacking order is the
         // AppShell DOM order: Panel picker > Import > About > Settings >
-        // Palette > Manager. Overlays already in their exit phase are skipped
-        // — they are fading, not the visible topmost (a double-tap unwinds two
-        // levels). The requestCloseX helpers stay self-guarded; About and the
-        // panel picker have no exit phase.
+        // Palette > Manager > Welcome (the startup dialog sits at the bottom
+        // of the stack — Manager/Settings opened from it close first).
+        // Overlays already in their exit phase are skipped — they are fading,
+        // not the visible topmost (a double-tap unwinds two levels). The
+        // requestCloseX helpers stay self-guarded; About and the panel picker
+        // have no exit phase.
         const s = store.getState();
         const importMounted =
           s.importOpen &&
@@ -189,6 +193,7 @@ export default function App() {
         else if (s.settingsOpen && !s.settingsClosing) requestCloseSettings();
         else if (s.paletteOpen && !s.paletteClosing) requestClosePalette();
         else if (s.managerOpen && !s.managerClosing) requestCloseManager();
+        else if (s.welcomeOpen && !s.welcomeClosing) requestCloseWelcome();
         // Audit #150: last resort — with no overlay open, Escape dismisses the
         // node detail pane (which covers the entire workspace) back to tabs.
         else if (s.selectedNode !== null) selectNode(null);

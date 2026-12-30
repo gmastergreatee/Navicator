@@ -43,6 +43,8 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+  welcomeOpen: false,
+  welcomeClosing: false,
     panelPickerOpen: false,
     importOpen: false,
     managerClosing: false,

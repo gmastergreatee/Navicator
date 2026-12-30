@@ -80,6 +80,7 @@ export const en = {
     engineFallback: "SQL Server",
   },
   welcome: {
+    dialogTitle: "Welcome",
     tipsTitle: "Power tips",
     tipPalette: "Everything is a command — open the palette and search connections, modes, themes and actions.",
     tipSidebar: "Test, edit and delete connections right from the sidebar.",
@@ -171,6 +172,10 @@ export const en = {
   settings: {
     title: "Settings",
     appearance: "Appearance",
+    startup: "Startup",
+    welcomeEnabled: "Show welcome screen at startup",
+    welcomeEnabledHint:
+      "Shows the welcome dialog when Navicator starts. Turning this off only takes effect on the next start.",
     schema: "Schema",
     showSystemObjects: "Show system objects",
     showSystemObjectsHint:

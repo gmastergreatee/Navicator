@@ -66,6 +66,10 @@ function resetStore(): void {
     paletteOpen: false,
     settingsOpen: false,
     aboutOpen: false,
+    // loadAll (booted by App's effect) opens the welcome dialog by default —
+    // reset it or the modal guard swallows every Ctrl+W/S chord.
+    welcomeOpen: false,
+    welcomeClosing: false,
     panelPickerOpen: false,
     managerClosing: false,
     paletteClosing: false,
@@ -94,7 +98,10 @@ beforeEach(() => {
       case "modes_list":
         return [];
       case "settings_get":
-        return null; // mergeSettings(null) → defaults
+        // Opt the welcome dialog out: it is the startup-only overlay, and
+        // its modal guard would swallow every Ctrl+W/S chord in the tests
+        // that never expect it (loadAll opens it by default otherwise).
+        return { welcomeEnabled: false };
       default:
         return null;
     }
