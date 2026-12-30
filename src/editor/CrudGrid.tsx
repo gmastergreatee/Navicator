@@ -43,6 +43,7 @@ import { Icon } from "../components/icons";
 import { columnLabel } from "../util/columnLabel";
 import { copyText, readText } from "../util/clipboard";
 import { csvField } from "../util/rowCopy";
+import { createFrameScheduler } from "../util/perf";
 import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
 import { setGridIdentityEditing, useApp } from "../state/store";
@@ -322,6 +323,10 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const gotoInputRef = useRef<HTMLInputElement | null>(null);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Perf pass §2: coalesce scroll events to one window update per frame
+  // (latest wins); the callback reads scrollTop at frame time.
+  const scrollSched = useRef(createFrameScheduler());
+  useEffect(() => () => scrollSched.current.cancel(), []);
 
   // Audit #136: a keyboard-driven editor close unmounts the overlay and drops
   // focus to BODY — arrows/typing go dead until the next click. Every such
@@ -694,22 +699,24 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>): void => {
       const el = e.currentTarget;
-      setScrollTop(el.scrollTop);
-      const fresh = docAt(docKey(connectionId, nodeId));
-      if (fresh === undefined || fresh.meta === null) return;
-      const totalRendered = loadedEndFor(fresh) + fresh.inserts.length;
-      if (totalRendered === 0) return;
-      const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
-      const { start, end } = visibleRange(el.scrollTop, viewport, totalRendered);
-      // Fetch every missing PAGE_SIZE window covering the visible range. The
-      // store dedupes cached/in-flight windows and drops stale generations.
-      for (
-        let off = Math.floor(start / GRID_PAGE_SIZE) * GRID_PAGE_SIZE;
-        off < end;
-        off += GRID_PAGE_SIZE
-      ) {
-        if (!fresh.pages.has(off)) void ensurePage(connectionId, nodeId, off);
-      }
+      scrollSched.current.schedule(() => {
+        setScrollTop(el.scrollTop);
+        const fresh = docAt(docKey(connectionId, nodeId));
+        if (fresh === undefined || fresh.meta === null) return;
+        const totalRendered = loadedEndFor(fresh) + fresh.inserts.length;
+        if (totalRendered === 0) return;
+        const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
+        const { start, end } = visibleRange(el.scrollTop, viewport, totalRendered);
+        // Fetch every missing PAGE_SIZE window covering the visible range. The
+        // store dedupes cached/in-flight windows and drops stale generations.
+        for (
+          let off = Math.floor(start / GRID_PAGE_SIZE) * GRID_PAGE_SIZE;
+          off < end;
+          off += GRID_PAGE_SIZE
+        ) {
+          if (!fresh.pages.has(off)) void ensurePage(connectionId, nodeId, off);
+        }
+      });
     },
     [connectionId, nodeId],
   );

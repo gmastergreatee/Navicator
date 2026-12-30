@@ -301,9 +301,17 @@ describe("ResultGrid paging", () => {
     const scroller = view.container.querySelector(".nv-result-grid") as HTMLDivElement;
     scroller.scrollTop = 600 * ROW_HEIGHT; // rows in the pending page-500 window
     fireEvent.scroll(scroller);
+    // Perf pass: scroll state is coalesced into the next animation frame, so
+    // wait for the scroll-driven fetch (proof the coalesced handler ran) and
+    // for the rendered window to move past page 0 before asserting.
     await waitFor(() =>
-      expect(view.container.querySelectorAll(".nv-grid-td").length).toBeGreaterThan(0),
+      expect(queryPageMock).toHaveBeenCalledWith("r1", PAGE_SIZE, PAGE_SIZE),
     );
+    await waitFor(() => {
+      const rows = [...view.container.querySelectorAll(".nv-grid-row")];
+      const minIdx = Math.min(...rows.map((r) => Number(r.getAttribute("aria-rowindex"))));
+      expect(minIdx).toBeGreaterThan(PAGE_SIZE + 1);
+    });
 
     // Rows are windowed but their data has not arrived: empty cells only
     // (the gutter still shows the row number).

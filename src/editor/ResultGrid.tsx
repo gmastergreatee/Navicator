@@ -25,6 +25,7 @@ import ContextMenu from "../components/ContextMenu";
 import { Icon } from "../components/icons";
 import { copyText } from "../util/clipboard";
 import { columnLabel } from "../util/columnLabel";
+import { createFrameScheduler } from "../util/perf";
 import { csvField, rowToCsv, rowToSql } from "../util/rowCopy";
 import {
   MAX_COL_WIDTH,
@@ -131,6 +132,13 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const filterRef = useRef<HTMLInputElement | null>(null);
   const inflight = useRef<Set<number>>(new Set());
   const cacheRef = useRef<PageCache | null>(null);
+  // Perf pass §2: scroll events are coalesced to one window update per frame
+  // (latest wins) — smooth scrolling and programmatic assignment can stack
+  // several scroll events within a frame, and each one used to re-render and
+  // refetch. The callback reads scrollTop at frame time, so intermediate
+  // positions are simply skipped.
+  const scrollSched = useRef(createFrameScheduler());
+  useEffect(() => () => scrollSched.current.cancel(), []);
   // Audit #166: latest-value mirrors updated synchronously during render so
   // event handlers (scroll/keyboard/resize) always see the current value —
   // an effect would leave a stale window between render and commit.
@@ -466,16 +474,17 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>): void => {
       const el = e.currentTarget;
-      setScrollTop(el.scrollTop);
-      const current = cacheRef.current;
-      // Filter mode virtualizes the in-memory row list instead of pages.
-      if (current === null || totalRef.current === 0) return;
-      // The sticky header occupies the first HEADER_HEIGHT px of scroll
-      // content, so raw scrollTop already maps one-to-one onto canvas rows.
-      const contentScroll = el.scrollTop;
-      const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
-      const { start, end } = visibleRange(contentScroll, viewport, totalRef.current);
-      void ensure(resultId, start, end);
+      scrollSched.current.schedule(() => {
+        setScrollTop(el.scrollTop);
+        const current = cacheRef.current;
+        // Filter mode virtualizes the in-memory row list instead of pages.
+        if (current === null || totalRef.current === 0) return;
+        // The sticky header occupies the first HEADER_HEIGHT px of scroll
+        // content, so raw scrollTop already maps one-to-one onto canvas rows.
+        const viewport = Math.max(ROW_HEIGHT, el.clientHeight - HEADER_HEIGHT);
+        const { start, end } = visibleRange(el.scrollTop, viewport, totalRef.current);
+        void ensure(resultId, start, end);
+      });
     },
     [ensure, resultId],
   );
