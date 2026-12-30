@@ -48,6 +48,7 @@ import {
 } from "./workspace";
 import { docKey, hasPendingChanges, useGridStore } from "./gridStore";
 import { applyTabOrder, loadTabOrder, moveBefore, saveTabOrder } from "./tabOrder";
+import { scrollTabIntoView, useWheelHorizontalScroll } from "../util/wheelScroll";
 import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import ContextMenu from "../components/ContextMenu";
 import { Icon, kindIcon, type IconName } from "../components/icons";
@@ -262,6 +263,18 @@ export default function EditorWorkspace({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const orderedTabs = applyTabOrder(tabs, tabOrder);
 
+  // Post-v1 dock pass: the wheel scrolls the query tab bar horizontally when it
+  // overflows, and the active tab is scrolled into view on every selection
+  // change so the tab the user works on is always visible.
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  useWheelHorizontalScroll(tabBarRef);
+  useEffect(() => {
+    const bar = tabBarRef.current;
+    if (bar === null || activeId === null) return;
+    const tab = bar.querySelector<HTMLElement>(`[data-tab-id="${activeId}"]`);
+    if (tab !== null) scrollTabIntoView(bar, tab);
+  }, [activeId]);
+
   // Fix #25: inline tab rename (double-click the name, or the right-click menu).
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const commitRename = (id: string, raw: string): void => {
@@ -314,7 +327,7 @@ export default function EditorWorkspace({
       {/* Controls row: the tab bar scrolls horizontally on its own so Run/
           Cancel never hide behind overflowing tabs. */}
       <div className="nv-editor-controls">
-      <div className="nv-tab-bar" role="tablist" aria-label={t.editor.newTab}>
+      <div className="nv-tab-bar" role="tablist" aria-label={t.editor.newTab} ref={tabBarRef}>
         {orderedTabs.map((tab) => (
           <div
             key={tab.id}

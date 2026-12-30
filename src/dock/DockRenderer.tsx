@@ -20,7 +20,7 @@
  * All mutations go through the dockStore actions; the renderer is pure view.
  */
 
-import { Fragment, useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
 import {
@@ -40,6 +40,7 @@ import {
 import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockMoveFloat, dockReorder, dockResize, dockRetype, dockStore } from "./dockStore";
 import { openPanelPicker } from "../state/store";
 import { clearDropTarget, endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
+import { scrollTabIntoView, useWheelHorizontalScroll } from "../util/wheelScroll";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
  *  affordance classes (acceptance: the gestures are visually distinct). */
@@ -199,6 +200,17 @@ function TabStrip({
 }) {
   const drag = useDragStore();
   const [hint, setHint] = useState<{ id: string; before: boolean } | null>(null);
+  // Post-v1 dock pass: the wheel scrolls an overflowing strip horizontally, and
+  // the active tab is scrolled into view whenever the selection changes (e.g.
+  // keyboard activation walking past the edge).
+  const stripRef = useRef<HTMLDivElement>(null);
+  useWheelHorizontalScroll(stripRef);
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (strip === null) return;
+    const tab = strip.querySelector<HTMLElement>(`[data-panel-id="${node.active}"]`);
+    if (tab !== null) scrollTabIntoView(strip, tab);
+  }, [node.active]);
 
   const landingBefore = (e: React.DragEvent<HTMLButtonElement>): boolean => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -223,7 +235,7 @@ function TabStrip({
   };
 
   return (
-    <div className="nv-tabstrip" role="tablist">
+    <div className="nv-tabstrip" role="tablist" ref={stripRef}>
       {node.panels.map((panelId) => {
         const active = panelId === node.active;
         const hintClass =

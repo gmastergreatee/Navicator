@@ -938,6 +938,20 @@ describe("DockRenderer tab-strip reorder (post-v1 dock pass)", () => {
     dragFire(tabA, "drop", 10, 10); // drop on the dragged tab itself
     expect(panelsIn("g1")).toEqual(["a", "b", "c"]);
   });
+
+  it("the wheel scrolls an overflowing strip horizontally", () => {
+    dockStore.setLayout(triLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const strip = view.container.querySelector(".nv-tabstrip")!;
+    Object.defineProperty(strip, "scrollWidth", { value: 400, configurable: true });
+    Object.defineProperty(strip, "clientWidth", { value: 200, configurable: true });
+
+    act(() => {
+      strip.dispatchEvent(new WheelEvent("wheel", { cancelable: true, bubbles: true, deltaY: 60 }));
+    });
+    expect(strip.scrollLeft).toBe(60);
+  });
 });
 
 describe("DockRenderer type dropdown (Stage D)", () => {
