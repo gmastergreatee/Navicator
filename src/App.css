@@ -960,6 +960,32 @@ html[data-motion="off"] *::after {
   z-index: 2;
 }
 
+/* Fix E — floated-panel OS windows (PanelWindowHost). The window root is
+   .nv-app (height/flex column) plus this marker; the titlebar reuses the
+   .nv-titlebar chrome verbatim. The content wrapper mirrors the docked
+   host's .nv-panel sizing so the shared panel content lays out identically
+   in both windows. */
+.nv-panel-window-title {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--nv-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-panel-window-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .nv-dock-hint {
   padding: 12px;
   color: var(--nv-text-faint);
