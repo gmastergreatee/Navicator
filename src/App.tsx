@@ -33,6 +33,7 @@ import { selectTab, selectTabInPanel, tabsFor, workspace } from "./editor/worksp
 import { cycleTabId } from "./editor/tabCycle";
 import { reloadWebview } from "./util/window";
 import { startHostReplication } from "./dock/replicate";
+import { startPanelWindowBridge } from "./dock/panelWindows";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
 import { en as t } from "./i18n/en";
@@ -54,9 +55,16 @@ export default function App() {
   useEffect(() => {
     startSystemWatch();
     void loadAll();
-    // Fix E (E3): keep every floated panel window's stores in sync with this
-    // window (idempotent — StrictMode double-mount safe; no-op in jsdom).
-    return startHostReplication();
+    // Fix E (E3/E4): keep every floated panel window's stores in sync with
+    // this window, and translate their Dock/Close announcements into
+    // dockBack/dockClose (idempotent — StrictMode double-mount safe; no-op
+    // in jsdom).
+    const stopReplication = startHostReplication();
+    const stopBridge = startPanelWindowBridge();
+    return () => {
+      stopReplication();
+      stopBridge();
+    };
   }, []);
 
   // #169: when the window becomes visible again (un-minimized, alt-tab back),

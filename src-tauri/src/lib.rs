@@ -39,7 +39,15 @@ pub fn run() {
                     // pending persists, then destroy (destroy bypasses
                     // CloseRequested, so this cannot loop).
                     api.prevent_close();
-                    let _ = window.emit("nv-flush-and-close", ());
+                    // Fix E (E4): target THIS window only — a panel window's
+                    // close must not make the main window flush-then-destroy.
+                    let _ = window.emit_to(window.label(), "nv-flush-and-close", ());
+                    return;
+                }
+                // Fix E (E4): panel windows track their own float box in the
+                // frontend layout (onMoved/onResized -> dockMoveFloat) — the
+                // main-window geometry setting must not be clobbered by them.
+                if window.label() != "main" {
                     return;
                 }
                 let force = matches!(event, WindowEvent::Destroyed);

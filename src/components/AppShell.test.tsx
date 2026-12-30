@@ -56,6 +56,9 @@ vi.mock("../util/window", () => ({
   reloadWebview: vi.fn(),
   toggleMaximizeWindow: vi.fn(),
   onWindowResized: vi.fn(() => () => {}),
+  // Fix E (E4): dockStore -> panelWindows now imports this; false keeps the
+  // panel-window manager inert in jsdom.
+  tauriAvailable: () => false,
 }));
 // M3: the editor workspace pulls in monaco via a static import chain; the
 // ?worker import cannot resolve under vitest, so stub the setup module.

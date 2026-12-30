@@ -46,6 +46,7 @@ import {
   store,
   toggleSidebarCollapsed,
 } from "../state/store";
+import { setPanelHost, syncPanelWindows } from "./panelWindows";
 
 export interface DockStoreState {
   layout: DockLayout;
@@ -76,6 +77,9 @@ class DockStore {
   setLayout(layout: DockLayout, dirty = true): void {
     this.state = { layout, dirty };
     this.emit();
+    // Fix E (E4): reconcile the floated-panel OS windows (open/close only —
+    // existing windows are never repositioned here; the OS owns them).
+    void syncPanelWindows(layout);
     if (dirty) scheduleDockPersist();
   }
 }
@@ -280,3 +284,13 @@ function firstPanelId(root: DockLayout["root"]): string | null {
   }
   return null;
 }
+
+// Fix E (E4): wire dockStore into the floated-panel window manager. The import
+// is one-way (dockStore -> panelWindows); panelWindows imports nothing from
+// this module — these callbacks are its only handle back into the store.
+setPanelHost({
+  getLayout: () => dockStore.getState().layout,
+  moveFloat: dockMoveFloat,
+  dockBack,
+  dockClose,
+});

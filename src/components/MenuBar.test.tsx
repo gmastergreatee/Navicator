@@ -38,6 +38,9 @@ vi.mock("../util/window", () => ({
   minimizeWindow: vi.fn(),
   reloadWebview: vi.fn(),
   toggleMaximizeWindow: vi.fn(),
+  // Fix E (E4): dockStore -> panelWindows now imports this; false keeps the
+  // panel-window manager inert in jsdom.
+  tauriAvailable: () => false,
 }));
 
 function resetStore(): void {
