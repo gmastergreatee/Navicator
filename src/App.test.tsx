@@ -420,6 +420,37 @@ describe("global keyboard shortcuts", () => {
     expect(y.id).not.toBe(x.id);
   });
 
+  it("Ctrl+Tab cycles ONLY the focused panel's tabs (Fix H extension)", async () => {
+    resetWorkspace();
+    render(<App />);
+    await flush();
+    const a = newTab("c1");
+    const b = newTab("c1");
+    act(() => {
+      workspace.set({
+        activeByConnection: { c1: a.id },
+        activeByPanel: { p1: a.id, p2: a.id },
+      });
+      store.set({ selectedConnectionId: "c1" });
+    });
+
+    // Focus inside panel p1 — the cycle must advance p1's own selection
+    // and leave p2's override untouched.
+    const p1 = document.createElement("div");
+    p1.className = "nv-panel";
+    p1.setAttribute("data-panel-id", "p1");
+    p1.tabIndex = 0;
+    document.body.appendChild(p1);
+    p1.focus();
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+
+    expect(workspace.getState().activeByPanel["p1"]).toBe(b.id);
+    expect(workspace.getState().activeByPanel["p2"]).toBe(a.id);
+    // The connection-level mirror still tracks the cycle (external consumers).
+    expect(workspace.getState().activeByConnection["c1"]).toBe(b.id);
+    p1.remove();
+  });
+
   // Audit #47: Ctrl+W closes the active tab globally (not just in Monaco).
   it("Ctrl+W closes the active clean tab from outside the editor", async () => {
     resetWorkspace();

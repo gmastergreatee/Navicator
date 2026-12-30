@@ -29,12 +29,23 @@ import {
 } from "./state/store";
 import { openSqlFile, saveSqlFile } from "./editor/fileActions";
 import { closeActiveTab, saveActiveTab } from "./editor/actions";
-import { selectTab, tabsFor, workspace } from "./editor/workspace";
+import { selectTab, selectTabInPanel, tabsFor, workspace } from "./editor/workspace";
 import { cycleTabId } from "./editor/tabCycle";
 import { reloadWebview } from "./util/window";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
 import { en as t } from "./i18n/en";
+
+/** The dock panel element that currently owns focus (Fix H: the Ctrl+Tab
+ * cycle scopes to it). Walks up from document.activeElement to the nearest
+ * `.nv-panel[data-panel-id]`; null when focus sits outside any panel
+ * (menu bar, status bar, dock tab strip, overlays) — the caller then falls
+ * back to the connection-level selection. */
+function focusedPanelElement(): HTMLElement | null {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return null;
+  return el.closest<HTMLElement>(".nv-panel[data-panel-id]");
+}
 
 export default function App() {
   const state = useApp();
@@ -110,22 +121,30 @@ export default function App() {
         openSettings();
         return;
       }
-      // GUI fix #39: Ctrl+Tab / Ctrl+Shift+Tab cycles the selected
-      // connection's editor tabs in tab-bar order (wrap-around). Monaco does
-      // not claim Tab chords, so the capture phase sees them everywhere.
+      // GUI fix #39: Ctrl+Tab / Ctrl+Shift+Tab cycles editor tabs in tab-bar
+      // order (wrap-around). Monaco does not claim Tab chords, so the capture
+      // phase sees them everywhere. Fix H extension: when focus sits inside a
+      // dock panel, the cycle is SCOPED to that panel — its own per-panel
+      // selection advances and the other editor panels keep their tabs (the
+      // reported bug: cycling changed the active tab in ALL query-editor
+      // panels). Without a focused panel it falls back to the connection-level
+      // selection, exactly as before.
       if ((e.ctrlKey || e.metaKey) && e.key === "Tab") {
-        const connId = store.getState().selectedConnectionId;
+        const ws = workspace.getState();
+        const panelEl = focusedPanelElement();
+        const panelId = panelEl?.getAttribute("data-panel-id") ?? null;
+        const panelSel = panelId !== null ? (ws.activeByPanel[panelId] ?? null) : null;
+        const panelTab = panelSel !== null ? ws.tabs[panelSel] : undefined;
+        // The focused panel's own connection wins when it has a selection of
+        // its own; otherwise the global selection drives the cycle.
+        const connId = panelTab !== undefined ? panelTab.connectionId : store.getState().selectedConnectionId;
         if (connId !== null) {
-          const ws = workspace.getState();
-          const nextId = cycleTabId(
-            tabsFor(connId),
-            ws.activeByConnection[connId] ?? null,
-            e.shiftKey,
-          );
+          const nextId = cycleTabId(tabsFor(connId), panelTab !== undefined ? panelSel : ws.activeByConnection[connId] ?? null, e.shiftKey);
           if (nextId !== null) {
             e.preventDefault();
             e.stopPropagation();
-            selectTab(nextId);
+            if (panelId !== null) selectTabInPanel(panelId, nextId);
+            else selectTab(nextId);
           }
         }
         return;
