@@ -27,6 +27,7 @@ import { en as t } from "../i18n/en";
 import { loadAll, startSystemWatch, useApp } from "../state/store";
 import { flushDockSession, useDockStore } from "../dock/dockStore";
 import { flushAll } from "../editor/workspace";
+import { startPanelReplication } from "../dock/replicate";
 import { renderPanelContent } from "./panelContent";
 import { Icon } from "./icons";
 import { onCloseRequested } from "../util/window";
@@ -45,11 +46,18 @@ export default function PanelWindowHost({ panelId }: { panelId: string }) {
   useEffect(() => {
     void loadAll();
     startSystemWatch();
-    return onCloseRequested(async () => {
+    // Fix E (E3): receive every store from the main window, push local edits
+    // back, and answer the boot sync (no-op outside Tauri — jsdom tests).
+    const stopReplication = startPanelReplication(panelId);
+    const stopClose = onCloseRequested(async () => {
       flushDockSession();
       await flushAll();
     });
-  }, []);
+    return () => {
+      stopReplication();
+      stopClose();
+    };
+  }, [panelId]);
 
   /** Dock/Close button: flush, announce the intent to the main window, then
    *  destroy this window (destroy bypasses CloseRequested — no double flush). */

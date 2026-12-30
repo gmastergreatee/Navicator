@@ -7,7 +7,10 @@
  */
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-function tauriAvailable(): boolean {
+/** True inside the Tauri shell (the runtime injects __TAURI_INTERNALS__).
+ *  Exported for the dock layer: every window op degrades to a no-op outside
+ *  Tauri (plain-browser dev, jsdom tests). */
+export function tauriAvailable(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
