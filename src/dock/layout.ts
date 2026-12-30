@@ -842,11 +842,35 @@ export function resizeSplit(layout: DockLayout, splitId: string, index: number, 
     sizes[index] = Math.min(1 - MIN_SPLIT, Math.max(MIN_SPLIT, size));
     sizes[1 - index] = 1 - sizes[index];
   } else {
-    sizes[index] = Math.min(1 - MIN_SPLIT * (node.children.length - 1), Math.max(MIN_SPLIT, size));
-    const rest = 1 - sizes[index];
-    const others = sizes.reduce((a, s, i) => (i === index ? a : a + s), 0);
-    for (let i = 0; i < sizes.length; i++) {
-      if (i !== index) sizes[i] = others > 0 ? (sizes[i] / others) * rest : rest / (sizes.length - 1);
+    // Single-boundary semantics: the dragged slot takes the requested size and
+    // ONLY its adjacent right slot (index+1 — the bar the drag happened on)
+    // compensates; every other pane keeps its width. The old code spread the
+    // remainder over ALL other slots, so in Advanced mode widening the Node
+    // Inspector also shrank the Connections sidebar (user report). Overshoot
+    // past MIN_SPLIT / the max is pulled back from the neighbour, preserving
+    // the 1-sum invariant exactly.
+    const max = 1 - MIN_SPLIT * (node.children.length - 1);
+    const next = Math.min(max, Math.max(MIN_SPLIT, size));
+    const nb = index + 1;
+    if (nb >= node.children.length) {
+      // Defensive: no right neighbour (caller passed the last slot) — spread
+      // the remainder over the other slots instead.
+      const others = sizes.reduce((a, s, i) => (i === index ? a : a + s), 0);
+      sizes[index] = next;
+      for (let i = 0; i < sizes.length; i++) {
+        if (i !== index) sizes[i] = others > 0 ? (sizes[i] / others) * (1 - next) : (1 - next) / (sizes.length - 1);
+      }
+      return { ...layout, root: replaceNode(layout.root, splitId, { ...node, sizes }) };
+    }
+    const delta = next - sizes[index];
+    sizes[index] = next;
+    sizes[nb] -= delta;
+    if (sizes[nb] < MIN_SPLIT) {
+      sizes[index] += sizes[nb] - MIN_SPLIT;
+      sizes[nb] = MIN_SPLIT;
+    } else if (sizes[nb] > max) {
+      sizes[index] += sizes[nb] - max;
+      sizes[nb] = max;
     }
   }
   return { ...layout, root: replaceNode(layout.root, splitId, { ...node, sizes }) };

@@ -336,7 +336,7 @@ function renderSplit(
 
 /** Drag-resize separator between split children `index-1` and `index`.
  *  Pointer drag computes the delta fraction along the split axis and calls
- *  dockResize; the engine clamps (MIN_SPLIT) and redistributes. Audit #74:
+ *  dockResize; the engine clamps (MIN_SPLIT) and moves only that boundary. Audit #74:
  *  keyboard resize — arrow keys step ±SPLIT_KEY_STEP of the total, Enter /
  *  Backspace resets to an even split (the engine clamps/redistributes). */
 export const SPLIT_KEY_STEP = 0.05;

@@ -534,6 +534,40 @@ describe("resizeSplit", () => {
     expectValid(three);
   });
 
+  it("a three-child resize moves ONLY the dragged boundary (user report)", () => {
+    /**
+     * Advanced mode is [sidebar, editor, inspector] = [0.22, 0.56, 0.22].
+     * Widening the inspector (dragging the editor|inspector bar left) must NOT
+     * touch the Connections sidebar — the old proportional redistribution made
+     * the sidebar shrink too ("the Connections panel changes in a weird way").
+     */
+    const layout = defaultLayout("advanced");
+    const growEditor = resizeSplit(layout, "s:root", 1, 0.7);
+    expect(growEditor.root && growEditor.root.kind === "split").toBe(true);
+    const g = growEditor.root as Extract<DockLayout["root"], { kind: "split" }>;
+    expect(g.sizes[0]).toBe(0.22); // sidebar untouched — the whole point
+    expect(g.sizes[1]).toBeCloseTo(0.7, 9);
+    expect(g.sizes[2]).toBeCloseTo(0.08, 9);
+    expectValid(growEditor);
+
+    // The inverse: shrink the editor to widen the inspector; sidebar fixed.
+    const widenInspector = resizeSplit(layout, "s:root", 1, 0.3);
+    const w = widenInspector.root as Extract<DockLayout["root"], { kind: "split" }>;
+    expect(w.sizes[0]).toBe(0.22);
+    expect(w.sizes[1]).toBeCloseTo(0.3, 9);
+    expect(w.sizes[2]).toBeCloseTo(0.48, 9);
+    expectValid(widenInspector);
+
+    // Overshoot: the neighbour clamps at MIN_SPLIT and the dragged slot gives
+    // the deficit back — the 1-sum invariant holds exactly.
+    const overshoot = resizeSplit(layout, "s:root", 1, 0.95);
+    const r = overshoot.root!;
+    expect(r.kind === "split" && r.sizes[1]).toBeCloseTo(0.72, 9);
+    expect(r.kind === "split" && r.sizes[2]).toBe(MIN_SPLIT);
+    expect(r.kind === "split" && r.sizes[0]).toBe(0.22);
+    expectValid(overshoot);
+  });
+
   it("throws on non-split id or bad index", () => {
     expect(() => resizeSplit(normalLayout(), "g:sidebar", 0, 0.5)).toThrow(DockError);
     expect(() => resizeSplit(normalLayout(), "s:root", 5, 0.5)).toThrow(DockError);
