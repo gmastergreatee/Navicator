@@ -31,6 +31,7 @@ const PURE_TEST_FILES = [
   "src/util/platform.test.ts",
   "src/util/recents.test.ts",
   "src/util/rowCopy.test.ts",
+  "src/util/scroll.test.ts",
   "src/util/split.test.ts",
 ];
 
