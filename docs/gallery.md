@@ -131,6 +131,8 @@ independent view state.
 the right creates a mirror panel beside it (independent view state, shared
 document); dragging the splitter bar then resizes the two halves. The capture
 shows the handle drag producing the mirror, followed by the splitter resize.
+The white arrow is a simulated cursor (screen captures never include the OS
+cursor) and the dashed outline marks the grab target before each gesture.
 
 <img src="screenshots/dock-combine.gif" alt="Combining panels by dragging a tab" width="720">
 
@@ -138,7 +140,9 @@ shows the handle drag producing the mirror, followed by the splitter resize.
 nine-zone drop overlay: edge zones split beside the target, corner zones
 quadrant-split, and the centre zone merges the panels into one tab group. The
 capture ends with the centre drop: the two panels are combined into a single
-tab group (see the merged tab strip).
+tab group (see the merged tab strip). The white arrow is a simulated cursor
+with a press ring while the button is held; the dashed outline marks the tab
+to grab.
 
 <img src="screenshots/m5-save-arrangement.png" alt="Save arrangement to mode" width="720">
 
