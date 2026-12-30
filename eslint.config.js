@@ -29,6 +29,15 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
+    // Dev/verification tools (CDP drivers, probes): plain Node ESM scripts.
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "module",
+      globals: globals.node,
+    },
+  },
+  {
     rules: {
       // The codebase intentionally uses `!` after store lookups it just
       // checked (and `as` casts in tests); tsc already guards the real risks.
