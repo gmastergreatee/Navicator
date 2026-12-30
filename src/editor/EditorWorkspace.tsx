@@ -37,6 +37,7 @@ import {
   newTab,
   renameTab,
   selectTab,
+  selectTabInPanel,
   setGridTabDirty,
   setViewState,
   setText,
@@ -194,8 +195,32 @@ export default function EditorWorkspace({
   }, []);
 
   const tabs = tabsFor(connection.id);
-  const activeId = ws.activeByConnection[connection.id] ?? null;
+  // Fix H: per-panel selection. Two editor panels on the same connection keep
+  // independent tabs — this panel's own click (selectTabInPanel) wins; a
+  // missing entry, a dead tab, or a tab from another connection falls back to
+  // the connection-level active tab (external opens, close fallbacks).
+  const externalId = ws.activeByConnection[connection.id] ?? null;
+  const panelSel = panelId !== undefined ? (ws.activeByPanel?.[panelId] ?? null) : null;
+  const activeId =
+    panelSel !== null && ws.tabs[panelSel]?.connectionId === connection.id
+      ? panelSel
+      : externalId;
   const active = activeId !== null ? (ws.tabs[activeId] ?? null) : null;
+  /** Panel-aware tab selection (click / arrow keys / context menu). */
+  const select = (id: string): void => {
+    if (panelId !== undefined) selectTabInPanel(panelId, id);
+    else selectTab(id);
+  };
+  // Fix H: a panel that has no override of its own CLAIMS the currently
+  // active tab, so a later click in the other panel can never drag it along
+  // through the shared activeByConnection fallback. External activations
+  // (new/open/select/close) clear the connection's overrides first, so this
+  // re-claims for everyone — the externally chosen tab still surfaces in all
+  // panels, exactly like the old mirror behavior.
+  useEffect(() => {
+    if (panelId === undefined || activeId === null) return;
+    if (ws.activeByPanel?.[panelId] === undefined) selectTabInPanel(panelId, activeId);
+  }, [panelId, activeId, ws.activeByPanel]);
 
   // G-xx: closing a DIRTY editor tab asks first (two-step inline confirm, the
   // HistoryPanel "Clear all" pattern) — edits are otherwise lost silently.
@@ -352,7 +377,7 @@ export default function EditorWorkspace({
                 const idx = orderedTabs.findIndex((tb) => tb.id === tab.id);
                 const dir = e.key === "ArrowRight" ? 1 : -1;
                 const next = orderedTabs[(idx + dir + orderedTabs.length) % orderedTabs.length];
-                selectTab(next.id);
+                select(next.id);
                 // The keyed element survives the re-render, so focus lands
                 // on it directly; the roving tabindex follows the selection.
                 e.currentTarget
@@ -366,7 +391,7 @@ export default function EditorWorkspace({
               dragOverId === tab.id ? " nv-tab-drag-over" : ""
             }`}
             draggable={renamingId !== tab.id}
-            onClick={() => selectTab(tab.id)}
+            onClick={() => select(tab.id)}
             // Fix #31: HTML5 drag-reorder — the drop target receives the
             // dragged tab immediately before it; the order persists.
             onDragStart={(e) => {
@@ -405,7 +430,7 @@ export default function EditorWorkspace({
             // Fix #36: right-click selects the tab and opens its menu.
             onContextMenu={(e) => {
               e.preventDefault();
-              selectTab(tab.id);
+              select(tab.id);
               setTabMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
             }}
           >

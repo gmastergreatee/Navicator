@@ -956,6 +956,57 @@ describe("view state persistence", () => {
   });
 });
 
+describe("per-panel tab selection (fix H)", () => {
+  it("two panels on one connection keep independent selections", async () => {
+    tabRows = [row({ id: "a", name: "Query A" }), row({ id: "b", name: "Query B" })];
+    const p1 = await mount("p1");
+    const p2 = await mount("p2");
+    // Both panels claim the most recent tab (b) as their own on mount.
+    expect(workspace.getState().activeByPanel["p1"]).toBe("b");
+    expect(workspace.getState().activeByPanel["p2"]).toBe("b");
+
+    // Click "Query A" in p2 only.
+    const tabA = Array.from(p2.container.querySelectorAll<HTMLElement>(".nv-editor-tab")).find(
+      (el) => el.textContent?.includes("Query A"),
+    )!;
+    fireEvent.click(tabA);
+    await flush();
+
+    expect(p2.container.querySelector(".nv-editor-tab.active")?.textContent).toContain("Query A");
+    // p1 is untouched — the old mirror behaviour would have dragged it to A.
+    expect(p1.container.querySelector(".nv-editor-tab.active")?.textContent).toContain("Query B");
+  });
+
+  it("an external activation surfaces in every panel (claim re-runs)", async () => {
+    tabRows = [row({ id: "a", name: "Query A" })];
+    const p1 = await mount("p1");
+    const p2 = await mount("p2");
+    act(() => {
+      wsMod.newTab("conn1"); // external open (tree double-click / palette path)
+    });
+    await flush();
+    // The overrides were cleared by the external activation and both panels
+    // re-claimed the new tab — it surfaces everywhere, like the old mirror.
+    expect(p1.container.querySelector(".nv-editor-tab.active")?.textContent).toContain("Query 1");
+    expect(p2.container.querySelector(".nv-editor-tab.active")?.textContent).toContain("Query 1");
+    const st = workspace.getState();
+    expect(st.activeByPanel["p1"]).toBe(st.activeByPanel["p2"]);
+    expect(st.activeByPanel["p1"]).toBe(st.activeByConnection["conn1"]);
+  });
+
+  it("a dead per-panel entry falls back to the connection active tab", async () => {
+    tabRows = [row({ id: "a", name: "Query A" }), row({ id: "b", name: "Query B" })];
+    const p1 = await mount("p1");
+    await flush();
+    // Simulate a stale override pointing at a closed tab id.
+    act(() => {
+      workspace.set({ activeByPanel: { ...workspace.getState().activeByPanel, p1: "gone" } });
+    });
+    await flush();
+    expect(p1.container.querySelector(".nv-editor-tab.active")?.textContent).toContain("Query B");
+  });
+});
+
 describe("run controls (M3 Stage D)", () => {
   /** Mount, create a fresh tab and type `sql` into it. */
   async function typedView(sql: string) {

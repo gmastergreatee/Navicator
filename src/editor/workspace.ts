@@ -95,6 +95,12 @@ export interface WorkspaceState {
   tabs: Record<string, EditorTabState>;
   /** Active tab id per connection (null = none). */
   activeByConnection: Record<string, string | null>;
+  /** Fix H: active tab id per DOCK PANEL (panelId -> tabId). Two editor
+   *  panels on the same connection keep independent selections; a missing or
+   *  dead entry falls back to activeByConnection. External activations
+   *  (open/select/close fallback) clear the connection's entries so the
+   *  externally-chosen tab is never hidden behind a stale per-panel pick. */
+  activeByPanel: Record<string, string>;
   loading: Record<string, boolean>;
   loadError: Record<string, string | null>;
 }
@@ -102,6 +108,7 @@ export interface WorkspaceState {
 const initialState: WorkspaceState = {
   tabs: {},
   activeByConnection: {},
+  activeByPanel: {},
   loading: {},
   loadError: {},
 };
@@ -170,6 +177,20 @@ function nextQueryName(connectionId: string): string {
   let n = 1;
   while (used.has(`Query ${n}`)) n += 1;
   return `Query ${n}`;
+}
+
+/** Fix H: per-panel overrides that still point at a tab of `connectionId` —
+ *  dropped whenever an external action declares the connection's active tab
+ *  (open/select/close fallback), so a stale per-panel pick can never hide it.
+ *  Entries for OTHER connections' panels survive untouched. */
+function overridesFor(connectionId: string): Record<string, string> {
+  const st = workspace.getState();
+  const out: Record<string, string> = {};
+  for (const [panelId, tabId] of Object.entries(st.activeByPanel)) {
+    const tab = st.tabs[tabId];
+    if (tab === undefined || tab.connectionId !== connectionId) out[panelId] = tabId;
+  }
+  return out;
 }
 
 function scheduleAutosave(id: string): void {
@@ -276,7 +297,7 @@ export async function loadTabs(connectionId: string): Promise<void> {
     const keepActive =
       typeof currentActive === "string" && tabs[currentActive] !== undefined;
     if (!keepActive) activeByConnection[connectionId] = lastId;
-    workspace.set({ tabs, activeByConnection });
+    workspace.set({ tabs, activeByConnection, activeByPanel: overridesFor(connectionId) });
   } catch (e) {
     workspace.set({
       loadError: { ...workspace.getState().loadError, [connectionId]: errText(e) },
@@ -313,6 +334,7 @@ export function newTab(connectionId: string): SqlTabState {
       ...workspace.getState().activeByConnection,
       [connectionId]: id,
     },
+    activeByPanel: overridesFor(connectionId),
   });
   return tab;
 }
@@ -349,6 +371,7 @@ export function openFileTab(connectionId: string, filePath: string, sqlText: str
       ...workspace.getState().activeByConnection,
       [connectionId]: id,
     },
+    activeByPanel: overridesFor(connectionId),
   });
   dockActivateType("queryEditor");
   return tab;
@@ -382,6 +405,7 @@ export function openDdlTab(connectionId: string, name: string, sqlText: string):
       ...workspace.getState().activeByConnection,
       [connectionId]: id,
     },
+    activeByPanel: overridesFor(connectionId),
   });
   dockActivateType("queryEditor");
   return tab;
@@ -391,6 +415,21 @@ export function selectTab(id: string): void {
   const tab = workspace.getState().tabs[id];
   if (!tab) return;
   workspace.set({
+    activeByConnection: { ...workspace.getState().activeByConnection, [tab.connectionId]: id },
+    activeByPanel: overridesFor(tab.connectionId),
+  });
+}
+
+/** Fix H: a click on a tab INSIDE a specific dock panel. Records the
+ *  per-panel selection (so a second editor panel on the same connection keeps
+ *  its own tab) and mirrors it to activeByConnection, keeping every external
+ *  consumer (Ctrl+W/S, palette, Ctrl+Tab cycle, close fallback) working off
+ *  the same id. Unknown tab ids are a no-op, like selectTab. */
+export function selectTabInPanel(panelId: string, id: string): void {
+  const tab = workspace.getState().tabs[id];
+  if (!tab) return;
+  workspace.set({
+    activeByPanel: { ...workspace.getState().activeByPanel, [panelId]: id },
     activeByConnection: { ...workspace.getState().activeByConnection, [tab.connectionId]: id },
   });
 }
@@ -428,6 +467,7 @@ export function openGridTab(connectionId: string, nodeId: string, name: string):
       ...workspace.getState().activeByConnection,
       [connectionId]: id,
     },
+    activeByPanel: overridesFor(connectionId),
   });
   // F-11: same as above — a fresh grid tab must also surface the workspace.
   dockActivateType("queryEditor");
@@ -469,7 +509,13 @@ export async function closeTab(id: string): Promise<void> {
     activeByConnection[tab.connectionId] =
       remaining.length > 0 ? remaining[remaining.length - 1].id : null;
   }
-  workspace.set({ tabs, activeByConnection });
+  // Fix H: drop any per-panel override pointing at the closed tab — the
+  // panel falls back to activeByConnection (validation in EditorWorkspace).
+  const activeByPanel = { ...workspace.getState().activeByPanel };
+  for (const [panelId, tabId] of Object.entries(activeByPanel)) {
+    if (tabId === id) delete activeByPanel[panelId];
+  }
+  workspace.set({ tabs, activeByConnection, activeByPanel });
   if (persistedId !== null) {
     try {
       await editorTabDelete(persistedId);

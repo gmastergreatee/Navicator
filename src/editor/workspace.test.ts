@@ -37,6 +37,7 @@ import {
   resetWorkspace,
   saveNow,
   selectTab,
+  selectTabInPanel,
   setGridTabDirty,
   setViewState,
   setText,
@@ -427,6 +428,54 @@ describe("selectTab", () => {
     expect(state().activeByConnection["conn-2"]).toBe(b.id);
     selectTab("nope");
     expect(state().activeByConnection["conn-2"]).toBe(b.id);
+  });
+});
+
+describe("selectTabInPanel + activeByPanel (fix H)", () => {
+  it("records per-panel selection and mirrors to activeByConnection", () => {
+    const a = newTab("conn-1");
+    newTab("conn-1");
+    selectTabInPanel("p1", a.id);
+    expect(state().activeByPanel["p1"]).toBe(a.id);
+    expect(state().activeByConnection["conn-1"]).toBe(a.id);
+    // Unknown id: no-op, like selectTab.
+    selectTabInPanel("p1", "nope");
+    expect(state().activeByPanel["p1"]).toBe(a.id);
+  });
+
+  it("external selectTab clears this connection's overrides and keeps others", () => {
+    const a = newTab("conn-1");
+    const b = newTab("conn-2");
+    selectTabInPanel("p1", a.id);
+    selectTabInPanel("p2", b.id);
+    selectTab(b.id); // external activation on conn-2
+    expect(state().activeByPanel["p1"]).toBe(a.id); // conn-1 override survives
+    expect(state().activeByPanel["p2"]).toBeUndefined(); // conn-2 override cleared
+  });
+
+  it("newTab clears stale overrides for its connection", () => {
+    const a = newTab("conn-1");
+    selectTabInPanel("p1", a.id);
+    const fresh = newTab("conn-1");
+    expect(state().activeByPanel["p1"]).toBeUndefined();
+    expect(state().activeByConnection["conn-1"]).toBe(fresh.id);
+  });
+
+  it("closeTab drops overrides pointing at the closed tab", async () => {
+    const a = newTab("conn-1");
+    const b = newTab("conn-1");
+    selectTabInPanel("p1", a.id);
+    await closeTab(a.id);
+    expect(state().activeByPanel["p1"]).toBeUndefined();
+    expect(state().activeByConnection["conn-1"]).toBe(b.id); // fallback intact
+  });
+
+  it("loadTabs clears overrides for the loaded connection", async () => {
+    const a = newTab("conn-1");
+    selectTabInPanel("p1", a.id);
+    mockList.mockResolvedValue([row({ id: "row-x", connection_id: "conn-1" })]);
+    await loadTabs("conn-1");
+    expect(state().activeByPanel["p1"]).toBeUndefined();
   });
 });
 
