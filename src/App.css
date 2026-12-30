@@ -894,7 +894,9 @@ html[data-motion="off"] *::after {
   color: var(--nv-text-muted);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--nv-radius);
+  /* Squarish dock tabs — matches the Navicat-style square query tabs
+     (user directive, 2026-12-31). */
+  border-radius: 0;
   cursor: pointer;
   white-space: nowrap;
 }

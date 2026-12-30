@@ -200,12 +200,13 @@ function TabStrip({
 }) {
   const drag = useDragStore();
   const wheelScrollTabs = useApp().settings.wheelScrollTabs;
+  const wheelScrollInvert = useApp().settings.wheelScrollInvert;
   const [hint, setHint] = useState<{ id: string; before: boolean } | null>(null);
   // Post-v1 dock pass: the wheel scrolls an overflowing strip horizontally, and
   // the active tab is scrolled into view whenever the selection changes (e.g.
   // keyboard activation walking past the edge).
   const stripRef = useRef<HTMLDivElement>(null);
-  useWheelHorizontalScroll(stripRef, wheelScrollTabs);
+  useWheelHorizontalScroll(stripRef, wheelScrollTabs, wheelScrollInvert);
   useEffect(() => {
     const strip = stripRef.current;
     if (strip === null) return;

@@ -25,6 +25,7 @@ import {
   setShowSystemObjects,
   setWelcomeEnabled,
   setWheelScrollTabs,
+  setWheelScrollInvert,
   setHistoryEnabled,
   setHistoryCap,
   useApp,
@@ -254,7 +255,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
           </section>
 
           {/* Interaction: wheel over an overflowing tab strip scrolls it
-              horizontally (direction inverted per user request). */}
+              horizontally; the invert toggle flips the direction. */}
           <section>
             <h3>{t.settings.tabs}</h3>
             <label>
@@ -266,6 +267,16 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               {t.settings.wheelScrollTabs}
             </label>
             <p className="nv-hint">{t.settings.wheelScrollTabsHint}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.wheelScrollInvert}
+                disabled={!s.wheelScrollTabs}
+                onChange={(e) => void setWheelScrollInvert(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.wheelScrollInvert}
+            </label>
+            <p className="nv-hint">{t.settings.wheelScrollInvertHint}</p>
           </section>
 
           {/* M2: schema browser preference. Persisted only — open trees

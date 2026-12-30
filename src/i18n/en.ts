@@ -179,7 +179,10 @@ export const en = {
     tabs: "Tabs",
     wheelScrollTabs: "Scroll tab strips with the mouse wheel",
     wheelScrollTabsHint:
-      "Scrolls horizontally-overflowing tab strips (dock groups and the query tab bar) with the wheel. Wheel-down reveals tabs to the left.",
+      "Scrolls horizontally-overflowing tab strips (dock groups and the query tab bar) with the wheel.",
+    wheelScrollInvert: "Invert the wheel-scroll direction",
+    wheelScrollInvertHint:
+      "Wheel-down scrolls the tab strip backwards (reveals tabs to the left) instead of forwards.",
     schema: "Schema",
     showSystemObjects: "Show system objects",
     showSystemObjectsHint:

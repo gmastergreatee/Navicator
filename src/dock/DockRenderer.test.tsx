@@ -939,7 +939,7 @@ describe("DockRenderer tab-strip reorder (post-v1 dock pass)", () => {
     expect(panelsIn("g1")).toEqual(["a", "b", "c"]);
   });
 
-  it("the wheel scrolls an overflowing strip horizontally", () => {
+  it("the wheel scrolls an overflowing strip horizontally (natural direction)", () => {
     dockStore.setLayout(triLayout(), false);
     mockRect();
     const view = renderDock();
@@ -951,7 +951,7 @@ describe("DockRenderer tab-strip reorder (post-v1 dock pass)", () => {
     act(() => {
       strip.dispatchEvent(new WheelEvent("wheel", { cancelable: true, bubbles: true, deltaY: 60 }));
     });
-    expect(strip.scrollLeft).toBe(40); // inverted: wheel-down scrolls backwards
+    expect(strip.scrollLeft).toBe(160); // natural: wheel-down scrolls forwards
   });
 });
 

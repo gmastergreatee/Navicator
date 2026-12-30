@@ -479,8 +479,8 @@ describe("scheme save via form (audit #137)", () => {
   });
 });
 
-describe("wheel-scroll tab toggle", () => {
-  it("toggling it off persists wheelScrollTabs=false", async () => {
+describe("wheel-scroll tab toggles", () => {
+  it("toggling scroll off persists wheelScrollTabs=false", async () => {
     mount();
     const box = screen
       .getByText(t.settings.wheelScrollTabs)
@@ -490,5 +490,34 @@ describe("wheel-scroll tab toggle", () => {
     fireEvent.click(box);
     await waitFor(() => expect(store.getState().settings.wheelScrollTabs).toBe(false));
     expect(settingsSetCalls()).toHaveLength(1);
+  });
+
+  it("the invert toggle is present, checked=false by default, and disabled while scroll is off", async () => {
+    mount();
+    const invertBox = screen
+      .getByText(t.settings.wheelScrollInvert)
+      .closest("label")
+      ?.querySelector("input") as HTMLInputElement;
+    expect(invertBox.checked).toBe(false); // fresh-install default: OFF
+    expect(invertBox.disabled).toBe(false); // scroll toggle is on by default
+    // Turn scroll off -> the invert toggle becomes disabled (no effect while
+    // the strip wheel is off anyway).
+    const scrollBox = screen
+      .getByText(t.settings.wheelScrollTabs)
+      .closest("label")
+      ?.querySelector("input") as HTMLInputElement;
+    fireEvent.click(scrollBox);
+    await waitFor(() => expect(store.getState().settings.wheelScrollTabs).toBe(false));
+    await waitFor(() => expect(invertBox.disabled).toBe(true));
+  });
+
+  it("toggling invert on persists wheelScrollInvert=true", async () => {
+    mount();
+    const invertBox = screen
+      .getByText(t.settings.wheelScrollInvert)
+      .closest("label")
+      ?.querySelector("input") as HTMLInputElement;
+    fireEvent.click(invertBox);
+    await waitFor(() => expect(store.getState().settings.wheelScrollInvert).toBe(true));
   });
 });

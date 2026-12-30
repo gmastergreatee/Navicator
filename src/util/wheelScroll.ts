@@ -20,6 +20,7 @@ function toPixels(delta: number, deltaMode: number): number {
 export function useWheelHorizontalScroll(
   ref: RefObject<HTMLElement | null>,
   enabled = true,
+  invert = false,
 ): void {
   useEffect(() => {
     const el = ref.current;
@@ -29,14 +30,14 @@ export function useWheelHorizontalScroll(
       if (el.scrollWidth <= el.clientWidth) return; // no overflow → chain
       const dy = toPixels(e.deltaY, e.deltaMode);
       if (dy === 0 || Math.abs(e.deltaX) > Math.abs(dy)) return; // trackpad x is native
-      // Inverted (user request): wheel-down scrolls the strip BACKWARDS, so
-      // wheel-down reveals the tabs to the left — the opposite of page scroll.
-      el.scrollLeft -= dy;
+      // Direction is a user setting: inverted scrolls BACKWARDS (wheel-down
+      // reveals tabs to the left); natural follows the page-scroll direction.
+      el.scrollLeft += invert ? -dy : dy;
       e.preventDefault();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [ref, enabled]);
+  }, [ref, enabled, invert]);
 }
 
 /** Adjust the strip's scrollLeft so `tab` is fully visible (no-op when it

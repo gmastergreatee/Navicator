@@ -995,11 +995,16 @@ export async function setWelcomeEnabled(enabled: boolean): Promise<void> {
   await persistSettings({ ...s.settings, welcomeEnabled: enabled });
 }
 
-/** Persist the wheel-scrolls-tab-strips toggle (Settings panel). Takes effect
- * immediately — the strips re-read the setting on every re-render. */
+/** Persist the wheel-scroll toggles (Settings panel). Take effect
+ * immediately — the strips re-read the settings on every re-render. */
 export async function setWheelScrollTabs(enabled: boolean): Promise<void> {
   const s = store.getState();
   await persistSettings({ ...s.settings, wheelScrollTabs: enabled });
+}
+
+export async function setWheelScrollInvert(invert: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, wheelScrollInvert: invert });
 }
 
 /** M8: persist the history privacy toggle. Mirrored into the flat

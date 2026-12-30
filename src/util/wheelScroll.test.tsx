@@ -12,10 +12,15 @@ import { describe, expect, it, vi } from "vitest";
 import { scrollTabIntoView, useWheelHorizontalScroll } from "./wheelScroll";
 
 /** Render a strip div and fake its overflow geometry. */
-function mountStrip(scrollWidth: number, clientWidth: number, enabled = true): HTMLDivElement {
+function mountStrip(
+  scrollWidth: number,
+  clientWidth: number,
+  opts: { enabled?: boolean; invert?: boolean } = {},
+): HTMLDivElement {
+  const { enabled = true, invert = false } = opts;
   function Strip(): ReactElement {
     const r = useRef<HTMLDivElement>(null);
-    useWheelHorizontalScroll(r, enabled);
+    useWheelHorizontalScroll(r, enabled, invert);
     return <div ref={r} />;
   }
   const view = render(<Strip />);
@@ -32,8 +37,15 @@ function wheel(el: HTMLElement, init: WheelEventInit): boolean {
 }
 
 describe("useWheelHorizontalScroll", () => {
-  it("vertical wheel over an overflowing strip scrolls it BACKWARDS (inverted)", () => {
+  it("natural direction: wheel-down scrolls the strip forwards", () => {
     const el = mountStrip(500, 200);
+    const prevented = wheel(el, { deltaY: 120 });
+    expect(el.scrollLeft).toBe(120);
+    expect(prevented).toBe(true);
+  });
+
+  it("invert: wheel-down scrolls the strip BACKWARDS", () => {
+    const el = mountStrip(500, 200, { invert: true });
     el.scrollLeft = 200;
     const prevented = wheel(el, { deltaY: 120 });
     expect(el.scrollLeft).toBe(80); // wheel-down reveals tabs to the LEFT
@@ -63,9 +75,8 @@ describe("useWheelHorizontalScroll", () => {
 
   it("deltaMode 1 (line units) is normalized to ~16px per line", () => {
     const el = mountStrip(500, 200);
-    el.scrollLeft = 100;
     wheel(el, { deltaY: 3, deltaMode: 1 });
-    expect(el.scrollLeft).toBe(52);
+    expect(el.scrollLeft).toBe(48);
   });
 
   it("zero delta is a no-op even when overflowing", () => {
@@ -76,7 +87,7 @@ describe("useWheelHorizontalScroll", () => {
   });
 
   it("disabled: the wheel is never intercepted", () => {
-    const el = mountStrip(500, 200, false);
+    const el = mountStrip(500, 200, { enabled: false });
     el.scrollLeft = 200;
     const prevented = wheel(el, { deltaY: 120 });
     expect(el.scrollLeft).toBe(200);

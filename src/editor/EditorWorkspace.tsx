@@ -292,7 +292,7 @@ export default function EditorWorkspace({
   // overflows, and the active tab is scrolled into view on every selection
   // change so the tab the user works on is always visible.
   const tabBarRef = useRef<HTMLDivElement>(null);
-  useWheelHorizontalScroll(tabBarRef, app.settings.wheelScrollTabs);
+  useWheelHorizontalScroll(tabBarRef, app.settings.wheelScrollTabs, app.settings.wheelScrollInvert);
   useEffect(() => {
     const bar = tabBarRef.current;
     if (bar === null || activeId === null) return;

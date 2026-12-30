@@ -46,9 +46,12 @@ export interface UiSettings {
    * carries a matching opt-out checkbox (same key). */
   welcomeEnabled: boolean;
   /** Wheel-scroll horizontally-overflowing tab strips (dock groups + query
-   * tab bar). Default on; the wheel direction is inverted vs. the page
-   * scroll so wheel-down reveals tabs to the LEFT. */
+   * tab bar). Default on. */
   wheelScrollTabs: boolean;
+  /** Invert the wheel-scroll direction so wheel-down scrolls the strip
+   * BACKWARDS (reveals tabs to the left). Default off (fresh installs use
+   * the natural direction). */
+  wheelScrollInvert: boolean;
   /** M8: record every editor run in the local history (backend honors the
    * same `history.enabled` key when pruning/recording). Default on. */
   historyEnabled: boolean;
@@ -89,6 +92,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   showSystemObjects: false,
   welcomeEnabled: true,
   wheelScrollTabs: true,
+  wheelScrollInvert: false,
   historyEnabled: true,
   historyCap: 500,
   gridIdentityEditing: {},
@@ -226,9 +230,20 @@ export function mergeSettings(stored: unknown): UiSettings {
     // checkbox or the Settings panel).
     welcomeEnabled:
       typeof raw.welcomeEnabled === "boolean" ? raw.welcomeEnabled : d.welcomeEnabled,
-    // Same defensive merge for the wheel-scroll toggle (default ON).
+    // Same defensive merge for the wheel-scroll toggles (scroll ON, invert
+    // OFF on fresh installs). The invert key post-dates the wheel feature:
+    // any REAL settings doc (has a mode) without the key predates the toggle
+    // and ran INVERTED only — migrate it to inverted so the toggle shows
+    // checked and the direction doesn't silently flip. Fresh installs (no
+    // doc) and garbage objects keep the natural direction.
     wheelScrollTabs:
       typeof raw.wheelScrollTabs === "boolean" ? raw.wheelScrollTabs : d.wheelScrollTabs,
+    wheelScrollInvert:
+      typeof raw.wheelScrollInvert === "boolean"
+        ? raw.wheelScrollInvert
+        : typeof raw.mode === "string"
+          ? true
+          : d.wheelScrollInvert,
     // Same defensive merge for the M8 privacy toggle (default ON — recording
     // only stops when the user explicitly turns it off).
     historyEnabled:

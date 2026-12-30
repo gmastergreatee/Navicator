@@ -318,17 +318,29 @@ describe("mergeSettings — diagram positions (M6 Stage C)", () => {
 });
 
 describe("mergeSettings — wheel-scroll tab strips", () => {
-  it("defaults on", () => {
+  it("defaults: fresh install = scroll ON, invert OFF", () => {
     expect(DEFAULT_SETTINGS.wheelScrollTabs).toBe(true);
+    expect(DEFAULT_SETTINGS.wheelScrollInvert).toBe(false);
     expect(mergeSettings(null).wheelScrollTabs).toBe(true);
-    expect(mergeSettings({}).wheelScrollTabs).toBe(true);
+    expect(mergeSettings(null).wheelScrollInvert).toBe(false);
   });
 
-  it("wheelScrollTabs keeps real booleans only", () => {
+  it("migration: a real settings doc predating the invert key keeps invert ON", () => {
+    // Old installs ran with the inverted direction only — the toggle shows
+    // checked for them instead of silently flipping direction. Garbage
+    // objects (no mode) and fresh installs get the natural direction.
+    expect(mergeSettings({ mode: "minimal" }).wheelScrollInvert).toBe(true);
+    expect(mergeSettings({ mode: "minimal", wheelScrollTabs: true }).wheelScrollInvert).toBe(true);
+    expect(mergeSettings({ mode: "minimal", wheelScrollTabs: false }).wheelScrollInvert).toBe(true);
+  });
+
+  it("both toggles keep real booleans only", () => {
     expect(mergeSettings({ wheelScrollTabs: false }).wheelScrollTabs).toBe(false);
-    expect(mergeSettings({ wheelScrollTabs: true }).wheelScrollTabs).toBe(true);
+    expect(mergeSettings({ wheelScrollInvert: true }).wheelScrollInvert).toBe(true);
+    expect(mergeSettings({ wheelScrollInvert: false }).wheelScrollInvert).toBe(false);
     for (const bad of ["yes", 1, 0, null, [], {}]) {
       expect(mergeSettings({ wheelScrollTabs: bad }).wheelScrollTabs).toBe(true);
+      expect(mergeSettings({ wheelScrollInvert: bad }).wheelScrollInvert).toBe(false);
     }
   });
 });
