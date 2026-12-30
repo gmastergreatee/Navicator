@@ -20,7 +20,7 @@
  * this same structure via their layout flags (they may hide the sidebar).
  */
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
 import {
   closeAbout,
@@ -47,16 +47,9 @@ import {
 } from "../util/window";
 import { Icon } from "./icons";
 import MenuBar from "./MenuBar";
-import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import WelcomeDialog from "./Welcome";
-import Tree from "./Tree";
-import EditorWorkspace from "../editor/EditorWorkspace";
-import NodeDetail from "./NodeDetail";
-import DiagramPanel from "./DiagramPanel";
-import HistoryPanel from "./HistoryPanel";
-import SnippetsPanel from "./SnippetsPanel";
-import QueryLogPanel from "./QueryLogPanel";
+import { renderPanelContent } from "./panelContent";
 import ConnectionManager from "./ConnectionManager";
 import CommandPalette from "./CommandPalette";
 import SettingsPanel from "./SettingsPanel";
@@ -130,20 +123,9 @@ function WindowControls() {
   );
 }
 
-/** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
- *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
- *  (`%3A` first, then `%25`); null when the node carries no database.
- *  Exported for tests — the diagram panel's default-db preference. */
-export function dbOfNode(node: { id: string } | null): string | null {
-  if (node === null) return null;
-  const cut = node.id.indexOf(":");
-  if (cut < 0) return null;
-  const kind = node.id.slice(0, cut);
-  if (kind !== "db" && kind !== "schema" && kind !== "table") return null;
-  const seg = node.id.slice(cut + 1).split(":")[0] ?? "";
-  const decoded = seg.replace("%3A", ":").replace("%25", "%");
-  return decoded === "" ? null : decoded;
-}
+/** Re-exported for tests (AppShell.test.tsx imports dbOfNode from here) —
+ *  the single definition lives in panelContent.tsx (shared with panel windows). */
+export { dbOfNode } from "./panelContent";
 
 export default function AppShell() {
   const state = useApp();
@@ -199,75 +181,12 @@ export default function AppShell() {
 
 
   // Panel content registry (M5 Stage B; Stage D made it TYPE-driven). The
-  // type dropdown converts a panel in place, so content follows the panel's
-  // CURRENT type, not its id — built-in panels carry their base type by
-  // default, so the pre-dock semantics are preserved exactly: the connections
-  // panel renders the Sidebar; the tree panel renders the schema Tree for the
-  // selected connection; the queryEditor panel shows the SQL editor for the
-  // selected connection (the startup Welcome moved to its own dialog), and
-  // except when a tree node is selected AND the layout has no inspector panel
-  // (Minimal/Normal), where it covers with the node property pane so node
-  // details stay reachable.
-  // Composite types render as their first base type (mirror in Stage E/F).
-  const renderPanel = (panelId: string): ReactNode => {
-    const type = layout.panels[panelId]?.type ?? panelId;
-    switch (type.split(",")[0].trim()) {
-      case "connections":
-        return <Sidebar />;
-      case "tree":
-        return selected ? (
-          <Tree connId={selected.id} />
-        ) : (
-          <div className="nv-dock-hint">{t.dock.empty}</div>
-        );
-      case "queryEditor": {
-        // Node properties live in the dedicated inspector panel when the
-        // layout has one (Advanced). Minimal/Normal have no inspector, so
-        // there the editor pane keeps the pre-dock behaviour of covering
-        // with the property pane instead of node details going unreachable.
-        const hasInspector = Object.values(layout.panels).some(
-          (p) => p.type.split(",")[0].trim() === "inspector",
-        );
-        return state.selectedNode !== null && selected && !hasInspector ? (
-          <NodeDetail connection={selected} node={state.selectedNode} />
-        ) : selected ? (
-          <EditorWorkspace connection={selected} panelId={panelId} />
-        ) : (
-          <div className="nv-dock-hint">{t.dock.empty}</div>
-        );
-      }
-      case "inspector":
-        return state.selectedNode !== null && selected ? (
-          <NodeDetail connection={selected} node={state.selectedNode} />
-        ) : (
-          <div className="nv-dock-hint">{t.dock.empty}</div>
-        );
-      case "diagram":
-        // M6 Stage B: the ER diagram panel — DB picker inside the panel.
-        // Default database: the selected tree node's database (the user's
-        // current context), then the connection default; a default-less
-        // connection used to open on the alphabetical first database
-        // (often master: "No tables in this database").
-        return selected ? (
-          <DiagramPanel
-            connId={selected.id}
-            defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
-          />
-        ) : (
-          <div className="nv-dock-hint">{t.dock.empty}</div>
-        );
-      case "history":
-        // M8 Stage B: opt-in panel (dockEnsure) — works with no connection.
-        return <HistoryPanel />;
-      case "snippets":
-        return <SnippetsPanel />;
-      case "queryLog":
-        // M8 Stage C: in-memory query log — works with no connection.
-        return <QueryLogPanel />;
-      default:
-        return <div className="nv-dock-hint">{t.dock.empty}</div>;
-    }
-  };
+  // factory now lives in the SHARED panelContent.tsx — Fix E: floated-panel
+  // OS windows render the exact same content in their own webview, so there
+  // must be one definition, not two. renderPanelContent reads live store
+  // state at call time; AppShell re-renders via useApp(), so the DockRenderer
+  // always receives fresh panels.
+  const renderPanel = renderPanelContent;
 
   return (
     <div className="nv-app">
