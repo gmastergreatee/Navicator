@@ -24,6 +24,7 @@ import {
   setWindowOverride,
   setShowSystemObjects,
   setWelcomeEnabled,
+  setWheelScrollTabs,
   setHistoryEnabled,
   setHistoryCap,
   useApp,
@@ -250,6 +251,21 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               {t.settings.welcomeEnabled}
             </label>
             <p className="nv-hint">{t.settings.welcomeEnabledHint}</p>
+          </section>
+
+          {/* Interaction: wheel over an overflowing tab strip scrolls it
+              horizontally (direction inverted per user request). */}
+          <section>
+            <h3>{t.settings.tabs}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.wheelScrollTabs}
+                onChange={(e) => void setWheelScrollTabs(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.wheelScrollTabs}
+            </label>
+            <p className="nv-hint">{t.settings.wheelScrollTabsHint}</p>
           </section>
 
           {/* M2: schema browser preference. Persisted only — open trees

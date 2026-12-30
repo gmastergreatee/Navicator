@@ -317,6 +317,22 @@ describe("mergeSettings — diagram positions (M6 Stage C)", () => {
   });
 });
 
+describe("mergeSettings — wheel-scroll tab strips", () => {
+  it("defaults on", () => {
+    expect(DEFAULT_SETTINGS.wheelScrollTabs).toBe(true);
+    expect(mergeSettings(null).wheelScrollTabs).toBe(true);
+    expect(mergeSettings({}).wheelScrollTabs).toBe(true);
+  });
+
+  it("wheelScrollTabs keeps real booleans only", () => {
+    expect(mergeSettings({ wheelScrollTabs: false }).wheelScrollTabs).toBe(false);
+    expect(mergeSettings({ wheelScrollTabs: true }).wheelScrollTabs).toBe(true);
+    for (const bad of ["yes", 1, 0, null, [], {}]) {
+      expect(mergeSettings({ wheelScrollTabs: bad }).wheelScrollTabs).toBe(true);
+    }
+  });
+});
+
 describe("mergeSettings — history privacy (M8)", () => {
   it("defaults: recording on, cap 500", () => {
     expect(DEFAULT_SETTINGS.historyEnabled).toBe(true);

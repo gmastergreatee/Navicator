@@ -478,3 +478,17 @@ describe("scheme save via form (audit #137)", () => {
     expect(saveBtn().textContent).toBe(t.theme.saveScheme);
   });
 });
+
+describe("wheel-scroll tab toggle", () => {
+  it("toggling it off persists wheelScrollTabs=false", async () => {
+    const { view } = mount();
+    const box = screen
+      .getByText(t.settings.wheelScrollTabs)
+      .closest("label")
+      ?.querySelector("input") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(store.getState().settings.wheelScrollTabs).toBe(false));
+    expect(settingsSetCalls()).toHaveLength(1);
+  });
+});

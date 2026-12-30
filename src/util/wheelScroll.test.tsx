@@ -12,10 +12,10 @@ import { describe, expect, it, vi } from "vitest";
 import { scrollTabIntoView, useWheelHorizontalScroll } from "./wheelScroll";
 
 /** Render a strip div and fake its overflow geometry. */
-function mountStrip(scrollWidth: number, clientWidth: number): HTMLDivElement {
+function mountStrip(scrollWidth: number, clientWidth: number, enabled = true): HTMLDivElement {
   function Strip(): ReactElement {
     const r = useRef<HTMLDivElement>(null);
-    useWheelHorizontalScroll(r);
+    useWheelHorizontalScroll(r, enabled);
     return <div ref={r} />;
   }
   const view = render(<Strip />);
@@ -32,10 +32,11 @@ function wheel(el: HTMLElement, init: WheelEventInit): boolean {
 }
 
 describe("useWheelHorizontalScroll", () => {
-  it("vertical wheel over an overflowing strip scrolls it and stops the chain", () => {
+  it("vertical wheel over an overflowing strip scrolls it BACKWARDS (inverted)", () => {
     const el = mountStrip(500, 200);
+    el.scrollLeft = 200;
     const prevented = wheel(el, { deltaY: 120 });
-    expect(el.scrollLeft).toBe(120);
+    expect(el.scrollLeft).toBe(80); // wheel-down reveals tabs to the LEFT
     expect(prevented).toBe(true);
   });
 
@@ -62,14 +63,23 @@ describe("useWheelHorizontalScroll", () => {
 
   it("deltaMode 1 (line units) is normalized to ~16px per line", () => {
     const el = mountStrip(500, 200);
+    el.scrollLeft = 100;
     wheel(el, { deltaY: 3, deltaMode: 1 });
-    expect(el.scrollLeft).toBe(48);
+    expect(el.scrollLeft).toBe(52);
   });
 
   it("zero delta is a no-op even when overflowing", () => {
     const el = mountStrip(500, 200);
     const prevented = wheel(el, { deltaY: 0 });
     expect(el.scrollLeft).toBe(0);
+    expect(prevented).toBe(false);
+  });
+
+  it("disabled: the wheel is never intercepted", () => {
+    const el = mountStrip(500, 200, false);
+    el.scrollLeft = 200;
+    const prevented = wheel(el, { deltaY: 120 });
+    expect(el.scrollLeft).toBe(200);
     expect(prevented).toBe(false);
   });
 });

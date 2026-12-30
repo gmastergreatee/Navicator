@@ -995,6 +995,13 @@ export async function setWelcomeEnabled(enabled: boolean): Promise<void> {
   await persistSettings({ ...s.settings, welcomeEnabled: enabled });
 }
 
+/** Persist the wheel-scrolls-tab-strips toggle (Settings panel). Takes effect
+ * immediately — the strips re-read the setting on every re-render. */
+export async function setWheelScrollTabs(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, wheelScrollTabs: enabled });
+}
+
 /** M8: persist the history privacy toggle. Mirrored into the flat
  *  `history.enabled` key the backend's recorder reads (Stage A policy). */
 export async function setHistoryEnabled(enabled: boolean): Promise<void> {

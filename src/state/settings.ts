@@ -45,6 +45,10 @@ export interface UiSettings {
   /** Show the welcome dialog once per startup. Default on; the dialog itself
    * carries a matching opt-out checkbox (same key). */
   welcomeEnabled: boolean;
+  /** Wheel-scroll horizontally-overflowing tab strips (dock groups + query
+   * tab bar). Default on; the wheel direction is inverted vs. the page
+   * scroll so wheel-down reveals tabs to the LEFT. */
+  wheelScrollTabs: boolean;
   /** M8: record every editor run in the local history (backend honors the
    * same `history.enabled` key when pruning/recording). Default on. */
   historyEnabled: boolean;
@@ -84,6 +88,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   sidebarCollapsed: {},
   showSystemObjects: false,
   welcomeEnabled: true,
+  wheelScrollTabs: true,
   historyEnabled: true,
   historyCap: 500,
   gridIdentityEditing: {},
@@ -221,6 +226,9 @@ export function mergeSettings(stored: unknown): UiSettings {
     // checkbox or the Settings panel).
     welcomeEnabled:
       typeof raw.welcomeEnabled === "boolean" ? raw.welcomeEnabled : d.welcomeEnabled,
+    // Same defensive merge for the wheel-scroll toggle (default ON).
+    wheelScrollTabs:
+      typeof raw.wheelScrollTabs === "boolean" ? raw.wheelScrollTabs : d.wheelScrollTabs,
     // Same defensive merge for the M8 privacy toggle (default ON — recording
     // only stops when the user explicitly turns it off).
     historyEnabled:

@@ -946,11 +946,12 @@ describe("DockRenderer tab-strip reorder (post-v1 dock pass)", () => {
     const strip = view.container.querySelector(".nv-tabstrip")!;
     Object.defineProperty(strip, "scrollWidth", { value: 400, configurable: true });
     Object.defineProperty(strip, "clientWidth", { value: 200, configurable: true });
+    strip.scrollLeft = 100;
 
     act(() => {
       strip.dispatchEvent(new WheelEvent("wheel", { cancelable: true, bubbles: true, deltaY: 60 }));
     });
-    expect(strip.scrollLeft).toBe(60);
+    expect(strip.scrollLeft).toBe(40); // inverted: wheel-down scrolls backwards
   });
 });
 

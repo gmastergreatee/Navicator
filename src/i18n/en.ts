@@ -176,6 +176,10 @@ export const en = {
     welcomeEnabled: "Show welcome screen at startup",
     welcomeEnabledHint:
       "Shows the welcome dialog when Navicator starts. Turning this off only takes effect on the next start.",
+    tabs: "Tabs",
+    wheelScrollTabs: "Scroll tab strips with the mouse wheel",
+    wheelScrollTabsHint:
+      "Scrolls horizontally-overflowing tab strips (dock groups and the query tab bar) with the wheel. Wheel-down reveals tabs to the left.",
     schema: "Schema",
     showSystemObjects: "Show system objects",
     showSystemObjectsHint:

@@ -17,21 +17,26 @@ function toPixels(delta: number, deltaMode: number): number {
   return deltaMode === 1 ? delta * 16 : delta;
 }
 
-export function useWheelHorizontalScroll(ref: RefObject<HTMLElement | null>): void {
+export function useWheelHorizontalScroll(
+  ref: RefObject<HTMLElement | null>,
+  enabled = true,
+): void {
   useEffect(() => {
     const el = ref.current;
-    if (el === null) return;
+    if (el === null || !enabled) return;
     const onWheel = (e: WheelEvent): void => {
       if (e.shiftKey) return; // shift+wheel = native horizontal scroll
       if (el.scrollWidth <= el.clientWidth) return; // no overflow → chain
       const dy = toPixels(e.deltaY, e.deltaMode);
       if (dy === 0 || Math.abs(e.deltaX) > Math.abs(dy)) return; // trackpad x is native
-      el.scrollLeft += dy;
+      // Inverted (user request): wheel-down scrolls the strip BACKWARDS, so
+      // wheel-down reveals the tabs to the left — the opposite of page scroll.
+      el.scrollLeft -= dy;
       e.preventDefault();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [ref]);
+  }, [ref, enabled]);
 }
 
 /** Adjust the strip's scrollLeft so `tab` is fully visible (no-op when it

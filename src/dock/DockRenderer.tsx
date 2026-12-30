@@ -38,7 +38,7 @@ import {
   typeTitle,
 } from "./layout";
 import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockMoveFloat, dockReorder, dockResize, dockRetype, dockStore } from "./dockStore";
-import { openPanelPicker } from "../state/store";
+import { openPanelPicker, useApp } from "../state/store";
 import { clearDropTarget, endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 import { scrollTabIntoView, useWheelHorizontalScroll } from "../util/wheelScroll";
 
@@ -199,12 +199,13 @@ function TabStrip({
   node: Extract<DockNode, { kind: "group" }>;
 }) {
   const drag = useDragStore();
+  const wheelScrollTabs = useApp().settings.wheelScrollTabs;
   const [hint, setHint] = useState<{ id: string; before: boolean } | null>(null);
   // Post-v1 dock pass: the wheel scrolls an overflowing strip horizontally, and
   // the active tab is scrolled into view whenever the selection changes (e.g.
   // keyboard activation walking past the edge).
   const stripRef = useRef<HTMLDivElement>(null);
-  useWheelHorizontalScroll(stripRef);
+  useWheelHorizontalScroll(stripRef, wheelScrollTabs);
   useEffect(() => {
     const strip = stripRef.current;
     if (strip === null) return;
