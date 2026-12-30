@@ -66,6 +66,7 @@ import SqlEditor, {
   TSQL_LANGUAGE_ID,
   resetLanguageRegistration,
   resetMonacoLoader,
+  resetThemeSync,
   setMonacoLoader,
 } from "./SqlEditor";
 import { en as t } from "../i18n/en";
@@ -111,6 +112,7 @@ beforeEach(() => {
     return fake;
   });
   resetLanguageRegistration();
+  resetThemeSync();
   // Clear any font variables a previous test wrote onto :root.
   const root = document.documentElement.style;
   root.removeProperty("--nv-font-editor");
@@ -249,6 +251,21 @@ describe("theme reactivity", () => {
     // The theme defined at creation must already use the light base.
     const data = mockDefineTheme.mock.calls[0][1] as { base: string };
     expect(data.base).toBe("vs");
+  });
+
+  it("a second editor with the same theme does NOT re-define it (cross-panel flicker guard)", async () => {
+    // Regression: Monaco's theme service is global — defineTheme on every
+    // editor creation refreshed every open editor (all view-lines rebuilt),
+    // so switching a tab in one Query Editor panel flickered the others.
+    const first = await mount({ dark: true });
+    mockDefineTheme.mockClear();
+    mockSetTheme.mockClear();
+    const second = render(<SqlEditor value="SELECT 2" onChange={vi.fn()} dark />);
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
+    expect(mockDefineTheme).not.toHaveBeenCalled();
+    expect(mockSetTheme).not.toHaveBeenCalled();
+    first.unmount();
+    second.unmount();
   });
 });
 

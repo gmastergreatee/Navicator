@@ -41,6 +41,32 @@ export function resetLanguageRegistration(): void {
 }
 
 /**
+ * GUI fix (post-v1): Monaco's theme service is GLOBAL — re-defining the
+ * active theme swaps in a new theme object, which refreshes every open
+ * editor (all lines re-tokenized). An unconditional defineTheme on each
+ * editor creation therefore made every OTHER panel's editor flicker when
+ * the user switched tabs in one panel (the "two Query Editor panels are not
+ * separated" report). The applied theme signature is cached per Monaco
+ * module instance; define+set only run when the built theme actually
+ * differs from what is already applied.
+ */
+let appliedThemeKeys = new WeakMap<object, string>();
+
+function applyTheme(monaco: typeof import("monaco-editor"), dark: boolean): void {
+  const data = buildMonacoTheme(domTokenReader(), dark);
+  const key = JSON.stringify(data);
+  if (appliedThemeKeys.get(monaco) === key) return;
+  monaco.editor.defineTheme(MONACO_THEME_ID, data);
+  monaco.editor.setTheme(MONACO_THEME_ID);
+  appliedThemeKeys.set(monaco, key);
+}
+
+/** Test seam — forget applied themes so the next mount re-defines. */
+export function resetThemeSync(): void {
+  appliedThemeKeys = new WeakMap();
+}
+
+/**
  * Audit #118 test seam — override the Monaco module loader. The dynamic
  * import is the only real failure point (a failed chunk leaves a blank pane),
  * so tests swap the loader to force it without re-mocking the whole module.
@@ -92,15 +118,12 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   // eslint-disable-next-line react-hooks/refs
   valueRef.current = value;
 
-  /** Re-define + re-activate the theme from live :root variables. */
+  /** Re-define + re-activate the theme from live :root variables — but only
+   *  when the built theme actually changed (see appliedThemeKeys). */
   const resyncTheme = (): void => {
     const monaco = monacoRef.current;
     if (!monaco || !instanceRef.current) return;
-    monaco.editor.defineTheme(
-      MONACO_THEME_ID,
-      buildMonacoTheme(domTokenReader(), darkRef.current),
-    );
-    monaco.editor.setTheme(MONACO_THEME_ID);
+    applyTheme(monaco, darkRef.current);
   };
 
   // Create on mount; re-runs on every retry (audit #118).
@@ -137,11 +160,10 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
         }
 
         const readVar = domTokenReader();
-        // Define BEFORE create so the theme id resolves at construction.
-        monaco.editor.defineTheme(
-          MONACO_THEME_ID,
-          buildMonacoTheme(readVar, darkRef.current),
-        );
+        // Define BEFORE create so the theme id resolves at construction —
+        // applyTheme skips the global define+set when the theme already
+        // matches (no cross-panel refresh flicker on every tab switch).
+        applyTheme(monaco, darkRef.current);
 
         const instance = monaco.editor.create(hostRef.current, {
           value: valueRef.current,
