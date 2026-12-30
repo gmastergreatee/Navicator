@@ -538,6 +538,42 @@ describe("AppShell node-detail workspace (M2)", () => {
     expect(view.container.querySelector(".nv-node-detail")).toBeNull();
     expect(view.container.querySelector(".nv-welcome")).not.toBeNull();
   });
+
+  it("Advanced mode keeps the query tabs: node detail lives only in the inspector", () => {
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("advanced"),
+      selectedConnectionId: "c1",
+      selectedNode: tableNode,
+    });
+    const view = render(<AppShell />);
+
+    // exactly one property pane — the inspector — and the editor panel
+    // keeps its tab strip instead of being covered.
+    expect(view.container.querySelectorAll(".nv-node-detail")).toHaveLength(1);
+    const editorPanel = view.container.querySelector('.nv-panel[data-panel-id="main:queryEditor"]');
+    expect(editorPanel!.querySelector(".nv-editor-workspace")).not.toBeNull();
+    expect(editorPanel!.querySelector(".nv-tab-bar")).not.toBeNull();
+    expect(editorPanel!.querySelector(".nv-node-detail")).toBeNull();
+  });
+
+  it("a layout without an inspector panel falls the editor back to the property pane", () => {
+    const adv = defaultLayout("advanced");
+    const root = adv.root!;
+    adv.root = { ...root, children: root.children.slice(0, 2), sizes: [0.24, 0.76] };
+    delete adv.panels["main:inspector"];
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("advanced", { dockSession: serializeLayout(adv) }),
+      selectedConnectionId: "c1",
+      selectedNode: tableNode,
+    });
+    const view = render(<AppShell />);
+
+    expect(view.container.querySelectorAll(".nv-node-detail")).toHaveLength(1);
+    const editorPanel = view.container.querySelector('.nv-panel[data-panel-id="main:queryEditor"]');
+    expect(editorPanel!.querySelector(".nv-node-detail")).not.toBeNull();
+  });
 });
 
 describe("AppShell overlays", () => {

@@ -202,10 +202,11 @@ export default function AppShell() {
   // CURRENT type, not its id — built-in panels carry their base type by
   // default, so the pre-dock semantics are preserved exactly: the connections
   // panel renders the Sidebar; the tree panel renders the schema Tree for the
-  // selected connection; the queryEditor panel shows the node property pane
-  // when a tree node is selected, else the SQL editor for the selected
-  // connection, else the welcome screen. Composite types render as their
-  // first base type (the mirror composite itself lands in Stage E/F).
+  // selected connection; the queryEditor panel shows the SQL editor for the
+  // selected connection, else the welcome screen — except when a tree node
+  // is selected AND the layout has no inspector panel (Minimal/Normal), where
+  // it covers with the node property pane so node details stay reachable.
+  // Composite types render as their first base type (mirror in Stage E/F).
   const renderPanel = (panelId: string): ReactNode => {
     const type = layout.panels[panelId]?.type ?? panelId;
     switch (type.split(",")[0].trim()) {
@@ -217,14 +218,22 @@ export default function AppShell() {
         ) : (
           <div className="nv-dock-hint">{t.dock.empty}</div>
         );
-      case "queryEditor":
-        return state.selectedNode !== null && selected ? (
+      case "queryEditor": {
+        // Node properties live in the dedicated inspector panel when the
+        // layout has one (Advanced). Minimal/Normal have no inspector, so
+        // there the editor pane keeps the pre-dock behaviour of covering
+        // with the property pane instead of node details going unreachable.
+        const hasInspector = Object.values(layout.panels).some(
+          (p) => p.type.split(",")[0].trim() === "inspector",
+        );
+        return state.selectedNode !== null && selected && !hasInspector ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
         ) : selected ? (
           <EditorWorkspace connection={selected} panelId={panelId} />
         ) : (
           <Welcome />
         );
+      }
       case "inspector":
         return state.selectedNode !== null && selected ? (
           <NodeDetail connection={selected} node={state.selectedNode} />
