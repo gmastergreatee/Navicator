@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel-window",
+  "description": "Capability for floated-panel OS windows (Fix E: every floating dock panel becomes a real WebviewWindow). The panel webview runs the same bundle in ?nv-panel=<id> mode: it listens for replicated store state, renders one panel, and offers Dock/Close chrome. destroy is required by the flush-and-close path (backend defers CloseRequested, the frontend flushes then destroys); start-dragging powers the borderless titlebar drag region.",
+  "windows": ["panel-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-start-dragging"
+  ]
+}
