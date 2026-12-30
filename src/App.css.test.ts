@@ -532,3 +532,24 @@ describe("App.css: the import wizard scrolls as one body region (audit #138)", (
     expect(stripped).not.toMatch(/\.import-wizard-card > fieldset \{/);
   });
 });
+
+describe("App.css: the drop overlay is scoped to the target panel", () => {
+  /**
+   * .nv-drop-overlay is position:absolute; inset:0 and renders INSIDE the
+   * drop-target .nv-panel — its containing block must be the panel itself,
+   * so .nv-panel establishes a positioning context. Without `position:
+   * relative` the overlay escapes to the nearest positioned ancestor and
+   * paints full-window instead of on the target panel (user report).
+   */
+  it(".nv-panel establishes a positioning context for the overlay", () => {
+    const panel = ruleBlock(stripped, "\n.nv-panel {");
+    expect(panel).toMatch(/position:\s*relative;/);
+  });
+
+  it("the overlay stays absolute and pointer-transparent over the panel", () => {
+    const overlay = ruleBlock(stripped, "\n.nv-drop-overlay {");
+    expect(overlay).toMatch(/position:\s*absolute;/);
+    expect(overlay).toMatch(/inset:\s*0;/);
+    expect(overlay).toMatch(/pointer-events:\s*none;/);
+  });
+});

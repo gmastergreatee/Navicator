@@ -803,6 +803,11 @@ html[data-motion="off"] *::after {
  * (Container query scoped to .nv-panel so wide panels are untouched.) */
 .nv-panel {
   container-type: inline-size;
+  /* The live drop overlay (.nv-drop-overlay: position:absolute; inset:0) must
+     resolve against THIS panel's box — without a positioning context here the
+     overlay escapes to the nearest positioned ancestor and paints full-window
+     instead of on the drag target (user report, post-v1 dock pass). */
+  position: relative;
 }
 
 @container (max-width: 380px) {
