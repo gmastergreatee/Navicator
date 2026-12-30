@@ -55,6 +55,14 @@ export function setDropTarget(targetId: string, zone: DockZone): void {
   emit();
 }
 
+/** Drop the highlighted host zone (keep the drag source) — used when the
+ *  pointer moves onto a tab-strip reorder target, where the insertion bar is
+ *  the affordance instead of the nine-cell overlay. */
+export function clearDropTarget(): void {
+  state = { ...state, targetId: null, zone: null };
+  emit();
+}
+
 export function endDrag(): void {
   state = { dragging: null, targetId: null, zone: null };
   emit();

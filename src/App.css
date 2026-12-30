@@ -911,6 +911,16 @@ html[data-motion="off"] *::after {
   color: var(--nv-text);
 }
 
+/* Post-v1 dock pass: drag-to-reorder insertion hint — an accent bar on the
+   edge where the drop lands (left half of the tab = before, right = after). */
+.nv-tab.nv-tab-insert-before {
+  box-shadow: inset 3px 0 0 0 var(--nv-accent);
+}
+
+.nv-tab.nv-tab-insert-after {
+  box-shadow: inset -3px 0 0 0 var(--nv-accent);
+}
+
 /* Floating panels overlay the docked area as FREE-MOVABLE windows (GUI fix
    #192.2): each panel is absolutely positioned at its stored geometry and
    dragged by its header (the layer itself is pointer-transparent). */

@@ -20,7 +20,7 @@
  * All mutations go through the dockStore actions; the renderer is pure view.
  */
 
-import { Fragment, useCallback, useRef } from "react";
+import { Fragment, useCallback, useRef, useState } from "react";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
 import {
@@ -37,9 +37,9 @@ import {
   panelTypeCollection,
   typeTitle,
 } from "./layout";
-import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockMoveFloat, dockResize, dockRetype, dockStore } from "./dockStore";
+import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom, dockMoveFloat, dockReorder, dockResize, dockRetype, dockStore } from "./dockStore";
 import { openPanelPicker } from "../state/store";
-import { endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
+import { clearDropTarget, endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
  *  affordance classes (acceptance: the gestures are visually distinct). */
@@ -165,47 +165,7 @@ function renderGroup(
 ): React.ReactNode {
   return (
     <div className="nv-dock-group" data-group-id={node.id}>
-      <div className="nv-tabstrip" role="tablist">
-        {node.panels.map((panelId) => {
-          const active = panelId === node.active;
-          return (
-            <button
-              key={panelId}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-panel-id={panelId}
-              className={active ? "nv-tab active" : "nv-tab"}
-              onClick={() => dockActivate(panelId)}
-              onKeyDown={(e) => {
-                // Audit #50: ARIA tablist pattern — ArrowLeft/Right move focus
-                // to the neighbouring tab and activate it (wrap at both ends).
-                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-                e.preventDefault();
-                if (node.panels.length < 2) return;
-                const idx = node.panels.indexOf(panelId);
-                const dir = e.key === "ArrowRight" ? 1 : -1;
-                const next = node.panels[(idx + dir + node.panels.length) % node.panels.length];
-                dockActivate(next);
-                // Scoped to the tab strip: the panel host also carries
-                // data-panel-id, so a document-wide query would be ambiguous.
-                e.currentTarget.parentElement
-                  ?.querySelector<HTMLElement>(`[data-panel-id="${next}"]`)
-                  ?.focus();
-              }}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer?.setData("text/plain", panelId);
-                if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-                startDrag(panelId);
-              }}
-              onDragEnd={endDrag}
-            >
-              {layout.panels[panelId]?.title ?? panelId}
-            </button>
-          );
-        })}
-      </div>
+      <TabStrip layout={layout} node={node} />
       {node.panels.includes(node.active) && (
         <PanelHost
           layout={layout}
@@ -219,6 +179,102 @@ function renderGroup(
           docked
         />
       )}
+    </div>
+  );
+}
+
+/** The group's tab strip: click activates, arrow keys navigate (audit #50),
+ *  and HTML5 drag reorders. Dropping a dragged tab onto another tab inserts
+ *  it before (left half) or after (right half) the target — an accent
+ *  insertion bar hints the landing spot; dropping onto a tab of ANOTHER group
+ *  moves the panel into that group (moveToGroup). Hovering a tab clears the
+ *  panel-host zone overlay (clearDropTarget) so the insertion bar is the only
+ *  affordance while over the strip. */
+function TabStrip({
+  layout,
+  node,
+}: {
+  layout: DockLayout;
+  node: Extract<DockNode, { kind: "group" }>;
+}) {
+  const drag = useDragStore();
+  const [hint, setHint] = useState<{ id: string; before: boolean } | null>(null);
+
+  const landingBefore = (e: React.DragEvent<HTMLButtonElement>): boolean => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return e.clientX < rect.left + rect.width / 2;
+  };
+
+  const onTabDragOver = (e: React.DragEvent<HTMLButtonElement>, panelId: string): void => {
+    if (drag.dragging === null || drag.dragging === panelId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    clearDropTarget(); // suppress the host zone overlay while over the strip
+    setHint({ id: panelId, before: landingBefore(e) });
+  };
+
+  const onTabDrop = (e: React.DragEvent<HTMLButtonElement>, panelId: string): void => {
+    const src = drag.dragging;
+    setHint(null);
+    if (src === null || src === panelId) return;
+    e.preventDefault();
+    dockReorder(src, panelId, landingBefore(e));
+    endDrag();
+  };
+
+  return (
+    <div className="nv-tabstrip" role="tablist">
+      {node.panels.map((panelId) => {
+        const active = panelId === node.active;
+        const hintClass =
+          hint !== null && hint.id === panelId
+            ? hint.before
+              ? " nv-tab-insert-before"
+              : " nv-tab-insert-after"
+            : "";
+        return (
+          <button
+            key={panelId}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            data-panel-id={panelId}
+            className={(active ? "nv-tab active" : "nv-tab") + hintClass}
+            onClick={() => dockActivate(panelId)}
+            onKeyDown={(e) => {
+              // Audit #50: ARIA tablist pattern — ArrowLeft/Right move focus
+              // to the neighbouring tab and activate it (wrap at both ends).
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              if (node.panels.length < 2) return;
+              const idx = node.panels.indexOf(panelId);
+              const dir = e.key === "ArrowRight" ? 1 : -1;
+              const next = node.panels[(idx + dir + node.panels.length) % node.panels.length];
+              dockActivate(next);
+              // Scoped to the tab strip: the panel host also carries
+              // data-panel-id, so a document-wide query would be ambiguous.
+              e.currentTarget.parentElement
+                ?.querySelector<HTMLElement>(`[data-panel-id="${next}"]`)
+                ?.focus();
+            }}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer?.setData("text/plain", panelId);
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+              startDrag(panelId);
+            }}
+            onDragOver={(e) => onTabDragOver(e, panelId)}
+            onDrop={(e) => onTabDrop(e, panelId)}
+            onDragLeave={() => setHint((h) => (h !== null && h.id === panelId ? null : h))}
+            onDragEnd={() => {
+              setHint(null);
+              endDrag();
+            }}
+          >
+            {layout.panels[panelId]?.title ?? panelId}
+          </button>
+        );
+      })}
     </div>
   );
 }

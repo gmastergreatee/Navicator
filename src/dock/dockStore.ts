@@ -30,6 +30,7 @@ import {
   findPanelSlot,
   floatPanel,
   moveFloatBox,
+  reorderPanel,
   retypePanel,
   resizeSplit,
   serializeLayout,
@@ -203,6 +204,12 @@ export function dockBack(panelId: string): void {
   dockStore.setLayout(
     target ? dockFloating(layout, panelId, target, "center") : dockToEmptyRoot(layout, panelId),
   );
+}
+
+/** Post-v1 dock pass: drag a tab onto another tab to reorder it (before/after
+ *  the target); a cross-group target moves the panel into that group. */
+export function dockReorder(panelId: string, targetId: string, before: boolean): void {
+  dockStore.setLayout(reorderPanel(dockStore.getState().layout, panelId, targetId, before));
 }
 
 export function dockRetype(panelId: string, type: string, title?: string): void {

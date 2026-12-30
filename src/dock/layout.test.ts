@@ -32,6 +32,7 @@ import {
   moveToGroup,
   panelTypeCollection,
   resizeSplit,
+  reorderPanel,
   retypePanel,
   serializeLayout,
   splitMirror,
@@ -215,6 +216,54 @@ describe("moveToGroup", () => {
 
   it("throws for a non-group target", () => {
     expect(() => moveToGroup(normalLayout(), "main:tree", "s:root")).toThrow(DockError);
+  });
+});
+
+describe("reorderPanel", () => {
+  /** A three-tab group — the smallest strip where before/after differ. */
+  function tabLayout(): DockLayout {
+    return {
+      root: { kind: "group", id: "g1", panels: ["a", "b", "c"], active: "a" },
+      floating: [],
+      panels: {
+        a: { id: "a", type: "tree", title: "A" },
+        b: { id: "b", type: "tree", title: "B" },
+        c: { id: "c", type: "tree", title: "C" },
+      },
+    };
+  }
+
+  it("inserts before and after the target tab within the group", () => {
+    const before = reorderPanel(tabLayout(), "a", "c", true);
+    const g = findNodeById(before.root, "g1")!;
+    expect(g.kind === "group" && g.panels).toEqual(["b", "a", "c"]);
+    expect(g.kind === "group" && g.active).toBe("a"); // selection survives
+    expectValid(before);
+
+    const after = reorderPanel(tabLayout(), "c", "a", false);
+    const g2 = findNodeById(after.root, "g1")!;
+    expect(g2.kind === "group" && g2.panels).toEqual(["a", "c", "b"]);
+    expectValid(after);
+  });
+
+  it("a self-drop is identity; an unknown panel throws", () => {
+    const layout = tabLayout();
+    expect(reorderPanel(layout, "b", "b", true)).toBe(layout);
+    expect(() => reorderPanel(layout, "nope", "b", true)).toThrow(DockError);
+    expect(() => reorderPanel(layout, "b", "nope", true)).toThrow(DockError);
+  });
+
+  it("a cross-group target moves the panel into that group", () => {
+    const next = reorderPanel(normalLayout(), "main:tree", "main:queryEditor", true);
+    const g = findNodeById(next.root, "g:editor")!;
+    expect(g.kind === "group" && g.panels).toContain("main:tree");
+    expect(g.kind === "group" && g.active).toBe("main:tree");
+    expectValid(next);
+  });
+
+  it("a floating panel has no strip — identity", () => {
+    const layout = floatPanel(normalLayout(), "main:tree");
+    expect(reorderPanel(layout, "main:tree", "main:queryEditor", true)).toBe(layout);
   });
 });
 

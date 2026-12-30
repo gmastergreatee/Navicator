@@ -32,6 +32,7 @@ import {
   closePanel,
   dropOn,
   emptyLayout,
+  findNodeById,
   type DockLayout,
   FLOAT_MIN_H,
   FLOAT_MIN_W,
@@ -829,6 +830,113 @@ describe("DockRenderer drag & drop (Stage C)", () => {
     fireEvent.dragEnd(tab);
     expect(hostB.querySelector(".nv-drop-overlay")).toBeNull();
     expect(dragStore.getState()).toEqual({ dragging: null, targetId: null, zone: null });
+  });
+});
+
+describe("DockRenderer tab-strip reorder (post-v1 dock pass)", () => {
+  /** Three tabs in one group, beside a second group holding one tab. */
+  function triLayout(): DockLayout {
+    return {
+      root: split("s1", [group("g1", ["a", "b", "c"]), group("g2", ["d"])], [0.5, 0.5]),
+      floating: [],
+      panels: { a: panel("a"), b: panel("b"), c: panel("c"), d: panel("d") },
+    };
+  }
+
+  /** jsdom rects are 0; a 300px-wide rect makes the midpoint 150, so a drop
+   *  left of it lands "before" the target and right of it "after". */
+  function mockRect(): void {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 300,
+      right: 300,
+      bottom: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+  }
+
+  /** jsdom lacks window.DragEvent; dispatch a real MouseEvent so React's
+   *  delegation fires onDragOver/onDrop with clientX/clientY intact. */
+  function dragFire(el: Element, type: string, x: number, y: number): void {
+    act(() => {
+      el.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+      );
+    });
+  }
+
+  function panelsIn(id: string): string[] | undefined {
+    const n = findNodeById(dockStore.getState().layout.root, id);
+    return n !== null && n.kind === "group" ? n.panels : undefined;
+  }
+
+  it("hovering a tab's left half shows an insertion hint; drop reorders within the group", () => {
+    dockStore.setLayout(triLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tabA = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const tabC = view.container.querySelector('.nv-tab[data-panel-id="c"]')!;
+
+    fireEvent.dragStart(tabA);
+    dragFire(tabC, "dragover", 10, 10); // left half of c → insert before c
+    expect(tabC.className).toContain("nv-tab-insert-before");
+
+    dragFire(tabC, "drop", 10, 10);
+    expect(panelsIn("g1")).toEqual(["b", "a", "c"]);
+    expect(dragStore.getState().dragging).toBeNull(); // drop ended the drag
+    expect(tabC.className).not.toContain("nv-tab-insert"); // hint cleared
+  });
+
+  it("hovering the right half shows the after hint", () => {
+    dockStore.setLayout(triLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tabA = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const tabC = view.container.querySelector('.nv-tab[data-panel-id="c"]')!;
+
+    fireEvent.dragStart(tabA);
+    dragFire(tabC, "dragover", 250, 10);
+    expect(tabC.className).toContain("nv-tab-insert-after");
+  });
+
+  it("dropping onto a tab of another group moves the panel into that group", () => {
+    dockStore.setLayout(triLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tabA = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const tabD = view.container.querySelector('.nv-tab[data-panel-id="d"]')!;
+
+    fireEvent.dragStart(tabA);
+    dragFire(tabD, "drop", 250, 10);
+
+    expect(panelsIn("g1")).toEqual(["b", "c"]);
+    expect(panelsIn("g2")).toEqual(["d", "a"]); // moveToGroup appends + activates
+    const g2 = findNodeById(dockStore.getState().layout.root, "g2");
+    expect(g2 !== null && g2.kind === "group" && g2.active).toBe("a");
+  });
+
+  it("dragEnd clears the hint; a self-drop leaves the order untouched", () => {
+    dockStore.setLayout(triLayout(), false);
+    mockRect();
+    const view = renderDock();
+    const tabA = view.container.querySelector('.nv-tab[data-panel-id="a"]')!;
+    const tabB = view.container.querySelector('.nv-tab[data-panel-id="b"]')!;
+
+    fireEvent.dragStart(tabA);
+    dragFire(tabB, "dragover", 10, 10);
+    expect(tabB.className).toContain("nv-tab-insert-before");
+
+    fireEvent.dragEnd(tabA);
+    expect(tabB.className).not.toContain("nv-tab-insert");
+    expect(dragStore.getState().dragging).toBeNull();
+
+    fireEvent.dragStart(tabA);
+    dragFire(tabA, "drop", 10, 10); // drop on the dragged tab itself
+    expect(panelsIn("g1")).toEqual(["a", "b", "c"]);
   });
 });
 

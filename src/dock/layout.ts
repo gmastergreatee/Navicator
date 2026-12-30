@@ -417,6 +417,29 @@ export function moveToGroup(layout: DockLayout, panelId: string, groupId: string
   throw new DockError(`panel ${panelId} is neither docked nor floating`);
 }
 
+/** Move a tab next to another tab within the strip. `before` inserts
+ *  immediately before the target tab; a target in a DIFFERENT group moves the
+ *  panel into that group (append + activate — moveToGroup semantics). Identity
+ *  for a self-drop or a floating panel (no strip). */
+export function reorderPanel(
+  layout: DockLayout,
+  panelId: string,
+  targetId: string,
+  before: boolean,
+): DockLayout {
+  requirePanel(layout, panelId);
+  requirePanel(layout, targetId);
+  if (panelId === targetId) return layout;
+  const src = findGroup(layout, panelId);
+  const dst = findGroup(layout, targetId);
+  if (!src || !dst) return layout; // floating panel — no tab strip
+  if (src.id !== dst.id) return moveToGroup(layout, panelId, dst.id);
+  const rest = src.panels.filter((p) => p !== panelId);
+  const at = rest.indexOf(targetId) + (before ? 0 : 1);
+  const panels = [...rest.slice(0, at), panelId, ...rest.slice(at)];
+  return { ...layout, root: replaceNode(layout.root, src.id, { ...src, panels }) };
+}
+
 export function findNodeById(root: DockNode | null, id: string): DockNode | null {
   if (!root) return null;
   if (root.id === id) return root;
