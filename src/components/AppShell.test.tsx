@@ -560,6 +560,7 @@ describe("AppShell node-detail workspace (M2)", () => {
   it("a layout without an inspector panel falls the editor back to the property pane", () => {
     const adv = defaultLayout("advanced");
     const root = adv.root!;
+    if (root.kind !== "split") throw new Error("advanced root must be a split");
     adv.root = { ...root, children: root.children.slice(0, 2), sizes: [0.24, 0.76] };
     delete adv.panels["main:inspector"];
     resetStore({
