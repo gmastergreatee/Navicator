@@ -481,7 +481,7 @@ describe("scheme save via form (audit #137)", () => {
 
 describe("wheel-scroll tab toggle", () => {
   it("toggling it off persists wheelScrollTabs=false", async () => {
-    const { view } = mount();
+    mount();
     const box = screen
       .getByText(t.settings.wheelScrollTabs)
       .closest("label")
