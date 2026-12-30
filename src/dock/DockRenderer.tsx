@@ -10,7 +10,9 @@
  * - panel host  -> `.nv-panel` chrome (title, float, close) + the content
  *   supplied by the caller's `renderPanel` registry.
  * - floating    -> `.nv-dock-floating` overlay list (docked back via the
- *   engine's dockFloating / dockStore.dockBack).
+ *   engine's dockFloating / dockStore.dockBack) OUTSIDE the Tauri shell only —
+ *   inside it, Fix E (E4) replaces the overlay with real per-panel
+ *   WebviewWindows (src/dock/panelWindows.ts), so the renderer skips it.
  *
  * Stage C adds HTML5 drag & drop: tabs are drag sources (startDrag); docked
  * panel hosts are drop targets — the hover position resolves to one of nine
@@ -41,6 +43,7 @@ import { dockActivate, dockBack, dockClose, dockDrop, dockFloat, dockMirrorFrom,
 import { openPanelPicker, useApp } from "../state/store";
 import { clearDropTarget, endDrag, setDropTarget, startDrag, useDragStore, zoneAt } from "./dragStore";
 import { scrollTabIntoView, useWheelHorizontalScroll } from "../util/wheelScroll";
+import { tauriAvailable } from "../util/window";
 
 /** The nine overlay cells, row-major. Corners/edges/center carry distinct
  *  affordance classes (acceptance: the gestures are visually distinct). */
@@ -86,7 +89,10 @@ export default function DockRenderer(props: DockRendererProps) {
     <div className="nv-dock" data-layout-root={layout.root ? "docked" : "empty"}>
       {layout.root &&
         renderNode(layout, layout.root, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse)}
-      {layout.floating.length > 0 && (
+      {/* Fix E (E4): inside Tauri every floating panel is a real OS window
+          (panelWindows.ts) — the in-window overlay would duplicate it. The
+          overlay stays the degradation path for plain-browser dev/tests. */}
+      {layout.floating.length > 0 && !tauriAvailable() && (
         <div className="nv-dock-floating" aria-label={t.dock.floating}>
           {layout.floating.map((panelId) => (
             <PanelHost
