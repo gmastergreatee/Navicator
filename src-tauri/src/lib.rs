@@ -5,6 +5,7 @@
 //! [`driver::types`]. M2 adds the schema browser: pooled sessions
 //! ([`driver::SessionPool`]), lazy catalog browse, and per-node DDL.
 
+pub mod clientstats;
 pub mod commands;
 pub mod driver;
 pub mod editor;
@@ -164,6 +165,7 @@ pub fn run() {
             commands::editor_run,
             commands::editor_cancel,
             commands::execution_plan,
+            commands::client_statistics,
             commands::query_page,
             commands::result_sort,
             commands::result_unsort,

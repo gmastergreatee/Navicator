@@ -452,6 +452,82 @@ async fn plan_query(
     Ok(sets)
 }
 
+/// R1.6: SET STATISTICS IO/TIME output for an editor script (Ctrl+Alt+Z
+/// "Client Statistics"). Every GO batch runs wrapped in [`wrap_statistics`]
+/// as ONE plain batch — the flags are per-batch (R2.1 lesson), so each
+/// execution sets them, runs the batch, and restores the session. GO repeats
+/// expand like a run. The captured tiberius INFO messages (the statistics
+/// lines) are parsed into structured IO/time rows; the raw lines are always
+/// returned too, so wording variants lose nothing.
+#[tauri::command]
+pub async fn client_statistics(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    sql: String,
+    database: Option<String>,
+) -> Result<crate::clientstats::ClientStats, String> {
+    let config = storage.connection_config(&connection_id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = drivers
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool
+        .open(driver, &connection_id, &config)
+        .await
+        .map_err(crate::editor::err)?;
+    let timeout = match &config {
+        ConnectionConfig::Mssql {
+            query_timeout_secs, ..
+        } => *query_timeout_secs,
+    };
+
+    // USE preamble: same quoting as the runner; failure aborts like a run.
+    if let Some(db) = database.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        stats_query(&*session, &format!("USE {};", quote_ident(db)), timeout).await?;
+    }
+
+    let mut messages: Vec<String> = Vec::new();
+    for batch in split_batches(&sql) {
+        if batch.sql.trim().is_empty() {
+            continue;
+        }
+        for _ in 0..batch.repeats {
+            let wrapped = crate::clientstats::wrap_statistics(&batch.sql);
+            messages.extend(stats_query(&*session, &wrapped, timeout).await?);
+        }
+    }
+    Ok(crate::clientstats::parse(&messages))
+}
+
+/// One wrapped batch with capture attached: runs the plain-batch request
+/// under [`CaptureSubscriber`] (the statistics lines arrive as tiberius INFO
+/// tokens) and returns the captured messages. Same plain-batch + timeout
+/// discipline as [`plan_query`]; the request is bound to a local because via
+/// `&dyn Session` the returned future borrows it.
+async fn stats_query(
+    session: &dyn Session,
+    sql: &str,
+    timeout_secs: Option<u64>,
+) -> Result<Vec<String>, String> {
+    use tracing::instrument::WithSubscriber;
+
+    use crate::editor::capture::{CaptureSubscriber, drain};
+    let capture = CaptureSubscriber::new();
+    let shared = capture.shared();
+    let req = QueryRequest::plain(sql);
+    let query = session.query(&req).with_subscriber(capture);
+    let _sets = match timeout_secs {
+        Some(secs) => tokio::time::timeout(std::time::Duration::from_secs(secs), query)
+            .await
+            .map_err(|_| format!("query timed out after {secs}s"))?
+            .map_err(crate::editor::err)?,
+        None => query.await.map_err(crate::editor::err)?,
+    };
+    Ok(drain(&shared))
+}
+
 /// Record one editor run's batches into query history (M8 Stage A). Best
 /// effort: a history failure never breaks the run. Honors `history.enabled`
 /// (default on; `false` records nothing) and prunes to `history.cap`
