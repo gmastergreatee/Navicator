@@ -104,6 +104,7 @@ function spyActions(): MenuActions {
     openHistory: vi.fn(),
     openSnippets: vi.fn(),
     openQueryLog: vi.fn(),
+    openTemplateExplorer: vi.fn(),
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
@@ -373,51 +374,68 @@ describe("View menu", () => {
     expect(actions.gridFilter).toHaveBeenCalledTimes(1);
   });
 
-  it("M8: Query History / Snippets / Query Log are always enabled (no selection or grid gate)", () => {
+  it("M8: Query History / Snippets / Query Log / Template Explorer are always enabled (no selection or grid gate)", () => {
     const sections = buildMenu(baseState(), actions, en);
     const history = find(sections, "view.history");
     const snippets = find(sections, "view.snippets");
     const queryLog = find(sections, "view.queryLog");
+    const templates = find(sections, "view.templates");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
     expect(queryLog.label).toBe(en.menu.queryLog);
+    expect(templates.label).toBe(en.menu.templateExplorer);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
     expect(queryLog.enabled).not.toBe(false);
+    expect(templates.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
     queryLog.run!();
+    templates.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
+    expect(actions.openTemplateExplorer).toHaveBeenCalledTimes(1);
   });
 
   it("audit #142: panel checkmarks mirror the live dock registry", () => {
     const closeAll = () => {
-      for (const id of [PANEL_ID.history, PANEL_ID.snippets, PANEL_ID.queryLog]) {
+      for (const id of [
+        PANEL_ID.history,
+        PANEL_ID.snippets,
+        PANEL_ID.queryLog,
+        PANEL_ID.templateExplorer,
+      ]) {
         if (dockStore.getState().layout.panels[id]) dockClose(id);
       }
     };
     closeAll();
-    // All three closed -> every one of them unchecked.
+    // All closed -> every one of them unchecked.
     let sections = buildMenu(baseState(), actions, en);
     expect(find(sections, "view.history").checked).toBe(false);
     expect(find(sections, "view.snippets").checked).toBe(false);
     expect(find(sections, "view.queryLog").checked).toBe(false);
+    expect(find(sections, "view.templates").checked).toBe(false);
 
-    // Open two of the three -> exactly those two are checked.
+    // Open two of the four -> exactly those two are checked.
     dockEnsure(PANEL_ID.history, "history", en.menu.queryHistory);
     dockEnsure(PANEL_ID.snippets, "snippets", en.menu.snippets);
     sections = buildMenu(baseState(), actions, en);
     expect(find(sections, "view.history").checked).toBe(true);
     expect(find(sections, "view.snippets").checked).toBe(true);
     expect(find(sections, "view.queryLog").checked).toBe(false);
+    expect(find(sections, "view.templates").checked).toBe(false);
 
     // Closing one flips its own checkmark back off.
     dockClose(PANEL_ID.history);
     sections = buildMenu(baseState(), actions, en);
     expect(find(sections, "view.history").checked).toBe(false);
     expect(find(sections, "view.snippets").checked).toBe(true);
+
+    // R1.3: the template explorer mirrors like any other opt-in panel.
+    dockEnsure(PANEL_ID.templateExplorer, "templateExplorer", en.menu.templateExplorer);
+    sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.templates").checked).toBe(true);
 
     closeAll();
   });

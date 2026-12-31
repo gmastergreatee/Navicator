@@ -8,6 +8,20 @@ semantic versioning.
 Post-v1 hardening: the SSMS migration exercise (F1–F5 parity fixes) and the
 super-speed performance pass (`docs/post-v1/performance.md`).
 
+### Added
+
+- **Schema-qualified IntelliSense (R1.1)** — completing `db.`, `db.schema.` or
+  `db.schema.table.` narrows suggestions to that database/schema/table: the
+  backend tags schemas and objects with their owner, the frontend resolves the
+  dotted path (no extra round-trips).
+- **Local lexical analysis (R1.2)** — the SQL editor underlines unterminated
+  strings, brackets and block comments while typing (200 ms debounce), with
+  squiggles on the offending ranges.
+- **Template Explorer (R1.3)** — an SSMS-style, categorized template tree
+  (View > Template Explorer, command palette "Open templates"): 15 built-in
+  starter templates seed idempotently into the snippets store; user templates
+  insert at the editor caret and are managed in the same panel.
+
 ### Fixed
 
 - **DML row counts (F1)** — SSMS-style "(N rows affected)" totals for DML

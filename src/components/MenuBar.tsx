@@ -243,6 +243,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.queryLog, "queryLog", t.menu.queryLog);
         dockActivate(PANEL_ID.queryLog);
       },
+      // R1.3 — Template Explorer (SSMS-style categorized template tree).
+      openTemplateExplorer: () => {
+        dockEnsure(PANEL_ID.templateExplorer, "templateExplorer", t.menu.templateExplorer);
+        dockActivate(PANEL_ID.templateExplorer);
+      },
     }),
     [selectedId],
   );

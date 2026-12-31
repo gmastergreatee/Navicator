@@ -4234,3 +4234,55 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
      wraps as whole buttons instead. */
   flex-wrap: wrap;
 }
+
+/* R1.3 Template Explorer: scrolling container + category tree. Rows and the
+   add form reuse the snippet styles above; the list overrides only undo the
+   per-panel flex sizing so multiple category groups stack naturally. */
+.nv-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.nv-template-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nv-template-cat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--nv-border);
+  color: var(--nv-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.nv-template-caret {
+  font-size: 10px;
+  width: 12px;
+}
+
+.nv-templates .nv-snippet-list {
+  flex: none;
+  overflow: visible;
+}
+
+.nv-snippet-form select {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+}

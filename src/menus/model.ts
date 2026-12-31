@@ -101,6 +101,8 @@ export interface MenuActions {
   openHistory: () => void;
   openSnippets: () => void;
   openQueryLog: () => void;
+  // R1.3 — Template Explorer (SSMS-style categorized template tree).
+  openTemplateExplorer: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -256,6 +258,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.snippets,
           checked: panelOpen(PANEL_ID.snippets),
           run: actions.openSnippets,
+        },
+        {
+          id: "view.templates",
+          label: t.menu.templateExplorer,
+          checked: panelOpen(PANEL_ID.templateExplorer),
+          run: actions.openTemplateExplorer,
         },
         {
           id: "view.queryLog",

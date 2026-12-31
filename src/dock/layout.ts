@@ -115,6 +115,7 @@ export const BASE_PANEL_TYPES = [
   "history",
   "snippets",
   "queryLog",
+  "templateExplorer",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -159,6 +160,7 @@ export const PANEL_ID = {
   history: "main:history",
   snippets: "main:snippets",
   queryLog: "main:querylog",
+  templateExplorer: "main:templates",
 } as const;
 
 /**
@@ -790,6 +792,7 @@ export function typeTitle(type: string): string {
     history: "Query History",
     snippets: "Snippets",
     queryLog: "Query Log",
+    templateExplorer: "Template Explorer",
   };
   return type
     .split(",")

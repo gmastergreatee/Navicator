@@ -27,6 +27,7 @@ import NodeDetail from "./NodeDetail";
 import DiagramPanel from "./DiagramPanel";
 import HistoryPanel from "./HistoryPanel";
 import SnippetsPanel from "./SnippetsPanel";
+import TemplateExplorer from "./TemplateExplorer";
 import QueryLogPanel from "./QueryLogPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
@@ -106,6 +107,10 @@ export function renderPanelContent(panelId: string): ReactNode {
     case "queryLog":
       // M8 Stage C: in-memory query log — works with no connection.
       return <QueryLogPanel />;
+    case "templateExplorer":
+      // R1.3: SSMS-style template tree over the snippets store — works with
+      // no connection (inserts into the active editor when one exists).
+      return <TemplateExplorer />;
     default:
       return <div className="nv-dock-hint">{t.dock.empty}</div>;
   }

@@ -118,6 +118,16 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         },
       },
       {
+        key: "cmd-templates",
+        section: "commands",
+        label: t.palette.templateExplorer,
+        icon: "code",
+        run: () => {
+          dockEnsure(PANEL_ID.templateExplorer, "templateExplorer", t.menu.templateExplorer);
+          dockActivate(PANEL_ID.templateExplorer);
+        },
+      },
+      {
         key: "cmd-querylog",
         section: "commands",
         label: t.palette.queryLog,
