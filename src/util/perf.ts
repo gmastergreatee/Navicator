@@ -61,7 +61,7 @@ export function createFrameScheduler(deps: FrameSchedulerDeps = defaultDeps): Fr
   };
 }
 /**
- * Perf pass ง4 test hook: a shared mutable render counter for memoized rows.
+ * Perf pass ยง4 test hook: a shared mutable render counter for memoized rows.
  * The bump lives in a plain function so react-hooks/immutability does not
  * flag module-level state mutated inside component bodies.
  */
