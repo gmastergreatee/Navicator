@@ -41,7 +41,7 @@ export const en = {
     lastTest: "Last test",
     hasPassword: "Password stored",
     noPassword: "No password",
-    countHint: "saved connection — pick one from the sidebar or press {shortcut}.",
+    countHint: "saved connection — pick one from the Connections panel or press {shortcut}.",
   },
   form: {
     name: "Name",
@@ -83,14 +83,14 @@ export const en = {
     dialogTitle: "Welcome",
     tipsTitle: "Power tips",
     tipPalette: "Everything is a command — open the palette and search connections, modes, themes and actions.",
-    tipSidebar: "Test, edit and delete connections right from the sidebar.",
+    tipSidebar: "Test, edit and delete connections right from the Connections panel.",
     tipModes: "Switch the whole UI between Minimal, Normal and Advanced at any time.",
     tipTheme: "Themes, density and motion levels are one settings panel away — changes apply instantly.",
     // Audit #128/#129: the palette button and the saved-connection hint come
     // from the catalog ({saved} fills with pluralCount(...), {key} with the
     // platform shortcut).
     paletteOpen: "Command palette",
-    hint: "{saved} — pick one from the sidebar or press {key}.",
+    hint: "{saved} — pick one from the Connections panel or press {key}.",
   },
   modes: {
     title: "UI mode",

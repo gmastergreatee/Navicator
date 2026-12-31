@@ -74,11 +74,11 @@ describe("WelcomeDialog (audit #128/#129 + dialog semantics)", () => {
   it("audit #129: the hint is catalog-driven and pluralizes correctly", () => {
     useAppMock.mockReturnValue(state({ connections: conn(1) }));
     render(<WelcomeDialog onClose={onClose} />);
-    expect(screen.getByText("1 saved connection — pick one from the sidebar or press " + modShortcut + ".")).toBeTruthy();
+    expect(screen.getByText("1 saved connection — pick one from the Connections panel or press " + modShortcut + ".")).toBeTruthy();
     cleanup();
     useAppMock.mockReturnValue(state({ connections: conn(3) }));
     render(<WelcomeDialog onClose={onClose} />);
-    expect(screen.getByText("3 saved connections — pick one from the sidebar or press " + modShortcut + ".")).toBeTruthy();
+    expect(screen.getByText("3 saved connections — pick one from the Connections panel or press " + modShortcut + ".")).toBeTruthy();
   });
 
   it("audit #129: no hint without saved connections", () => {
