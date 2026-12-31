@@ -166,6 +166,7 @@ pub fn run() {
             commands::result_sort,
             commands::result_unsort,
             commands::result_export_csv,
+            commands::result_export_app_data,
             commands::import_preview,
             commands::import_execute,
             commands::import_cancel,

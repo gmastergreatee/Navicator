@@ -519,6 +519,112 @@ pub fn export_result_csv(
 }
 
 // ---------------------------------------------------------------------------
+// R1.4: file output mode — export straight into the app data directory
+// ---------------------------------------------------------------------------
+
+/// What a file-mode export produced: the written path + row count, surfaced
+/// as Messages lines by the frontend.
+#[derive(Debug, Serialize)]
+pub struct AppDataExport {
+    pub path: String,
+    pub rows: usize,
+}
+
+/// UTC timestamp for export file names (`YYYYMMDD-HHMMSS`), computed from raw
+/// epoch seconds — pure and testable without a clock dependency. Uses the
+/// days-since-civil-epoch algorithm (Hinnant); valid for every non-negative
+/// input and for negative ones too (pre-1970, only used by tests).
+pub fn utc_file_stamp(epoch_secs: i64) -> String {
+    let days = epoch_secs.div_euclid(86_400);
+    let secs = epoch_secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60
+    )
+}
+
+/// Civil date (year, month, day — all 1-based) from days since 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146097)
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Export one stored result set as CSV into `<out_dir>/results/` under a
+/// timestamped, set-numbered name — the file output mode (no save dialog).
+/// The name stays unique even when two exports of the same set land in the
+/// same second (`-2`, `-3`, … suffixes). Validate-before-create ordering is
+/// inherited from [`export_result_csv`]: an unknown result id fails before
+/// anything is written.
+pub fn export_result_to_app_data(
+    results: &ResultStore,
+    result_id: &str,
+    set_number: u32,
+    opts: Option<CsvOptions>,
+    out_dir: &std::path::Path,
+) -> Result<AppDataExport, String> {
+    let id =
+        Uuid::parse_str(result_id).map_err(|e| format!("invalid result id '{result_id}': {e}"))?;
+    let dir = out_dir.join("results");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+    let stamp = utc_file_stamp(now_epoch_secs());
+    let mut path = dir.join(format!("{stamp}-set{set_number}.csv"));
+    let mut suffix = 2u32;
+    while path.exists() {
+        path = dir.join(format!("{stamp}-set{set_number}-{suffix}.csv"));
+        suffix += 1;
+    }
+    let p = path_str(&path)?;
+    let rows = export_result_csv(results, &id.to_string(), &p, opts)?;
+    Ok(AppDataExport {
+        path: path.to_string_lossy().into_owned(),
+        rows,
+    })
+}
+
+fn path_str(path: &std::path::Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("path is not valid unicode: {}", path.display()))
+}
+
+/// R1.4 file output mode: write one result set to
+/// `<app data>/results/<timestamp>-set<N>.csv` and report the path + rows.
+#[tauri::command]
+pub fn result_export_app_data(
+    app: AppHandle,
+    results: State<'_, ResultStore>,
+    result_id: String,
+    set_number: u32,
+    opts: Option<CsvOptions>,
+) -> Result<AppDataExport, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("cannot resolve app data dir: {e}"))?;
+    export_result_to_app_data(&results, &result_id, set_number, opts, &dir)
+}
+
+// ---------------------------------------------------------------------------
 // CSV import (M7 Stage B)
 // ---------------------------------------------------------------------------
 
@@ -1432,6 +1538,81 @@ mod tests {
         for v in ["1", "2", "3"] {
             assert!(text.contains(v), "row {v} missing: {text}");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // R1.4: utc_file_stamp + export_result_to_app_data (file output mode)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn utc_file_stamp_formats_epoch_seconds_as_utc() {
+        // Epoch itself, and a known civil date (2026-01-01T00:00:00Z is
+        // 1767225600).
+        assert_eq!(super::utc_file_stamp(0), "19700101-000000");
+        assert_eq!(super::utc_file_stamp(1_767_225_600), "20260101-000000");
+        // Sub-second precision is dropped; the time part wraps at midnight.
+        assert_eq!(super::utc_file_stamp(86_399), "19700101-235959");
+        assert_eq!(super::utc_file_stamp(86_400), "19700102-000000");
+    }
+
+    #[test]
+    fn export_to_app_data_writes_timestamped_set_file() {
+        let dir = TempDir::new("export-appdata");
+        let store = ResultStore::new();
+        let ids = store.insert_run("conn", Uuid::new_v4(), vec![rowset(&["7"])]);
+        let out = super::export_result_to_app_data(
+            &store,
+            &ids[0].to_string(),
+            2,
+            None,
+            &dir.0,
+        )
+        .expect("export");
+        assert_eq!(out.rows, 1);
+        let written = std::path::Path::new(&out.path);
+        assert_eq!(written.parent(), Some(dir.0.join("results").as_path()));
+        let name = written.file_name().expect("file name").to_string_lossy();
+        let parts: Vec<&str> = name.split('-').collect();
+        assert_eq!(parts.len(), 3, "stamp + set suffix: {name}");
+        assert_eq!(parts[0].len(), 8, "date part: {name}");
+        assert_eq!(parts[1].len(), 6, "time part: {name}");
+        assert!(parts.iter().take(2).all(|p| p.chars().all(|c| c.is_ascii_digit())));
+        assert_eq!(parts[2], "set2.csv", "set suffix: {name}");
+        let text = std::fs::read_to_string(written).expect("read");
+        assert!(text.contains('7'), "row missing: {text}");
+    }
+
+    #[test]
+    fn export_to_app_data_unknown_id_fails_before_writing() {
+        let dir = TempDir::new("export-appdata-unknown");
+        let store = ResultStore::new();
+        let err = super::export_result_to_app_data(
+            &store,
+            "00000000-0000-0000-0000-000000000001",
+            1,
+            None,
+            &dir.0,
+        )
+        .expect_err("unknown id must fail");
+        assert!(err.contains("no result set"), "driver error surfaces: {err}");
+        // The results dir may exist, but nothing was written into it.
+        let entries: Vec<_> = std::fs::read_dir(dir.0.join("results"))
+            .map(|rd| rd.map(|e| e.unwrap()).collect())
+            .unwrap_or_default();
+        assert!(entries.is_empty(), "no files written: {entries:?}");
+    }
+
+    #[test]
+    fn export_to_app_data_same_second_exports_get_unique_names() {
+        let dir = TempDir::new("export-appdata-collision");
+        let store = ResultStore::new();
+        let ids = store.insert_run("conn", Uuid::new_v4(), vec![rowset(&["9"])]);
+        let a = super::export_result_to_app_data(&store, &ids[0].to_string(), 1, None, &dir.0)
+            .expect("first");
+        let b = super::export_result_to_app_data(&store, &ids[0].to_string(), 1, None, &dir.0)
+            .expect("second");
+        assert_ne!(a.path, b.path, "same-second exports must not collide");
+        assert!(b.path.ends_with("-set1-2.csv"), "suffix form: {}", b.path);
     }
 
     // ------------------------------------------------------------------

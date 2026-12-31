@@ -10,11 +10,13 @@
 import { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { ConnectionSummary, CsvOptions } from "../api";
-import { resultExportCsv } from "../api";
+import { queryPage, resultExportAppData, resultExportCsv } from "../api";
 import { en as t } from "../i18n/en";
 import { pluralCount } from "../i18n/plural";
 import ExportDialog from "./ExportDialog";
 import ResultGrid from "./ResultGrid";
+import { getOutputMode, setOutputMode, type OutputMode } from "./outputMode";
+import { formatResultText, TEXT_ROW_CAP } from "./textOutput";
 import {
   buildMessages,
   clearResults,
@@ -62,6 +64,80 @@ export default function ResultsPane({
     resultIds: string[];
     defaultName: string;
   } | null>(null);
+  // R1.4: SSMS-style output target (grid | text | file), per connection.
+  const [mode, setMode] = useState<OutputMode>(() => getOutputMode(connection.id));
+  // Text-mode lines and file-mode export notes appended to Messages.
+  const [textLines, setTextLines] = useState<string[]>([]);
+  const [fileNotes, setFileNotes] = useState<string[]>([]);
+
+  const switchMode = (next: OutputMode): void => {
+    setMode(next);
+    setOutputMode(connection.id, next);
+  };
+
+  // R1.4: on every completed run (or output-mode change over a finished run),
+  // materialize the selected mode: text mode renders aligned rows into
+  // Messages; file mode writes each result set to app data and logs paths.
+  // Each mode clears the other's buffer (SSMS replaces the output on switch);
+  // the generation:mode key makes this fire once per (run, mode) pair and
+  // never while a run is in flight.
+  const lastAuto = useRef("");
+  useEffect(() => {
+    if (st.running) return;
+    const key = `${st.generation}:${mode}`;
+    if (lastAuto.current === key) return;
+    lastAuto.current = key;
+    if (mode === "grid") {
+      setTextLines([]);
+      setFileNotes([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      if (mode === "text") {
+        const out: string[] = [];
+        try {
+          let truncated = false;
+          for (const tab of tabs) {
+            const page = await queryPage(tab.resultId, 0, TEXT_ROW_CAP);
+            const formatted = formatResultText(page.columns, page.rows);
+            truncated = truncated || formatted.truncated;
+            out.push(
+              `-- ${t.editor.resultTab} ${tab.number} (${page.total_rows} rows)`,
+              ...formatted.lines,
+            );
+          }
+          if (truncated) out.push(t.editor.textOutputTruncated);
+        } catch (e) {
+          out.push(t.editor.textOutputFailed(errText(e)));
+        }
+        if (!cancelled) {
+          setTextLines(out);
+          setFileNotes([]);
+          setActive("messages");
+        }
+        return;
+      }
+      const notes: string[] = [];
+      for (const tab of tabs) {
+        try {
+          const res = await resultExportAppData(tab.resultId, tab.number);
+          notes.push(t.editor.fileExportedTo(res.path, pluralCount(res.rows, "row")));
+        } catch (e) {
+          notes.push(t.editor.fileExportFailed(errText(e)));
+        }
+      }
+      if (!cancelled) {
+        setFileNotes(notes);
+        setTextLines([]);
+        setActive("messages");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st.generation, st.running, mode, tabs.length]);
 
   // Navicat selects the first result tab when a run finishes; with no result
   // sets it stays on Messages. Fires once per COMPLETED generation — the
@@ -178,11 +254,29 @@ export default function ResultsPane({
           <button
             type="button"
             className="nv-results-clear"
-            onClick={() => clearResults(connection.id)}
+            onClick={() => {
+              clearResults(connection.id);
+              setTextLines([]);
+              setFileNotes([]);
+            }}
           >
             {t.editor.clearResults}
           </button>
         )}
+        {/* R1.4: SSMS-style output target toggle (Results to Grid/Text/File). */}
+        <div className="nv-output-toggle" role="group" aria-label={t.editor.outputMode}>
+          {(["grid", "text", "file"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`nv-output-mode-btn${mode === m ? " active" : ""}`}
+              aria-pressed={mode === m}
+              onClick={() => switchMode(m)}
+            >
+              {m === "grid" ? t.editor.outputGrid : m === "text" ? t.editor.outputText : t.editor.outputFile}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="nv-results-body">
@@ -197,12 +291,27 @@ export default function ResultsPane({
             {st.connectionDiscarded && (
               <div className="nv-msg-line info">{t.editor.discarded}</div>
             )}
-            {messages.length === 0 && !st.running && st.error === null ? (
+            {messages.length === 0 &&
+            textLines.length === 0 &&
+            fileNotes.length === 0 &&
+            !st.running &&
+            st.error === null ? (
               <div className="nv-msg-note">{t.editor.noMessages}</div>
             ) : null}
             {messages.map((line, i) => (
               <div key={i} className={`nv-msg-line ${line.kind}`}>
                 {line.text}
+              </div>
+            ))}
+            {/* R1.4: text-mode rows and file-mode export notes. */}
+            {textLines.map((line, i) => (
+              <div key={`text-${i}`} className="nv-msg-line nv-msg-text">
+                {line}
+              </div>
+            ))}
+            {fileNotes.map((note, i) => (
+              <div key={`file-${i}`} className="nv-msg-line info">
+                {note}
               </div>
             ))}
           </div>

@@ -1477,6 +1477,39 @@ html[data-motion="off"] *::after {
   background: var(--nv-border);
 }
 
+/* R1.4: output target toggle at the tab row's end (after Clear results). */
+.nv-output-toggle {
+  display: flex;
+  gap: 2px;
+  margin-left: 8px;
+  flex: 0 0 auto;
+}
+
+.nv-output-mode-btn {
+  padding: 2px 8px;
+  border-radius: var(--nv-radius);
+  border: 1px solid var(--nv-border-strong);
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nv-output-mode-btn:hover {
+  background: var(--nv-border);
+}
+
+.nv-output-mode-btn.active {
+  color: var(--nv-text);
+  box-shadow: inset 0 -2px 0 var(--nv-accent);
+}
+
+/* R1.4: text-mode rows render monospace-aligned (the container is already
+   the editor font; just keep exact spacing). */
+.nv-msg-text {
+  font-family: var(--nv-font-editor);
+}
+
 .nv-export-status {
   font-size: 12px;
   color: var(--nv-text-muted);

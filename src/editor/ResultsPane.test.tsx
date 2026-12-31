@@ -16,11 +16,15 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resultExportCsvMock = vi.hoisted(() => vi.fn());
+const resultExportAppDataMock = vi.hoisted(() => vi.fn());
+const queryPageMock = vi.hoisted(() => vi.fn());
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
   return {
     ...actual,
     resultExportCsv: (...a: unknown[]) => resultExportCsvMock(...a),
+    resultExportAppData: (...a: unknown[]) => resultExportAppDataMock(...a),
+    queryPage: (...a: unknown[]) => queryPageMock(...a),
   };
 });
 
@@ -38,6 +42,7 @@ vi.mock("./ResultGrid", () => ({
 
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { __resetLastOptions } from "./ExportDialog";
+import { getOutputMode } from "./outputMode";
 import { clearResults, resetRuns, runStateFor, runs } from "./runs";
 import type { RunState } from "./runs";
 import type { BatchOutcome, ConnectionSummary } from "../api";
@@ -105,10 +110,22 @@ function outcome(index: number, patch: Partial<BatchOutcome> = {}): BatchOutcome
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
+/** R1.4: the output-target button with the given label (Grid/Text/File). */
+function modeBtn(view: ReturnType<typeof render>, label: string): HTMLButtonElement {
+  const btn = [...view.container.querySelectorAll(".nv-output-mode-btn")].find(
+    (b) => b.textContent === label,
+  ) as HTMLButtonElement | undefined;
+  if (!btn) throw new Error(`no output-mode button labeled ${label}`);
+  return btn;
+}
+
 beforeEach(() => {
   resetRuns();
   resultExportCsvMock.mockReset();
+  resultExportAppDataMock.mockReset();
+  queryPageMock.mockReset();
   saveMock.mockReset();
+  localStorage.removeItem("navicator.outputMode.conn1");
 });
 
 afterEach(() => {
@@ -585,5 +602,161 @@ describe("clear results (fix #33)", () => {
     seed({ running: true, generation: 5, runId: "run-x" });
     clearResults("conn1");
     expect(runStateFor("conn1")).toMatchObject({ running: true, generation: 5, runId: "run-x" });
+  });
+});
+
+describe("output modes (R1.4)", () => {
+  it("renders the toggle with grid preselected and persists the choice", () => {
+    seed({ generation: 0 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    const btns = [...view.container.querySelectorAll(".nv-output-mode-btn")];
+    expect(btns.map((b) => b.textContent)).toEqual(["Grid", "Text", "File"]);
+    expect(btns[0].getAttribute("aria-pressed")).toBe("true");
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    expect(getOutputMode("conn1")).toBe("text");
+    cleanup();
+    const view2 = render(<ResultsPane connection={CONNECTION} />);
+    expect(modeBtn(view2, "Text").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("text mode appends aligned rows to Messages", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 2, result_ids: ["r1"] })] });
+    queryPageMock.mockResolvedValue({
+      columns: [
+        { name: "id", type_tag: "int" },
+        { name: "name", type_tag: "nvarchar" },
+      ],
+      rows: [
+        ["1", "ab"],
+        ["2", "cd"],
+      ],
+      offset: 0,
+      limit: 10000,
+      total_rows: 2,
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-msg-text").length).toBeGreaterThan(0),
+    );
+    const text = [...view.container.querySelectorAll(".nv-msg-text")].map((l) => l.textContent);
+    expect(text).toContain("id  name");
+    expect(text.join("\n")).toContain("-- Result 1 (2 rows)");
+    expect(queryPageMock).toHaveBeenCalledWith("r1", 0, 10000);
+  });
+
+  it("text mode appends the truncation notice past the row cap", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 10001, result_ids: ["r1"] })] });
+    queryPageMock.mockResolvedValue({
+      columns: [{ name: "n", type_tag: "int" }],
+      rows: Array.from({ length: 10001 }, (_, i) => [String(i)]),
+      offset: 0,
+      limit: 10000,
+      total_rows: 10001,
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    await waitFor(() =>
+      expect(view.container.textContent).toContain(t.editor.textOutputTruncated),
+    );
+  });
+
+  it("text mode surfaces a failed fetch as a Messages line", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 1, result_ids: ["r1"] })] });
+    queryPageMock.mockRejectedValue(new Error("evicted"));
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    await waitFor(() =>
+      expect(view.container.textContent).toContain(t.editor.textOutputFailed("evicted")),
+    );
+  });
+
+  it("file mode writes app-data files and logs the paths", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 1, result_ids: ["r1"] })] });
+    resultExportAppDataMock.mockResolvedValue({ path: "C:/data/results/x-set1.csv", rows: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "File"));
+    });
+    await waitFor(() =>
+      expect(view.container.textContent).toContain(
+        t.editor.fileExportedTo("C:/data/results/x-set1.csv", "1 row"),
+      ),
+    );
+    expect(resultExportAppDataMock).toHaveBeenCalledWith("r1", 1);
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
+  it("switching text → file replaces the text lines with export notes", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 1, result_ids: ["r1"] })] });
+    queryPageMock.mockResolvedValue({
+      columns: [{ name: "a", type_tag: "int" }],
+      rows: [["1"]],
+      offset: 0,
+      limit: 10000,
+      total_rows: 1,
+    });
+    resultExportAppDataMock.mockResolvedValue({ path: "C:/data/results/x-set1.csv", rows: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-msg-text").length).toBeGreaterThan(0),
+    );
+    act(() => {
+      fireEvent.click(modeBtn(view, "File"));
+    });
+    await waitFor(() =>
+      expect(view.container.textContent).toContain(
+        t.editor.fileExportedTo("C:/data/results/x-set1.csv", "1 row"),
+      ),
+    );
+    expect(view.container.querySelectorAll(".nv-msg-text")).toHaveLength(0);
+  });
+
+  it("file mode logs failures per result set", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 1, result_ids: ["r1"] })] });
+    resultExportAppDataMock.mockRejectedValue(new Error("disk full"));
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "File"));
+    });
+    await waitFor(() =>
+      expect(view.container.textContent).toContain(t.editor.fileExportFailed("disk full")),
+    );
+  });
+
+  it("Clear results wipes the text/file buffers", async () => {
+    seed({ generation: 1, outcomes: [outcome(0, { row_count: 2, result_ids: ["r1"] })] });
+    queryPageMock.mockResolvedValue({
+      columns: [{ name: "a", type_tag: "int" }],
+      rows: [
+        ["1"],
+        ["2"],
+      ],
+      offset: 0,
+      limit: 10000,
+      total_rows: 2,
+    });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    act(() => {
+      fireEvent.click(modeBtn(view, "Text"));
+    });
+    await waitFor(() =>
+      expect(view.container.querySelectorAll(".nv-msg-text").length).toBeGreaterThan(0),
+    );
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-results-clear")!);
+    });
+    expect(view.container.querySelectorAll(".nv-msg-text")).toHaveLength(0);
   });
 });

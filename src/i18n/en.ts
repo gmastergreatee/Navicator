@@ -430,6 +430,15 @@ export const en = {
     exportAll: "Export all result sets…",
     // Fix #33: pane-level wipe of the finished run's results.
     clearResults: "Clear results",
+    // R1.4: SSMS-style output target (Results to Grid/Text/File).
+    outputMode: "Results to",
+    outputGrid: "Grid",
+    outputText: "Text",
+    outputFile: "File",
+    textOutputTruncated: "Text output truncated (10,000-row cap).",
+    textOutputFailed: (err: string) => `Text output failed: ${err}`,
+    fileExportedTo: (path: string, rows: string) => `Exported ${rows} to ${path}`,
+    fileExportFailed: (err: string) => `File export failed: ${err}`,
     exportAllDone: (sets: string, rows: string) => `Exported ${sets}, ${rows} total`,
     exportDialogTitle: "Export CSV options",
     exportFormatGroup: "Format",

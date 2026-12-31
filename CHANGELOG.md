@@ -21,6 +21,13 @@ super-speed performance pass (`docs/post-v1/performance.md`).
   (View > Template Explorer, command palette "Open templates"): 15 built-in
   starter templates seed idempotently into the snippets store; user templates
   insert at the editor caret and are managed in the same panel.
+- **Output modes (R1.4)** — an SSMS-style "Results to Grid/Text/File" toggle
+  in the results tab strip, persisted per connection: Text renders aligned
+  result rows (NULL ghosts, 10,000-row cap with a truncation notice) into the
+  Messages log; File writes each result set straight to
+  `<app data>/results/<timestamp>-set<N>.csv` (unique names on same-second
+  collisions) and logs the paths. Switching modes replaces the previous
+  output; Clear results wipes both buffers.
 
 ### Fixed
 

@@ -556,6 +556,20 @@ export async function resultExportCsv(
   return invoke<number>("result_export_csv", { resultId, path, opts });
 }
 
+/** R1.4 file output mode: one stored result set written straight into
+ *  `<app data>/results/<timestamp>-set<N>.csv` (no save dialog). */
+export interface AppDataExport {
+  path: string;
+  rows: number;
+}
+
+export async function resultExportAppData(
+  resultId: string,
+  setNumber: number,
+): Promise<AppDataExport> {
+  return invoke<AppDataExport>("result_export_app_data", { resultId, setNumber });
+}
+
 // --- M7 Stage D: CSV import wire types (mirrors editor/importcsv.rs +
 //     commands.rs ImportColumnMap/ImportReport/ImportProgress) ---------------
 
