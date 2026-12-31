@@ -69,10 +69,15 @@ impl LoggingSession {
 #[async_trait]
 impl Session for LoggingSession {
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+        let (sets, _) = self.query_with_rows_affected(q).await?;
+        Ok(sets)
+    }
+
+    async fn query_with_rows_affected(&self, q: &QueryRequest) -> DriverResult<(Vec<RowSet>, u64)> {
         let start = std::time::Instant::now();
-        let out = self.inner.query(q).await;
+        let out = self.inner.query_with_rows_affected(q).await;
         match out {
-            Ok(sets) => {
+            Ok((sets, rows)) => {
                 crate::querylog::record_ok(
                     crate::querylog::LogCategory::Editor,
                     &self.connection_id,
@@ -81,7 +86,7 @@ impl Session for LoggingSession {
                     start,
                     crate::querylog::snapshot_rowsets(&sets),
                 );
-                Ok(sets)
+                Ok((sets, rows))
             }
             Err(e) => {
                 crate::querylog::record_err(
@@ -269,6 +274,15 @@ pub trait Driver: Send + Sync {
 pub trait Session: Send + Sync {
     /// Execute and return every result set the batch produces, in order.
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>>;
+    /// Like [`Session::query`], plus the engine-reported DML rows-affected
+    /// total for the batch (SSMS "(N rows affected)" parity, post-v1 F1).
+    /// Only counts statements that produced NO result set — a SELECT's own
+    /// Done count is the row count, already reported separately. Engines
+    /// that cannot observe Done counts (or batches they route through a
+    /// count-blind path) answer 0. Default: delegate to [`Session::query`].
+    async fn query_with_rows_affected(&self, q: &QueryRequest) -> DriverResult<(Vec<RowSet>, u64)> {
+        Ok((self.query(q).await?, 0))
+    }
     /// #169 liveness probe: a trivial round trip that answers `Ok(())` iff the
     /// session is alive. Default: `SELECT 1` through [`Session::query`]; an
     /// engine with a cheaper native probe may override.

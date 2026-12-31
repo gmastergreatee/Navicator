@@ -227,13 +227,15 @@ enum Verdict {
     /// The per-run time bound expired.
     TimedOut(u64),
     /// The query completed with a result (Ok) or an engine error.
-    Query(DriverResult<Vec<RowSet>>),
+    Query(DriverResult<(Vec<RowSet>, u64)>),
 }
 
 /// Final result of one execution slot.
 enum SlotResult {
     Ok {
         sets: Vec<RowSet>,
+        /// Engine-reported DML rows affected (F1); 0 = none/unreported.
+        rows_affected: u64,
         duration_ms: u64,
         messages: Vec<String>,
     },
@@ -268,7 +270,8 @@ async fn cancelled(rx: &mut watch::Receiver<bool>) {
     }
 }
 
-/// Execute one batch: race `session.query` against cancel and the time bound.
+/// Execute one batch: race `session.query_with_rows_affected` against cancel
+/// and the time bound.
 ///
 /// The query future is wrapped in [`CaptureSubscriber`] so tiberius messages
 /// emitted during THIS batch are captured (the session was opened outside the
@@ -285,7 +288,9 @@ async fn execute_batch(
     // Bind the request to a local: via `dyn Session` the returned future
     // BORROWS the request, so a temporary would be dropped while borrowed.
     let req = QueryRequest::sql(sql);
-    let query = session.query(&req).with_subscriber(capture);
+    let query = session
+        .query_with_rows_affected(&req)
+        .with_subscriber(capture);
 
     let started = std::time::Instant::now();
     let verdict = match ctx.query_timeout_secs {
@@ -322,8 +327,9 @@ async fn execute_batch(
             messages,
         },
         Verdict::Query(q) => match q {
-            Ok(sets) => SlotResult::Ok {
+            Ok((sets, rows)) => SlotResult::Ok {
                 sets,
+                rows_affected: rows,
                 duration_ms,
                 messages,
             },
@@ -425,13 +431,21 @@ async fn run_script_inner(
         match execute_batch(session, ctx, sql_text, &mut cancel).await {
             SlotResult::Ok {
                 sets,
+                rows_affected,
                 duration_ms,
-                messages,
+                mut messages,
             } => {
                 let row_count: u64 = sets.iter().map(|s| s.rows.len() as u64).sum();
                 for set in sets {
                     collected_slots.push(slot);
                     collected_sets.push(set);
+                }
+                // F1: SSMS-parity "(N rows affected)" line for DML batches.
+                // Only when the engine reported a non-zero count — SELECTs
+                // and SET NOCOUNT ON batches never produce one.
+                if rows_affected > 0 {
+                    let noun = if rows_affected == 1 { "row" } else { "rows" };
+                    messages.push(format!("({rows_affected} {noun} affected)"));
                 }
                 outcomes.push(build_outcome(
                     slot,
@@ -534,6 +548,9 @@ mod tests {
     enum Step {
         /// Succeed with these result sets.
         Ok(Vec<RowSet>),
+        /// Succeed with these result sets AND an engine-reported DML
+        /// rows-affected count (F1 message wiring).
+        OkCounted(Vec<RowSet>, u64),
         /// Fail with this error (drives the timeout-vs-error mapping).
         Err(DriverError),
         /// Succeed after sleeping (drives the wall-clock timeout path).
@@ -571,23 +588,28 @@ mod tests {
     #[async_trait]
     impl Session for StubSession {
         async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+            Ok(self.query_with_rows_affected(q).await?.0)
+        }
+
+        async fn query_with_rows_affected(&self, q: &QueryRequest) -> DriverResult<(Vec<RowSet>, u64)> {
             self.calls.lock().unwrap().push(q.sql.clone());
             self.log.lock().unwrap().push(format!("query:{}", q.sql));
             let step = self.plan.lock().unwrap().pop_front();
             match step {
-                None => Ok(Vec::new()),
-                Some(Step::Ok(sets)) => Ok(sets),
+                None => Ok((Vec::new(), 0)),
+                Some(Step::Ok(sets)) => Ok((sets, 0)),
+                Some(Step::OkCounted(sets, n)) => Ok((sets, n)),
                 Some(Step::Err(e)) => Err(e),
                 Some(Step::Sleep(d)) => {
                     tokio::time::sleep(d).await;
-                    Ok(Vec::new())
+                    Ok((Vec::new(), 0))
                 }
                 Some(Step::Hang { started, release }) => {
                     if let Some(n) = started {
                         n.notify_one();
                     }
                     let _ = release.await;
-                    Ok(Vec::new())
+                    Ok((Vec::new(), 0))
                 }
                 Some(Step::Chatter(sets)) => {
                     use tracing::Level;
@@ -608,7 +630,7 @@ mod tests {
                     // Dropped: ERROR and TRACE are outside the capture set.
                     tracing::event!(target: "tiberius", Level::ERROR, "{}", "error excluded");
                     tracing::event!(target: "tiberius", Level::TRACE, "{}", "trace excluded");
-                    Ok(sets)
+                    Ok((sets, 0))
                 }
             }
         }
@@ -1235,6 +1257,49 @@ mod tests {
             out.outcomes[1].message, None,
             "per-batch capture must not leak"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // (n2) F1 rows-affected messages: the engine-reported DML count is
+    // appended as an SSMS-style "(N rows affected)" info line; singular
+    // for 1; silent when the count is 0 (SELECTs / SET NOCOUNT ON).
+    // ------------------------------------------------------------------
+    #[tokio::test]
+    async fn rows_affected_appends_counted_message() {
+        let h = Harness::recording(vec![
+            Step::OkCounted(vec![rowset(&["1"])], 3),
+            Step::OkCounted(Vec::new(), 1),
+            Step::Ok(Vec::new()),
+        ]);
+        let out = h.run("UPDATE t SET x=1\nGO\nDELETE FROM t WHERE x=2\nGO\nSELECT 1\n", None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(out.outcomes.len(), 3);
+        assert_eq!(
+            out.outcomes[0].message.as_deref(),
+            Some("(3 rows affected)"),
+            "plural for N > 1"
+        );
+        assert_eq!(
+            out.outcomes[1].message.as_deref(),
+            Some("(1 row affected)"),
+            "singular for N == 1"
+        );
+        assert_eq!(
+            out.outcomes[2].message, None,
+            "count 0 must stay silent"
+        );
+        // The count never corrupts the row data.
+        assert_eq!(out.outcomes[0].row_count, 1);
+    }
+
+    #[tokio::test]
+    async fn rows_affected_message_stands_alone_without_chatter() {
+        let h = Harness::recording(vec![Step::OkCounted(Vec::new(), 7)]);
+        // No captured chatter: the count line is the whole message.
+        let out = h.run("TRUNCATE TABLE t\n", None, None).await.unwrap();
+        assert_eq!(out.outcomes[0].message.as_deref(), Some("(7 rows affected)"));
     }
 
     // ------------------------------------------------------------------

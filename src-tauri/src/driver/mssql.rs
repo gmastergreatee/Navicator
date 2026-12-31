@@ -6,9 +6,12 @@
 //! - `Config::default()` is `EncryptionLevel::Required` + a 30 s command
 //!   timeout, so [`build_config`] sets **both** explicitly — the config must
 //!   mean exactly what the UI said.
-//! - Ad-hoc editor SQL goes through `simple_query` (plain batch: session-
-//!   scoped temp tables survive); parameterised input goes through `query`
-//!   (RPC: temp tables scoped to the call).
+//! - Ad-hoc editor SQL goes through `sp_executesql` + `CommandStream` so
+//!   Done counts surface as "(N rows affected)" (post-v1 F1); batches that
+//!   mention `#` (temp tables) stay on `simple_query` — plain batch keeps
+//!   session-scoped temp tables alive across calls, the nested path does
+//!   not — and parameterised input goes through `query` (RPC: temp tables
+//!   scoped to the call).
 //! - On timeout the connection is **discarded**, never reused (M0 policy).
 //! - TCP + named instance + no explicit port resolves through the SQL Server
 //!   Browser (SSRP/UDP, MS-SQLR) via tiberius' built-in [`SqlBrowser`].
@@ -22,7 +25,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, Row, SqlBrowser, ToSql};
+use tiberius::{
+    AuthMethod, Client, ColumnData, Command, Config, EncryptionLevel, Row, SqlBrowser, ToSql,
+};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
@@ -441,6 +446,22 @@ const KIND_FK: &str = "fk";
 #[async_trait]
 impl Session for MssqlSession {
     async fn query(&self, q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+        let (sets, _) = self.query_with_rows_affected(q).await?;
+        Ok(sets)
+    }
+
+    /// Post-v1 F1: run the batch and report the DML rows-affected total.
+    ///
+    /// Only tiberius' `CommandStream` surfaces Done counts — `QueryStream`
+    /// drops them — and the sole raw-SQL CommandStream entry point is
+    /// `sp_executesql` (raw SQL as an RPC name fails with 2812). Nested
+    /// batches do NOT keep `#temp` tables alive across calls (probe 5), so
+    /// any batch mentioning `#` stays on the count-blind `simple_query`
+    /// path: temp-table scripts keep their M0 semantics, everything else
+    /// gains SSMS-style "(N rows affected)" counts. `SET NOCOUNT ON`
+    /// suppresses the Done tokens server-side, so the count stays 0 exactly
+    /// when the user asked for silence (probe 8).
+    async fn query_with_rows_affected(&self, q: &QueryRequest) -> DriverResult<(Vec<RowSet>, u64)> {
         // Copy the bound out before locking: the error-mapping closures below
         // then capture an owned value instead of borrowing through the guard.
         let timeout_secs = self.query_timeout_secs;
@@ -449,24 +470,37 @@ impl Session for MssqlSession {
             .as_mut()
             .ok_or_else(|| DriverError::Config("session is closed".into()))?;
 
-        let stream = if q.params.is_empty() {
+        if q.params.is_empty() && !q.sql.contains('#') {
+            // Counted path: one sp_executesql pass yields Metadata + Rows +
+            // RowsAffected per statement (probe: execute() counts [0,1,1]).
+            let mut cmd = Command::new("sp_executesql");
+            cmd.bind_param("@stmt", q.sql.as_str());
+            cmd.bind_param("@params", "");
+            let stream = cmd
+                .exec(conn)
+                .await
+                .map_err(|e| map_tiberius_error(e, timeout_secs))?;
+            drain_command(stream, timeout_secs).await
+        } else if q.params.is_empty() {
             // Plain batch (BatchRequest): session-scoped temp tables survive,
             // which is what the ad-hoc editor path expects (M0 note).
-            conn.simple_query(q.sql.as_str())
+            let stream = conn
+                .simple_query(q.sql.as_str())
                 .await
-                .map_err(|e| map_tiberius_error(e, timeout_secs))?
+                .map_err(|e| map_tiberius_error(e, timeout_secs))?;
+            Ok((drain(stream, timeout_secs).await?, 0))
         } else {
             // RPC: placeholders bind as @P1, @P2, ... tiberius implements
             // `ToSql` by value, so each JSON value is boxed through the owned
             // `BoundParam` wrapper; the borrows outlive the call (M0 note).
             let owned: Vec<BoundParam> = q.params.iter().map(BoundParam::from_json).collect();
             let params: Vec<&dyn ToSql> = owned.iter().map(|p| p as &dyn ToSql).collect();
-            conn.query(q.sql.as_str(), &params)
+            let stream = conn
+                .query(q.sql.as_str(), &params)
                 .await
-                .map_err(|e| map_tiberius_error(e, timeout_secs))?
-        };
-
-        drain(stream, timeout_secs).await
+                .map_err(|e| map_tiberius_error(e, timeout_secs))?;
+            Ok((drain(stream, timeout_secs).await?, 0))
+        }
     }
 
     /// M2: browse dispatch on the node id.
@@ -2970,6 +3004,64 @@ async fn drain(
     Ok(results)
 }
 
+/// Drain a `CommandStream` (the F1 `sp_executesql` path): result sets are
+/// assembled exactly like `drain`, PLUS the sum of Done counts from
+/// statements that produced NO result set (DML/DDL). A RowsAffected that
+/// lands while a result set is open is that SELECT's own row count —
+/// skipped, since `row_count` already reports it. `SET NOCOUNT ON`
+/// suppresses the tokens server-side, so the total stays 0 exactly when the
+/// user asked for silence.
+async fn drain_command(
+    mut stream: tiberius::CommandStream<'_>,
+    timeout_secs: Option<u64>,
+) -> DriverResult<(Vec<RowSet>, u64)> {
+    let mut results: Vec<RowSet> = Vec::new();
+    let mut current: Option<RowSet> = None;
+    let mut in_result_set = false;
+    let mut rows_affected: u64 = 0;
+
+    while let Some(item) = stream.next().await {
+        let item = item.map_err(|e| map_tiberius_error(e, timeout_secs))?;
+
+        if let Some(meta) = item.as_metadata() {
+            // A new result set starts here; push the previous one.
+            if let Some(prev) = current.take() {
+                results.push(prev);
+            }
+            let columns = meta
+                .columns()
+                .iter()
+                .map(|c| ColumnMeta {
+                    name: c.name().to_owned(),
+                    // Display-only engine tag — same contract as `drain`.
+                    type_tag: format!("{:?}", c.column_type()),
+                })
+                .collect();
+            current = Some(RowSet {
+                columns,
+                rows: Vec::new(),
+            });
+            in_result_set = true;
+        } else if let Some(row) = item.as_row() {
+            let set = current.get_or_insert_with(|| RowSet {
+                columns: Vec::new(),
+                rows: Vec::new(),
+            });
+            set.rows.push(row_to_values(row));
+        } else if let tiberius::CommandItem::RowsAffected(n) = item {
+            if !in_result_set {
+                rows_affected = rows_affected.saturating_add(n);
+            }
+            in_result_set = false;
+        }
+    }
+
+    if let Some(last) = current {
+        results.push(last);
+    }
+    Ok((results, rows_affected))
+}
+
 // ---------------------------------------------------------------------------
 // Value conversion (ColumnData -> JSON)
 // ---------------------------------------------------------------------------
@@ -4773,6 +4865,95 @@ mod tests {
             graph.tables.iter().any(|t| t.columns.iter().any(|c| c.is_pk)),
             "no PK flags stamped in '{db}'"
         );
+    }
+
+    /// F1: the sp_executesql path reports DML Done counts; SELECTs report 0
+    /// (their rows are counted separately) and `SET NOCOUNT ON` stays silent.
+    /// Same env gating as the other live tests.
+    #[tokio::test]
+    async fn live_rows_affected_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let db = std::env::var("NAVIGATOR_LIVE_DB").unwrap_or_else(|_| "master".to_string());
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let session = MssqlDriver.connect(&cfg).await.expect("live connect");
+
+        // Unique scratch table (no '#': the counted path is the one under
+        // test, and temp tables would route to the count-blind simple path).
+        let table = format!("navicator_f1_{}", uuid::Uuid::new_v4().as_simple());
+        let q = |sql: String| QueryRequest::sql(format!("{} {}", use_target(&db), sql));
+
+        // Setup: create + insert 3 rows.
+        let (sets, n) = session
+            .query_with_rows_affected(&q(format!(
+                "CREATE TABLE [{table}] (id INT NOT NULL, v INT NOT NULL); \
+                 INSERT INTO [{table}] (id, v) VALUES (1, 10), (2, 20), (3, 30);"
+            )))
+            .await
+            .expect("create+insert");
+        assert_eq!(n, 3, "3 inserted rows must be counted");
+        assert!(sets.is_empty(), "DDL+DML produce no result sets");
+
+        // UPDATE 2 rows.
+        let (_, n) = session
+            .query_with_rows_affected(&q(format!("UPDATE [{table}] SET v = v + 1 WHERE id <= 2;")))
+            .await
+            .expect("update");
+        assert_eq!(n, 2, "2 updated rows must be counted");
+
+        // DELETE 1 row.
+        let (_, n) = session
+            .query_with_rows_affected(&q(format!("DELETE FROM [{table}] WHERE id = 3;")))
+            .await
+            .expect("delete");
+        assert_eq!(n, 1, "1 deleted row must be counted");
+
+        // SELECT: rows come back as a set; the Done count is the SELECT's own
+        // row count and must NOT be double-reported.
+        let (sets, n) = session
+            .query_with_rows_affected(&q(format!("SELECT id FROM [{table}] ORDER BY id;")))
+            .await
+            .expect("select");
+        assert_eq!(n, 0, "SELECTs report no DML count");
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].rows.len(), 2, "2 surviving rows");
+
+        // Mixed batch: DML count reported, SELECT rows still returned.
+        let (sets, n) = session
+            .query_with_rows_affected(&q(format!(
+                "INSERT INTO [{table}] (id, v) VALUES (9, 90); SELECT id FROM [{table}] ORDER BY id;"
+            )))
+            .await
+            .expect("mixed batch");
+        assert_eq!(n, 1, "only the INSERT's count is reported");
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].rows.len(), 3, "3 rows after the insert");
+
+        // SET NOCOUNT ON: the user asked for silence — count stays 0.
+        let (_, n) = session
+            .query_with_rows_affected(&q(format!(
+                "SET NOCOUNT ON; INSERT INTO [{table}] (id, v) VALUES (10, 100);"
+            )))
+            .await
+            .expect("nocount insert");
+        assert_eq!(n, 0, "NOCOUNT ON must suppress the count");
+
+        // Teardown (best effort — the table name is unique either way).
+        let _ = session
+            .query_with_rows_affected(&q(format!("DROP TABLE [{table}];")))
+            .await;
     }
 
     // -- adversarial: closed / never-opened sessions ------------------------
