@@ -47,7 +47,16 @@ vi.mock("../api", () => ({
 
 import type { GridChange, GridColumn, GridMeta, GridOpenResult } from "../api";
 import { en as t } from "../i18n/en";
-import CrudGrid, { describeChange, isBit, isDateOnly, isLongText } from "./CrudGrid";
+import CrudGrid, {
+  CrudRow,
+  crudRowRenders,
+  describeChange,
+  isBit,
+  isDateOnly,
+  isLongText,
+  type CrudRowHandlers,
+  type CrudRowProps,
+} from "./CrudGrid";
 import {
   buildChanges,
   docKey,
@@ -2523,5 +2532,89 @@ describe("editor close refocus (audit #136)", () => {
     fireEvent.click(reviewSave);
     expect(view.container.querySelector(".nv-review-card")).toBeNull();
     expect(document.activeElement).toBe(gridOf(view));
+  });
+});
+
+// Perf pass §4: the memoized CRUD row must skip re-render when props are
+// unchanged (scroll-only window shifts keep row/edits/selection identity) and
+// must re-render when row data, selection or draft state changes.
+describe("CrudRow memoization (perf pass §4)", () => {
+  // Stable identity across the identical-props re-render — a fresh array per
+  // call would defeat the memo comparison and re-render every time.
+  const BENCH_META = meta().columns;
+  const handlers: CrudRowHandlers = {
+    onCellClick: () => {},
+    onStartEdit: () => {},
+    onApplyEdit: () => {},
+    onSetDraft: () => {},
+    onCommitDraft: () => {},
+    onCancelDraft: () => {},
+    onCommitNull: () => {},
+    onRefocus: () => {},
+  };
+  const hints = {
+    removeInsertHint: "remove",
+    deleteRowHint: "delete row",
+    setNull: "NULL",
+    nullValue: "NULL",
+  };
+
+  function rowEl(overrides: Partial<CrudRowProps> = {}) {
+    return (
+      <CrudRow
+        abs={0}
+        rowIndex={0}
+        top={0}
+        template="80px 1fr 1fr"
+        kind="existing"
+        token="0.0"
+        insertIndex={-1}
+        row={["a", 1]}
+        edits={null}
+        insertCells={null}
+        selectedCol={null}
+        draftText={null}
+        meta={BENCH_META}
+        deleted={false}
+        selectAll={false}
+        hints={hints}
+        handlers={handlers}
+        {...overrides}
+      />
+    );
+  }
+
+  it("identical props skip the render; row/selection/draft changes re-render", () => {
+    crudRowRenders.count = 0;
+    const row = ["a", 1];
+    const view = render(rowEl({ row }));
+    expect(crudRowRenders.count).toBe(1);
+
+    // Identical props → memo skips the render body.
+    view.rerender(rowEl({ row }));
+    expect(crudRowRenders.count).toBe(1);
+
+    // Changed row data → re-render with the new content.
+    view.rerender(rowEl({ row: ["b", 2] }));
+    expect(crudRowRenders.count).toBe(2);
+    expect(view.container.textContent).toContain("b");
+
+    // Selection + draft → re-render and the type-aware editor overlay appears.
+    view.rerender(rowEl({ row: ["b", 2], selectedCol: 1, draftText: "z" }));
+    expect(crudRowRenders.count).toBe(3);
+    expect(view.container.querySelector("input.nv-grid-cell-input")).not.toBeNull();
+  });
+
+  it("blank (unfetched) and insert rows render empty cells without fake NULLs", () => {
+    crudRowRenders.count = 0;
+    const blank = render(rowEl({ row: null, token: null }));
+    expect(blank.container.querySelectorAll(".nv-grid-td").length).toBe(2);
+    expect(blank.container.textContent).not.toContain("NULL");
+
+    crudRowRenders.count = 0;
+    const ins = render(rowEl({ kind: "insert", token: "__insert__0", insertIndex: 0, row: null }));
+    expect(crudRowRenders.count).toBe(1);
+    expect(ins.container.querySelectorAll(".nv-grid-td").length).toBe(2);
+    expect(ins.container.querySelector(".insert")).not.toBeNull();
   });
 });

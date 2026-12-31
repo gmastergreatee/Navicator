@@ -1,0 +1,67 @@
+﻿cargo :    Compiling navicator v1.1.0 (D:\Testing\navicator\src-tauri)
+At line:1 char:1
++ cargo run --example probe9 -- "Server=DESKTOP-BDK882B\SQLEXPRESS;Data ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling na...ator\src-tauri):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.90s
+     Running `target\debug\examples\probe9.exe Server=DESKTOP-BDK882B\SQLEXPRESS;Database=TestDb;`
+connected
+probe9a: 3 items
+  ReturnStatus(156)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'PROC'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9a2 (no trailing ;): 3 items
+  ReturnStatus(156)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'PROC'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9a3 (;+newline): 3 items
+  ReturnStatus(156)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'PROC'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9b: 3 items
+  ReturnStatus(111)
+  RowsAffected(0)
+  Err: Token error: ''CREATE/ALTER PROCEDURE' must be the first statement in a query batch.' on server DESKTOP-BDK882B\SQLEXPRESS executing probe9_b on line 1 (code: 111, state: 1, class: 15)
+probe9h execute CREATE VIEW -> ERROR: Token error: 'Incorrect syntax near the keyword 'VIEW'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9i execute CREATE PROC -> ERROR: Token error: 'Incorrect syntax near the keyword 'PROC'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9c: 0 items
+probe9d full PROCEDURE: 3 items
+  ReturnStatus(156)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'PROCEDURE'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9e CREATE VIEW: 3 items
+  ReturnStatus(156)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'VIEW'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9f RETURN body: 3 items
+  ReturnStatus(178)
+  RowsAffected(0)
+  Err: Token error: 'Incorrect syntax near the keyword 'PROC'.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)
+probe9j view no @params: 2 items
+  RowsAffected(0)
+  ReturnStatus(0)
+probe9k update no @params: 2 items
+  RowsAffected(1)
+  ReturnStatus(0)
+probe9l select no @params: 4 items
+  Metadata(ResultMetadata { columns: [Column { name: "one", column_type: Int4 }], result_index: 0 })
+  Row(Row { columns: [Column { name: "one", column_type: Int4 }], data: TokenRow { data: [I32(Some(1))] }, result_index: 0 })
+  RowsAffected(1)
+  ReturnStatus(0)
+probe9m use+create proc no @params: 3 items
+  ReturnStatus(111)
+  RowsAffected(0)
+  Err: Token error: ''CREATE/ALTER PROCEDURE' must be the first statement in a query batch.' on server DESKTOP-BDK882B\SQLEXPRESS executing probe9_m on line 1 (code: 111, state: 1, class: 15)
+cleanup probe9_a: Token error: 'Cannot drop the procedure 'probe9_a', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_a2: Token error: 'Cannot drop the procedure 'probe9_a2', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_a3: Token error: 'Cannot drop the procedure 'probe9_a3', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_b: Token error: 'Cannot drop the procedure 'probe9_b', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_d: Token error: 'Cannot drop the procedure 'probe9_d', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_f: Token error: 'Cannot drop the procedure 'probe9_f', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_g: Token error: 'Cannot drop the procedure 'probe9_g', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_h: Token error: 'Cannot drop the procedure 'probe9_h', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_i: Token error: 'Cannot drop the procedure 'probe9_i', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup probe9_m: Token error: 'Cannot drop the procedure 'probe9_m', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)
+cleanup VIEW probe9_v: Token error: 'Cannot drop the view 'probe9_v', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)

@@ -1,0 +1,14 @@
+﻿no split handle ΓÇö running SELECT 1 to create results
+screenshot: docs/screenshots/audit/resize-0-baseline.png
+baseline: {"handleExists":true,"handle":{"x":337.53125,"y":207,"w":871.46875,"h":8},"pane":{"y":215,"h":616},"editor":{"y":157,"h":50},"ws":{"y":127,"h":704},"saved":"918"}
+after maximize drag 1: {"handleExists":true,"handle":{"x":337.53125,"y":207,"w":871.46875,"h":8},"pane":{"y":215,"h":616},"editor":{"y":157,"h":50},"ws":{"y":127,"h":704},"saved":"918"}
+screenshot: docs/screenshots/audit/resize-1-maximized.png
+after maximize drag 2: {"handleExists":true,"handle":{"x":337.53125,"y":207,"w":871.46875,"h":8},"pane":{"y":215,"h":616},"editor":{"y":157,"h":50},"ws":{"y":127,"h":704},"saved":"918"}
+screenshot: docs/screenshots/audit/resize-2-maximized-2.png
+after collapse drag: {"handleExists":true,"handle":{"x":337.53125,"y":703,"w":871.46875,"h":8},"pane":{"y":711,"h":120},"editor":{"y":157,"h":546},"ws":{"y":127,"h":704},"saved":"120"}
+screenshot: docs/screenshots/audit/resize-3-collapsed.png
+after resize-back-up: {"handleExists":true,"handle":{"x":337.53125,"y":507,"w":871.46875,"h":8},"pane":{"y":515,"h":316},"editor":{"y":157,"h":350},"ws":{"y":127,"h":704},"saved":"316"}
+screenshot: docs/screenshots/audit/resize-4-resized-back.png
+after double-click reset: {"handleExists":true,"handle":{"x":337.53125,"y":603,"w":871.46875,"h":8},"pane":{"y":611,"h":220},"editor":{"y":157,"h":446},"ws":{"y":127,"h":704},"saved":null}
+screenshot: docs/screenshots/audit/resize-5-reset.png
+done

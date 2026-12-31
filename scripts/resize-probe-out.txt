@@ -1,0 +1,27 @@
+﻿geom: {
+  "rect": {
+    "x": 333.140625,
+    "y": 157,
+    "w": 851.859375,
+    "h": 8
+  },
+  "center": {
+    "cx": 759.0703125,
+    "cy": 161
+  },
+  "atPoint": {
+    "cls": "view-line",
+    "tag": "DIV"
+  },
+  "atPointIsHandle": false,
+  "saved": "918",
+  "paneRect": {
+    "y": 165,
+    "h": 918
+  },
+  "viewport": {
+    "w": 1194,
+    "h": 847
+  }
+}
+after down-120 drag, saved: 918 (was 918)

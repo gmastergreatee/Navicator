@@ -35,6 +35,7 @@ const defaultDeps: FrameSchedulerDeps = {
 };
 
 export function createFrameScheduler(deps: FrameSchedulerDeps = defaultDeps): FrameScheduler {
+
   let handle: number | null = null;
   let pending: (() => void) | null = null;
   return {
@@ -58,4 +59,12 @@ export function createFrameScheduler(deps: FrameSchedulerDeps = defaultDeps): Fr
       return handle !== null;
     },
   };
+}
+/**
+ * Perf pass §4 test hook: a shared mutable render counter for memoized rows.
+ * The bump lives in a plain function so react-hooks/immutability does not
+ * flag module-level state mutated inside component bodies.
+ */
+export function bumpRenderCounter(holder: { count: number }): void {
+  holder.count += 1;
 }

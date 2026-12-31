@@ -29,6 +29,7 @@ vi.mock("../util/clipboard", () => ({
 }));
 
 import ResultGrid, {
+  ResultRow,
   cellDisplay,
   visibleRange,
   GUTTER_WIDTH,
@@ -36,6 +37,7 @@ import ResultGrid, {
   OVERSCAN_ROWS,
   PAGE_SIZE,
   ROW_HEIGHT,
+  resultRowRenders,
 } from "./ResultGrid";
 import type { ColumnMeta, ResultPage } from "../api";
 import { en as t } from "../i18n/en";
@@ -916,5 +918,59 @@ describe("row-count footer (audit #92)", () => {
     const errored = render(<ResultGrid resultId="r2" />);
     await waitFor(() => expect(errored.container.textContent).toContain("boom"));
     expect(errored.container.querySelector(".nv-grid-footer")).toBeNull();
+  });
+});
+
+// Perf pass §4: the memoized row must skip re-render when props are unchanged
+// (a scroll-only window shift keeps every visible row's props identical) and
+// must re-render when the row data or selection changes.
+describe("ResultRow memoization (perf pass §4)", () => {
+  const onCtx = (): void => {};
+
+  it("identical props skip the render; a changed row re-renders", () => {
+    resultRowRenders.count = 0;
+    const row = ["a", 1];
+    const el = (r: unknown[] | null, selectedCol: number | null) => (
+      <ResultRow
+        rowIndex={0}
+        row={r}
+        colCount={2}
+        template="80px 1fr 1fr"
+        selectedCol={selectedCol}
+        nullLabel="NULL"
+        onCtx={onCtx}
+      />
+    );
+    const view = render(el(row, null));
+    expect(resultRowRenders.count).toBe(1);
+
+    // Same row identity + same selection → memo skips the render body.
+    view.rerender(el(row, null));
+    expect(resultRowRenders.count).toBe(1);
+
+    // Changed row data → re-render with the new content.
+    view.rerender(el(["b", 2], null));
+    expect(resultRowRenders.count).toBe(2);
+    expect(view.container.textContent).toContain("b");
+    expect(view.container.textContent).not.toContain("a");
+
+    // Changed selection → re-render.
+    view.rerender(el(["b", 2], 1));
+    expect(resultRowRenders.count).toBe(3);
+  });
+
+  it("a null row (unfetched window) renders empty cells and re-renders on data arrival", () => {
+    resultRowRenders.count = 0;
+    const row = ["x", "y"];
+    const view = render(
+      <ResultRow rowIndex={5} row={null} colCount={2} template="80px 1fr 1fr" selectedCol={null} nullLabel="NULL" onCtx={onCtx} />,
+    );
+    expect(view.container.querySelectorAll(".nv-grid-td").length).toBe(3); // gutter + 2 empty
+    expect(view.container.textContent).not.toContain("NULL");
+    view.rerender(
+      <ResultRow rowIndex={5} row={row} colCount={2} template="80px 1fr 1fr" selectedCol={null} nullLabel="NULL" onCtx={onCtx} />,
+    );
+    expect(resultRowRenders.count).toBe(2);
+    expect(view.container.textContent).toContain("x");
   });
 });

@@ -9,12 +9,15 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type UIEvent,
   type WheelEvent,
 } from "react";
@@ -26,7 +29,7 @@ import ContextMenu from "../components/ContextMenu";
 import { Icon } from "../components/icons";
 import { copyText } from "../util/clipboard";
 import { columnLabel } from "../util/columnLabel";
-import { createFrameScheduler } from "../util/perf";
+import { bumpRenderCounter, createFrameScheduler } from "../util/perf";
 import { animateScroll, cancelScroll, isAnimatingScroll } from "../util/scroll";
 import { csvField, rowToCsv, rowToSql } from "../util/rowCopy";
 import {
@@ -97,6 +100,67 @@ export function visibleRange(scrollTop: number, viewportHeight: number, totalRow
   const end = Math.min(totalRows, first + visibleCount + OVERSCAN_ROWS);
   return { start, end };
 }
+
+/** Perf pass §4: memoized row. A scroll-only update shifts the [start, end)
+ *  window; rows that stay inside the new window keep IDENTICAL props (same
+ *  row object identity from the page cache, same template, same selection),
+ *  so React skips their render entirely instead of rebuilding every cell. */
+export const resultRowRenders = { count: 0 };
+
+export interface ResultRowProps {
+  rowIndex: number;
+  /** null = the window is not fetched yet (renders empty cells, never NULLs). */
+  row: unknown[] | null;
+  colCount: number;
+  template: string;
+  /** Selected cell column of this row, or null when not selected. */
+  selectedCol: number | null;
+  nullLabel: string;
+  onCtx: (e: ReactMouseEvent<HTMLDivElement>, row: unknown[]) => void;
+}
+
+export const ResultRow = memo(function ResultRow({
+  rowIndex,
+  row,
+  colCount,
+  template,
+  selectedCol,
+  nullLabel,
+  onCtx,
+}: ResultRowProps): ReactNode {
+  bumpRenderCounter(resultRowRenders);
+  return (
+    <div
+      className="nv-grid-row"
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
+      onContextMenu={row === null ? undefined : (e) => onCtx(e, row)}
+    >
+      {/* Fix #37: row-number gutter (display-space numbering). */}
+      <div className="nv-grid-td nv-grid-gutter" role="rowheader">
+        {rowIndex + 1}
+      </div>
+      {Array.from({ length: colCount }, (_unused, ci) => {
+        // Unfetched windows render empty cells — never fake NULLs.
+        // Keys are positional: engine columns can repeat or be "".
+        if (row === null) return <div key={ci} className="nv-grid-td" role="gridcell" />;
+        const display = cellDisplay(row[ci]);
+        // Fix #38: highlight the keyboard-selected cell.
+        const selected = selectedCol === ci;
+        return (
+          <div
+            key={ci}
+            role="gridcell"
+            className={`nv-grid-td${display.numeric ? " num" : ""}${selected ? " nv-grid-cell-sel" : ""}`}
+          >
+            {display.isNull ? <span className="nv-null">{nullLabel}</span> : display.text}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
 
 interface PageCache {
   columns: ColumnMeta[];
@@ -508,6 +572,13 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
     cancelScroll(e.currentTarget);
   }, []);
 
+  // Perf pass §4: stable row context-menu opener — a per-row closure would
+  // defeat the ResultRow memo on every parent render.
+  const onRowCtx = useCallback((e: ReactMouseEvent<HTMLDivElement>, row: unknown[]): void => {
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY, row });
+  }, []);
+
   if (loadError !== null) {
     // Audit #121: a load failure gets a Retry (CrudGrid parity) — the bump
     // re-runs the load effect, which clears the error and refetches page 0.
@@ -624,41 +695,16 @@ export default function ResultGrid({ resultId }: { resultId: string }) {
             const rowIndex = start + i;
             const row = displayRows !== null ? displayRows[rowIndex] : currentRow(cache, rowIndex);
             return (
-              <div
+              <ResultRow
                 key={rowIndex}
-                className="nv-grid-row"
-                role="row"
-                aria-rowindex={rowIndex + 2}
-                style={{ top: rowIndex * ROW_HEIGHT, gridTemplateColumns: template }}
-                onContextMenu={
-                  row === null
-                    ? undefined
-                    : (e) => {
-                        e.preventDefault();
-                        setCtxMenu({ x: e.clientX, y: e.clientY, row });
-                      }
-                }
-              >
-                {/* Fix #37: row-number gutter (display-space numbering). */}
-                <div className="nv-grid-td nv-grid-gutter" role="rowheader">{rowIndex + 1}</div>
-                {columns.map((_col, ci) => {
-                  // Unfetched windows render empty cells — never fake NULLs.
-                  // Keys are positional: engine columns can repeat or be "".
-                  if (row === null) return <div key={ci} className="nv-grid-td" role="gridcell" />;
-                  const display = cellDisplay(row[ci]);
-                  // Fix #38: highlight the keyboard-selected cell.
-                  const selected = sel !== null && sel.row === rowIndex && sel.col === ci;
-                  return (
-                    <div
-                      key={ci}
-                      role="gridcell"
-                      className={`nv-grid-td${display.numeric ? " num" : ""}${selected ? " nv-grid-cell-sel" : ""}`}
-                    >
-                      {display.isNull ? <span className="nv-null">{t.editor.nullValue}</span> : display.text}
-                    </div>
-                  );
-                })}
-              </div>
+                rowIndex={rowIndex}
+                row={row}
+                colCount={columns.length}
+                template={template}
+                selectedCol={sel !== null && sel.row === rowIndex ? sel.col : null}
+                nullLabel={t.editor.nullValue}
+                onCtx={onRowCtx}
+              />
             );
           })}
         </div>

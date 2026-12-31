@@ -1,0 +1,372 @@
+﻿
+=== SELECT from sys.databases ===
+  screenshot: docs/screenshots/ssms-select.png
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1"
+ ],
+ "msgs": [
+  "SELECT name FROM sys.databases ORDER BY name;",
+  "OK ΓÇö 7 row(s), 62 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "master"
+  ],
+  [
+   "2",
+   "model"
+  ],
+  [
+   "3",
+   "msdb"
+  ],
+  [
+   "4",
+   "tempdb"
+  ],
+  [
+   "5",
+   "TestDb"
+  ]
+ ],
+ "headers": [
+  "",
+  "name"
+ ],
+ "errors": []
+}
+PASS  result tab appears ΓÇö ["Messages","Result 1"]
+PASS  grid renders rows ΓÇö 5 rows
+PASS  row count reported in Messages ΓÇö ["SELECT name FROM sys.databases ORDER BY name;","OK ΓÇö 7 row(s), 62 ms"]
+
+=== CREATE TABLE + INSERTs ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "CREATE TABLE ssms_probe (id INT PRIMARY KEY, name NVARCHAR(50) NOT NULL, note NVARCHAR(50) NULL);\r\nINSERT INTO ssms_probe VALUES (1, N'alpha', NULL);\r\nINSERT INTO ssms_probe VALUES (2, N'beta', N'two');",
+  "(2 rows affected)",
+  "OK ΓÇö 0 row(s), 12 ms"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  messages contain "rows affected"
+
+=== SELECT with NULL ===
+  screenshot: docs/screenshots/ssms-select-null.png
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1"
+ ],
+ "msgs": [
+  "SELECT * FROM ssms_probe ORDER BY id;",
+  "OK ΓÇö 2 row(s), 5 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "1",
+   "alpha",
+   "NULL"
+  ],
+  [
+   "2",
+   "2",
+   "beta",
+   "two"
+  ]
+ ],
+ "headers": [
+  "",
+  "id",
+  "name",
+  "note"
+ ],
+ "errors": []
+}
+PASS  NULL ghost rendered ΓÇö [["1","1","alpha","NULL"],["2","2","beta","two"]]
+
+=== UPDATE + DELETE ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "UPDATE ssms_probe SET note = N'updated' WHERE id = 1;\r\nDELETE FROM ssms_probe WHERE id = 2;",
+  "(2 rows affected)",
+  "OK ΓÇö 0 row(s), 7 ms"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  messages contain "rows affected"
+
+=== Two result sets ===
+  screenshot: docs/screenshots/ssms-multi-result.png
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1",
+  "Result 2"
+ ],
+ "msgs": [
+  "SELECT 1 AS one;\r\nSELECT 2 AS two;",
+  "OK ΓÇö 2 row(s), 5 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "1"
+  ]
+ ],
+ "headers": [
+  "",
+  "one"
+ ],
+ "errors": []
+}
+PASS  two result tabs ΓÇö ["Messages","Result 1","Result 2"]
+
+=== GO batches ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1"
+ ],
+ "msgs": [
+  "SELECT 'batch2' AS b;",
+  "OK ΓÇö 1 row(s), 6 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "batch2"
+  ]
+ ],
+ "headers": [
+  "",
+  "b"
+ ],
+ "errors": []
+}
+PASS  exactly one result tab (batch at caret) ΓÇö ["Messages","Result 1"]
+PASS  messages contain "batch2"
+
+=== Syntax error ===
+  screenshot: docs/screenshots/ssms-error.png
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "SELCT 1 FROM;",
+  "mssql: Token error: 'Incorrect syntax near the keyword 'FROM'.' on server DESKTOP-BDK882B\\SQLEXPRESS executing  on line 1 (code: 156, state: 1, class: 15)"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  messages contain "syntax"
+PASS  messages contain "Incorrect syntax"
+
+=== PK violation ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "INSERT INTO ssms_probe VALUES (1, N'dup', NULL);",
+  "The statement has been terminated.",
+  "mssql: Token error: 'Violation of PRIMARY KEY constraint 'PK__ssms_pro__3213E83F34099622'. Cannot insert duplicate key in object 'dbo.ssms_probe'. The duplicate key value is (1).' on server DESKTOP-BDK882B\\SQLEXPRESS executing  on line 1 (code: 2627, state: 1, class: 14)"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  messages contain "insert duplicate key"
+PASS  messages contain "PK_"
+
+=== PRINT + RAISERROR ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "PRINT N'hello from print';\r\nRAISERROR(N'raised %d', 10, 1, 42);",
+  "hello from print\nraised 42",
+  "OK ΓÇö 0 row(s), 6 ms"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  messages contain "hello from print"
+PASS  messages contain "raised 42"
+
+=== CREATE PROC + EXEC ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1"
+ ],
+ "msgs": [
+  "DROP PROC ssms_probe_proc;",
+  "mssql: Token error: 'Cannot drop the procedure 'ssms_probe_proc', because it does not exist or you do not have permission.' on server DESKTOP-BDK882B\\SQLEXPRESS executing  on line 1 (code: 3701, state: 5, class: 11)",
+  "CREATE PROC ssms_probe_proc AS SELECT 7 AS seven;",
+  "OK ΓÇö 0 row(s), 8 ms",
+  "EXEC ssms_probe_proc;",
+  "OK ΓÇö 1 row(s), 4 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "7"
+  ]
+ ],
+ "headers": [
+  "",
+  "seven"
+ ],
+ "errors": []
+}
+PASS  exec produced a result ΓÇö ["Messages","Result 1"]
+
+=== #temp across GO ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages",
+  "Result 1"
+ ],
+ "msgs": [
+  "SELECT * INTO #t FROM ssms_probe;",
+  "OK ΓÇö 0 row(s), 8 ms",
+  "SELECT * FROM #t;",
+  "OK ΓÇö 1 row(s), 7 ms"
+ ],
+ "metas": [
+  "Result 1"
+ ],
+ "rows": [
+  [
+   "1",
+   "1",
+   "alpha",
+   "updated"
+  ]
+ ],
+ "headers": [
+  "",
+  "id",
+  "name",
+  "note"
+ ],
+ "errors": []
+}
+PASS  ran without error ΓÇö []
+PASS  second batch read the temp table ΓÇö [["1","1","alpha","updated"]]
+
+=== SET NOCOUNT ON ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "SET NOCOUNT ON;\r\nINSERT INTO ssms_probe VALUES (3, N'gamma', NULL);",
+  "OK ΓÇö 0 row(s), 6 ms"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  no 'rows affected' for the insert ΓÇö ["SET NOCOUNT ON;\r\nINSERT INTO ssms_probe VALUES (3, N'gamma', NULL);","OK ΓÇö 0 row(s), 6 ms"]
+
+=== cancel long run ===
+PASS  cancel button clickable while running
+{"msgs":["Connection discarded ΓÇö it reconnects on the next action.","WAITFOR DELAY '00:00:08';\r\nSELECT 'done';","Cancelled"],"stillRunning":false}
+PASS  run cancelled (indicator cleared) ΓÇö ["Connection discarded ΓÇö it reconnects on the next action.","WAITFOR DELAY '00:00:08';\r\nSELECT 'done';","Cancelled"]
+
+=== cleanup ===
+{
+ "done": true,
+ "panel": "mirror:main:queryEditor:1",
+ "pane": true,
+ "tabs": [
+  "Messages"
+ ],
+ "msgs": [
+  "DROP TABLE ssms_probe;\r\nDROP PROC ssms_probe_proc;",
+  "OK ΓÇö 0 row(s), 6 ms"
+ ],
+ "metas": [],
+ "rows": [],
+ "headers": [],
+ "errors": []
+}
+PASS  no 'rows affected' for the DROP batch ΓÇö ["DROP TABLE ssms_probe;\r\nDROP PROC ssms_probe_proc;","OK ΓÇö 0 row(s), 6 ms","DROP TABLE ssms_probe;\r\nDROP PROC ssms_probe_proc;","OK ΓÇö 0 row(s), 6 ms"]
+
+ALL PASS

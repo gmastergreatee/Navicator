@@ -1,0 +1,8 @@
+﻿cargo :    Compiling navicator v1.1.0 (D:\Testing\navicator\src-tauri)
+At line:1 char:1
++ cargo build --release 2>&1 | Out-File -Encoding utf8 cargo-out.txt; " ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling na...ator\src-tauri):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `release` profile [optimized] target(s) in 5m 17s

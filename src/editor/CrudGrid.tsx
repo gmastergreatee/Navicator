@@ -26,8 +26,10 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -44,7 +46,7 @@ import { Icon } from "../components/icons";
 import { columnLabel } from "../util/columnLabel";
 import { copyText, readText } from "../util/clipboard";
 import { csvField } from "../util/rowCopy";
-import { createFrameScheduler } from "../util/perf";
+import { bumpRenderCounter, createFrameScheduler } from "../util/perf";
 import { animateScroll, cancelScroll, isAnimatingScroll } from "../util/scroll";
 import { pluralCount } from "../i18n/plural";
 import type { GridSort } from "../api";
@@ -83,7 +85,9 @@ import {
   undoCellEdit,
   undoInsertCellEdit,
   useGridStore,
+  type CellEdit,
   type GridDoc,
+  type InsertRowCells,
 } from "./gridStore";
 
 /** Fallback viewport height before the container is measured (jsdom: 0). */
@@ -278,6 +282,246 @@ export interface CrudGridProps {
   connectionId: string;
   nodeId: string;
 }
+
+/** Perf pass §4: stable event handlers for memoized rows. Every handler reads
+ *  FRESH store state internally (docAt), so their identities survive doc
+ *  changes — a scroll-only update keeps them referentially equal. */
+export interface CrudRowHandlers {
+  onCellClick: (token: string, ci: number) => void;
+  onStartEdit: (token: string, ci: number) => void;
+  onApplyEdit: (token: string, ci: number, value: unknown) => void;
+  onSetDraft: (draft: string | null) => void;
+  onCommitDraft: () => void;
+  onCancelDraft: () => void;
+  onCommitNull: () => void;
+  onRefocus: () => void;
+}
+
+/** Perf pass §4 test hook: counts CrudRow render bodies. */
+export const crudRowRenders = { count: 0 };
+
+export interface CrudRowProps {
+  abs: number;
+  rowIndex: number;
+  top: number;
+  template: string;
+  kind: "insert" | "blank" | "existing";
+  /** Row token for selection/edits: loaded token, or the insert token. */
+  token: string | null;
+  insertIndex: number;
+  row: unknown[] | null;
+  edits: Map<number, CellEdit> | null;
+  insertCells: InsertRowCells | null;
+  selectedCol: number | null;
+  draftText: string | null;
+  meta: GridColumn[];
+  deleted: boolean;
+  selectAll: boolean;
+  hints: { removeInsertHint: string; deleteRowHint: string; setNull: string; nullValue: string };
+  handlers: CrudRowHandlers;
+}
+
+/** Memoized row: a scroll-only update shifts the [start, end) window; rows
+ *  that stay inside the new window keep IDENTICAL props (same row/edits
+ *  object identity from the store, same selection, same handlers), so React
+ *  skips their render instead of rebuilding every cell of every row. */
+export const CrudRow = memo(function CrudRow(props: CrudRowProps): ReactNode {
+  bumpRenderCounter(crudRowRenders);
+  const {
+    abs, rowIndex, top, template, kind, token, insertIndex, row, edits, insertCells,
+    selectedCol, draftText, meta, deleted, selectAll, hints, handlers,
+  } = props;
+
+  /** Inline text editor (default for most column types). Enter commits,
+   *  Escape cancels, blur commits — all race-free via fresh-state reads. */
+  const draftInput = (): ReactNode => (
+    <input
+      className="nv-grid-cell-input"
+      autoFocus
+      value={draftText ?? ""}
+      onChange={(ev) => handlers.onSetDraft(ev.target.value)}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          handlers.onCommitDraft();
+          handlers.onRefocus(); // audit #136 — keep the spreadsheet flow alive
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          handlers.onCancelDraft();
+          handlers.onRefocus(); // audit #136
+        }
+      }}
+      onBlur={() => handlers.onCommitDraft()}
+    />
+  );
+
+  /** Bit editor: a checkbox that commits its boolean immediately on toggle. */
+  const bitEditor = (tok: string, ci: number): ReactNode => (
+    <input
+      type="checkbox"
+      className="nv-grid-cell-input nv-grid-bit-input"
+      autoFocus
+      checked={draftText === "true" || draftText === "1"}
+      onChange={(ev) => {
+        handlers.onApplyEdit(tok, ci, ev.target.checked);
+        handlers.onSetDraft(null);
+        handlers.onRefocus(); // audit #136 — the toggle closes the overlay
+      }}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          handlers.onCancelDraft();
+          handlers.onRefocus(); // audit #136
+        }
+      }}
+      onBlur={() => handlers.onSetDraft(null)}
+    />
+  );
+
+  /** Date editor: the native picker; a COMPLETE date commits immediately. */
+  const dateEditor = (tok: string, ci: number): ReactNode => (
+    <input
+      type="date"
+      className="nv-grid-cell-input nv-grid-date-input"
+      autoFocus
+      value={draftText ?? ""}
+      onChange={(ev) => {
+        const v = ev.target.value;
+        handlers.onSetDraft(v);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+          handlers.onApplyEdit(tok, ci, v);
+          handlers.onSetDraft(null);
+          handlers.onRefocus(); // audit #136 — the complete date closes the overlay
+        }
+      }}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          handlers.onCommitDraft();
+          handlers.onRefocus(); // audit #136
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          handlers.onCancelDraft();
+          handlers.onRefocus(); // audit #136
+        }
+      }}
+      onBlur={() => handlers.onCommitDraft()}
+    />
+  );
+
+  /** The editor overlay for the cell being edited: type-aware editor plus an
+   *  explicit NULL button on nullable columns. */
+  const draftEditor = (tok: string, ci: number): ReactNode => {
+    const col = meta[ci];
+    if (col === undefined) return null; // schema drift — caller guards
+    const editor = isBit(col) ? bitEditor(tok, ci) : isDateOnly(col) ? dateEditor(tok, ci) : draftInput();
+    return (
+      <div className="nv-grid-edit-overlay" onClick={(ev) => ev.stopPropagation()}>
+        {editor}
+        {col.nullable && (
+          <button type="button" className="nv-grid-null-btn" title={hints.setNull} onClick={() => handlers.onCommitNull()}>
+            {hints.nullValue}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  /** One cell: insert/blank/existing branches, NULL ghost, numeric alignment,
+   *  dirty + selected states, or the edit overlay. */
+  const cell = (ci: number): ReactNode => {
+    const col = meta[ci];
+    if (col === undefined) return <div key={ci} className="nv-grid-td" role="gridcell" />; // schema drift
+    if (kind === "insert") {
+      const tok = `${INSERT_TOKEN_PREFIX}${insertIndex}`;
+      const selected = selectedCol === ci;
+      const editing = selected && draftText !== null;
+      const value = insertCells?.[ci];
+      const display = value === undefined ? { text: "", isNull: false, numeric: false } : cellDisplay(value);
+      return (
+        <div
+          key={ci}
+          role="gridcell"
+          className={`nv-grid-td${selected ? " selected" : ""}${display.numeric && !editing ? " num" : ""}`}
+          title={col.name}
+          onClick={() => handlers.onCellClick(tok, ci)}
+          onDoubleClick={() => handlers.onStartEdit(tok, ci)}
+        >
+          {editing ? draftEditor(tok, ci) : display.text}
+        </div>
+      );
+    }
+    if (row === null || token === null) return <div key={ci} className="nv-grid-td" role="gridcell" />;
+    const edit = edits?.get(ci);
+    const selected = selectedCol === ci;
+    const editing = selected && draftText !== null;
+    // Show the CURRENT value (top of the edit stack), not the stale loaded one.
+    const display = cellDisplay(cellValue(row[ci] ?? null, edit));
+    const cls = `nv-grid-td${selected ? " selected" : ""}${isDirtyCell(edit) ? " dirty" : ""}`;
+    return (
+      <div
+        key={ci}
+        role="gridcell"
+        className={`${cls}${display.numeric && !editing ? " num" : ""}`}
+        title={col.name}
+        onClick={() => handlers.onCellClick(token, ci)}
+        onDoubleClick={() => handlers.onStartEdit(token, ci)}
+      >
+        {editing
+          ? draftEditor(token, ci)
+          : display.isNull
+            ? <span className="nv-null">{hints.nullValue}</span>
+            : display.text}
+      </div>
+    );
+  };
+
+  if (kind === "insert") {
+    return (
+      <div
+        key={abs}
+        className="nv-grid-row insert"
+        role="row"
+        aria-rowindex={rowIndex + 2}
+        title={hints.removeInsertHint}
+        style={{ top, gridTemplateColumns: template }}
+      >
+        {meta.map((_col, ci) => cell(ci))}
+      </div>
+    );
+  }
+  if (kind === "blank" || row === null || token === null) {
+    // Unfetched window — empty cells, never fake NULLs.
+    return (
+      <div
+        key={abs}
+        className="nv-grid-row"
+        role="row"
+        aria-rowindex={rowIndex + 2}
+        style={{ top, gridTemplateColumns: template }}
+      >
+        {meta.map((col) => (
+          <div key={col.name} className="nv-grid-td" role="gridcell" />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div
+      key={abs}
+      className={`nv-grid-row${deleted ? " deleted" : ""}${selectAll ? " select-all" : ""}`}
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      title={hints.deleteRowHint}
+      style={{ top, gridTemplateColumns: template }}
+    >
+      {meta.map((_col, ci) => cell(ci))}
+    </div>
+  );
+});
 
 /** CRUD grid tab content. Persistent state (rows, edits, selection, draft)
  *  lives in gridStore keyed by connection+node — closing and reopening the
@@ -1013,6 +1257,57 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
 
   // --- render -------------------------------------------------------------------------
 
+  /** Click selects; clicking the already-selected cell starts editing. Reads
+   *  FRESH state (the closure's `sel` can be stale) and ignores clicks inside
+   *  its own overlay — those bubble up from the input and must not re-seed the
+   *  draft mid-edit. */
+  const handleCellClick = useCallback(
+    (token: string, ci: number): void => {
+      const fresh = docAt(docKey(connectionId, nodeId));
+      if (fresh === undefined) return;
+      const selFresh = fresh.selectedCell;
+      const same = selFresh !== null && selFresh.rowToken === token && selFresh.colIndex === ci;
+      if (same && fresh.draftText !== null) return; // click inside the live overlay
+      selectCell(token, ci);
+      if (same) startEdit(token, ci);
+    },
+    [connectionId, nodeId, selectCell, startEdit],
+  );
+
+  /** Perf pass §4: stable draft writer + stable handler bundle handed to the
+   *  memoized rows — unstable identities would defeat the row memo. */
+  const setDraft = useCallback(
+    (draft: string | null): void => {
+      setDocUiState(connectionId, nodeId, { draftText: draft });
+    },
+    [connectionId, nodeId],
+  );
+
+  const rowHandlers = useMemo<CrudRowHandlers>(
+    () => ({
+      onCellClick: handleCellClick,
+      onStartEdit: startEdit,
+      onApplyEdit: applyEdit,
+      onSetDraft: setDraft,
+      onCommitDraft: commitDraft,
+      onCancelDraft: cancelDraft,
+      onCommitNull: commitNull,
+      onRefocus: refocusGrid,
+    }),
+    [handleCellClick, startEdit, applyEdit, setDraft, commitDraft, cancelDraft, commitNull, refocusGrid],
+  );
+
+  // t is a module-level catalog: identities never change across renders.
+  const rowHints = useMemo(
+    () => ({
+      removeInsertHint: t.grid.removeInsertHint,
+      deleteRowHint: t.grid.deleteRowHint,
+      setNull: t.grid.setNull,
+      nullValue: t.editor.nullValue,
+    }),
+    [],
+  );
+
   if (doc === undefined || (doc.meta === null && doc.loadError === null)) {
     return <div className="nv-grid-note">{t.grid.loadingRows}</div>;
   }
@@ -1078,180 +1373,6 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
     const ltCol = meta.columns[longText.colIndex];
     if (ltCol !== undefined) longTextHeading = `${ltCol.name} (${ltCol.type_tag})`;
   }
-
-  /** Click selects; clicking the already-selected cell starts editing. Reads
-   *  FRESH state (the closure's `sel` can be stale) and ignores clicks inside
-   *  its own overlay — those bubble up from the input and must not re-seed the
-   *  draft mid-edit. */
-  const handleCellClick = (token: string, ci: number): void => {
-    const fresh = docAt(docKey(connectionId, nodeId));
-    if (fresh === undefined) return;
-    const selFresh = fresh.selectedCell;
-    const same = selFresh !== null && selFresh.rowToken === token && selFresh.colIndex === ci;
-    if (same && fresh.draftText !== null) return; // click inside the live overlay
-    selectCell(token, ci);
-    if (same) startEdit(token, ci);
-  };
-
-  /** Inline text editor (default for most column types). Enter commits,
-   *  Escape cancels, blur commits — all race-free via fresh-state reads. */
-  const draftInput = (): ReactNode => (
-    <input
-      className="nv-grid-cell-input"
-      autoFocus
-      value={doc.draftText ?? ""}
-      onChange={(ev) => setDocUiState(connectionId, nodeId, { draftText: ev.target.value })}
-      onKeyDown={(ev) => {
-        ev.stopPropagation();
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          commitDraft();
-          refocusGrid(); // audit #136 — keep the spreadsheet flow alive
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          cancelDraft();
-          refocusGrid(); // audit #136
-        }
-      }}
-      onBlur={() => commitDraft()}
-    />
-  );
-
-  /** Bit editor (Stage D): a checkbox that commits its boolean immediately on
-   *  toggle — values are booleans on the wire, so no text round-trip. Escape
-   *  cancels; a focus blurs away without toggling simply closes the editor. */
-  const bitEditor = (token: string, ci: number): ReactNode => (
-    <input
-      type="checkbox"
-      className="nv-grid-cell-input nv-grid-bit-input"
-      autoFocus
-      checked={doc.draftText === "true" || doc.draftText === "1"}
-      onChange={(ev) => {
-        applyEdit(token, ci, ev.target.checked);
-        setDocUiState(connectionId, nodeId, { draftText: null });
-        refocusGrid(); // audit #136 — the toggle closes the overlay
-      }}
-      onKeyDown={(ev) => {
-        ev.stopPropagation();
-        if (ev.key === "Escape") {
-          ev.preventDefault();
-          cancelDraft();
-          refocusGrid(); // audit #136
-        }
-      }}
-      onBlur={() => setDocUiState(connectionId, nodeId, { draftText: null })}
-    />
-  );
-
-  /** Date editor (Stage D): the native picker. The backend emits strict ISO
-   *  `YYYY-MM-DD`, so seeding and committing are lossless. A COMPLETE date on
-   *  change commits immediately (picker UX); partial typing just updates the
-   *  draft; Enter/blur commit whatever is there under the empty→NULL rule. */
-  const dateEditor = (token: string, ci: number): ReactNode => (
-    <input
-      type="date"
-      className="nv-grid-cell-input nv-grid-date-input"
-      autoFocus
-      value={doc.draftText ?? ""}
-      onChange={(ev) => {
-        const v = ev.target.value;
-        setDocUiState(connectionId, nodeId, { draftText: v });
-        if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-          applyEdit(token, ci, v);
-          setDocUiState(connectionId, nodeId, { draftText: null });
-          refocusGrid(); // audit #136 — the complete date closes the overlay
-        }
-      }}
-      onKeyDown={(ev) => {
-        ev.stopPropagation();
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          commitDraft();
-          refocusGrid(); // audit #136 — keep the spreadsheet flow alive
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          cancelDraft();
-          refocusGrid(); // audit #136
-        }
-      }}
-      onBlur={() => commitDraft()}
-    />
-  );
-
-  /** The editor overlay for the cell being edited: type-aware editor plus an
-   *  explicit NULL button on nullable columns. The wrapper stops click
-   *  propagation so clicks inside it never re-seed the draft or re-trigger
-   *  the select-then-edit click cycle after an immediate commit. */
-  const draftEditor = (token: string, ci: number): ReactNode => {
-    const col = meta.columns[ci];
-    if (col === undefined) return null; // schema drift — caller guards, belt-and-braces
-    const editor = isBit(col) ? bitEditor(token, ci) : isDateOnly(col) ? dateEditor(token, ci) : draftInput();
-    return (
-      <div className="nv-grid-edit-overlay" onClick={(ev) => ev.stopPropagation()}>
-        {editor}
-        {col.nullable && (
-          <button type="button" className="nv-grid-null-btn" title={t.grid.setNull} onClick={commitNull}>
-            {t.editor.nullValue}
-          </button>
-        )}
-      </div>
-    );
-  };
-
-  /** One cell of an existing row: NULL ghost, numeric alignment, dirty and
-   *  selected states, or the edit overlay. */
-  const existingCell = (token: string, row: unknown[], ci: number): ReactNode => {
-    const col = meta.columns[ci];
-    if (col === undefined) return <div key={ci} className="nv-grid-td" role="gridcell" />; // schema drift
-    const edit = doc.edits.get(token)?.get(ci);
-    const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
-    const editing = selected && doc.draftText !== null;
-    // Show the CURRENT value (top of the edit stack), not the stale loaded one.
-    const display = cellDisplay(cellValue(row[ci] ?? null, edit));
-    const cls = `nv-grid-td${selected ? " selected" : ""}${isDirtyCell(edit) ? " dirty" : ""}`;
-    return (
-      <div
-        key={ci}
-        role="gridcell"
-        className={`${cls}${display.numeric && !editing ? " num" : ""}`}
-        title={col.name}
-        onClick={() => handleCellClick(token, ci)}
-        onDoubleClick={() => startEdit(token, ci)}
-      >
-        {editing
-          ? draftEditor(token, ci)
-          : display.isNull
-            ? <span className="nv-null">{t.editor.nullValue}</span>
-            : display.text}
-      </div>
-    );
-  };
-
-  /** One cell of an insert row: untouched cells are empty (they take their
-   *  defaults on save), edited ones show their value. */
-  const insertCell = (index: number, ci: number): ReactNode => {
-    const col = meta.columns[ci];
-    if (col === undefined) return <div key={ci} className="nv-grid-td" role="gridcell" />; // schema drift
-    const token = `${INSERT_TOKEN_PREFIX}${index}`;
-    const selected = sel !== null && sel.rowToken === token && sel.colIndex === ci;
-    const editing = selected && doc.draftText !== null;
-    const value = doc.inserts[index]?.[ci];
-    const display =
-      value === undefined ? { text: "", isNull: false, numeric: false } : cellDisplay(value);
-    const cls = `nv-grid-td${selected ? " selected" : ""}`;
-    return (
-      <div
-        key={ci}
-        role="gridcell"
-        className={`${cls}${display.numeric && !editing ? " num" : ""}`}
-        title={col.name}
-        onClick={() => handleCellClick(token, ci)}
-        onDoubleClick={() => startEdit(token, ci)}
-      >
-        {editing ? draftEditor(token, ci) : display.text}
-      </div>
-    );
-  };
 
   return (
     <>
@@ -1407,54 +1528,35 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
             {Array.from({ length: Math.max(0, end - start) }, (_, i) => {
               const entry = renderList[start + i];
               const rowIndex = start + i;
-              const top = rowIndex * ROW_HEIGHT;
               const slice = entry.slice;
-              if (slice.kind === "insert") {
-                return (
-                  <div
-                    key={entry.abs}
-                    className="nv-grid-row insert"
-                    role="row"
-                    aria-rowindex={rowIndex + 2}
-                    title={t.grid.removeInsertHint}
-                    style={{ top, gridTemplateColumns: template }}
-                  >
-                    {meta.columns.map((_col, ci) => insertCell(slice.index, ci))}
-                  </div>
-                );
-              }
-              if (slice.row === null || slice.token === null) {
-                // Unfetched window — empty cells, never fake NULLs.
-                return (
-                  <div
-                    key={entry.abs}
-                    className="nv-grid-row"
-                    role="row"
-                    aria-rowindex={rowIndex + 2}
-                    style={{ top, gridTemplateColumns: template }}
-                  >
-                    {meta.columns.map((col) => (
-                      <div key={col.name} className="nv-grid-td" role="gridcell" />
-                    ))}
-                  </div>
-                );
-              }
-              const deleted = doc.deleted.has(slice.token);
-              // Destructure before the closure: property narrowings do not
-              // survive into callbacks, const locals do.
-              const token = slice.token;
-              const row = slice.row;
+              const kind =
+                slice.kind === "insert"
+                  ? "insert"
+                  : slice.row === null || slice.token === null
+                    ? "blank"
+                    : "existing";
+              const token = slice.kind === "insert" ? `${INSERT_TOKEN_PREFIX}${slice.index}` : slice.token;
               return (
-                <div
+                <CrudRow
                   key={entry.abs}
-                  className={`nv-grid-row${deleted ? " deleted" : ""}${doc.selectAll ? " select-all" : ""}`}
-                  role="row"
-                  aria-rowindex={rowIndex + 2}
-                  title={t.grid.deleteRowHint}
-                  style={{ top, gridTemplateColumns: template }}
-                >
-                  {meta.columns.map((_col, ci) => existingCell(token, row, ci))}
-                </div>
+                  abs={entry.abs}
+                  rowIndex={rowIndex}
+                  top={rowIndex * ROW_HEIGHT}
+                  template={template}
+                  kind={kind}
+                  token={token}
+                  insertIndex={slice.kind === "insert" ? slice.index : -1}
+                  row={slice.kind === "insert" ? null : slice.row}
+                  edits={kind === "existing" && token !== null ? doc.edits.get(token) ?? null : null}
+                  insertCells={slice.kind === "insert" ? doc.inserts[slice.index] ?? null : null}
+                  selectedCol={sel !== null && sel.rowToken === token ? sel.colIndex : null}
+                  draftText={doc.draftText}
+                  meta={meta.columns}
+                  deleted={kind === "existing" && token !== null && doc.deleted.has(token)}
+                  selectAll={doc.selectAll}
+                  hints={rowHints}
+                  handlers={rowHandlers}
+                />
               );
             })}
           </div>
