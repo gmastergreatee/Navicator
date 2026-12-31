@@ -68,6 +68,15 @@ tauri-plugin-process = "2"
 default = ["os-keyring"]
 os-keyring = ["dep:keyring"]
 
+# Perf pass §6 (docs/post-v1/performance.md test contract): criterion
+# microbenchmarks for Rust helpers. Dev-only; never ships in the app.
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "perf"
+harness = false
+
 # M1: integrated auth on unix needs GSSAPI; on Windows the default `winauth`
 # feature provides it. Cargo resolves the whole dependency graph regardless of
 # target, so this entry also pulls `libgssapi` on Windows (retry log #8).

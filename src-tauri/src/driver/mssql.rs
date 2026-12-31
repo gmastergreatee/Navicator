@@ -3121,10 +3121,16 @@ fn column_data_to_json(data: ColumnData<'_>) -> serde_json::Value {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// Lowercase hex encoding for binary cells (grids render hex, CRUD edits
+/// round-trip through it). Perf pass §6: a static lookup table pushes two
+/// chars per byte — the previous per-byte `format!("{b:02x}")` allocated a
+/// String per byte, which dominates large BLOB columns.
+pub fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
+    for &b in bytes {
+        s.push(char::from(HEX[(b >> 4) as usize]));
+        s.push(char::from(HEX[(b & 0x0f) as usize]));
     }
     s
 }
@@ -3708,6 +3714,13 @@ mod tests {
     fn hex_encoding() {
         assert_eq!(hex(&[]), "");
         assert_eq!(hex(&[0xde, 0xad, 0xbe, 0xef]), "deadbeef");
+        // Adversarial (perf pass §6): every byte value, checked against a
+        // format!-based reference so the lookup table cannot drift.
+        let all: Vec<u8> = (0..=u8::MAX).collect();
+        let expected: String = all.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex(&all), expected);
+        // High/nibble boundaries individually (0x0f/0x10/0xf0/0xff).
+        assert_eq!(hex(&[0x0f, 0x10, 0xf0, 0xff]), "0f10f0ff");
     }
 
     // -- parameter binding ----------------------------------------------------
