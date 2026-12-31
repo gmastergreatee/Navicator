@@ -1,56 +1,120 @@
-# Roadmap
+# Roadmap — v1.1 "Professional grade"
 
-Navicator is built in small milestones. Each milestone has its own file with
-scope, implementation notes, and acceptance criteria.
+Status: 🚧 planning 2026-12-31. Supersedes the v1 milestone table (M0–M9 all
+shipped; their spec files were pruned as stale — the history lives in git and
+the CHANGELOG).
 
-| # | Milestone | Status | Shipped | Target |
-|---|---|---|---|---|
-| M0 | [Driver spike (tiberius)](roadmap/m0-driver-spike.md) | ✅ done — [results](spike-results.md) | 2026-12-17 | Dec 2026 |
-| M1 | [App shell & connection manager](roadmap/m1-app-shell.md) | ✅ done | 2026-12-18 | Jan 2027 |
-| M2 | [Schema browser](roadmap/m2-schema-browser.md) | ✅ done | 2026-12-18 | Jan 2027 |
-| M3 | [SQL editor & results grid](roadmap/m3-sql-editor.md) | ✅ done | 2026-12-20 | Feb 2027 |
-| M4 | [CRUD data grid](roadmap/m4-crud-grid.md) | ✅ done | 2026-12-22 | by Dec 22, 2026 |
-| M5 | [Panel docking & modular UI](roadmap/m5-panel-docking.md) | ✅ done | 2026-12-22 | by Dec 24, 2026 |
-| M6 | [ER diagrams](roadmap/m6-er-diagrams.md) | ✅ done | 2026-12-23 | by Dec 24, 2026 |
-| M7 | [Import & export](roadmap/m7-import-export.md) | ✅ done | 2026-12-23 | by Dec 27, 2026 |
-| M8 | [History, snippets & query log](roadmap/m8-history-snippets.md) | ✅ done | 2026-12-23 | by Dec 29, 2026 |
-| M9 | [Packaging & v1.0 release](roadmap/m9-release.md) | 🚧 in progress | — | by Jan 4, 2027 |
+**Directive (user, 2026-12-31):** the next subversion focuses *exclusively* on
+professional-grade UI features/polish and inclusion of all major SSMS
+features, with Navicator as a **one-stop solution for query optimization**.
+Every feature is planned so that, when other DBMS engines arrive (PostgreSQL /
+MySQL / SQLite), as much as possible is reusable; engine-exclusive features
+are still included where they matter. Each item below is filed as a GitHub
+issue (labels: `ssms-parity`, `query-optimization`, `ui-polish`,
+`dbms-ready`, plus `tracking` for milestone parents), assigned to
+gmastergreatee; work proceeds five items at a time with the established
+discipline (code + adversarial tests + real CDP/OS-input GUI verification +
+screenshot inspection + one commit per fix + CI green).
 
-Legend: ✅ done · 🚧 in progress · ⬜ planned · 🔜 deferred to v1.x · ❌ not planned
+Reusability legend: **R** = engine-agnostic, builds on the shared driver
+interface; **P** = partial — generic framework, engine-specific provider;
+**M** = MSSQL-exclusive by nature (kept because it matters).
 
-> **Rebaseline (2026-12-20):** the original targets assumed roughly one milestone
-> per month; actual pace has been about one per day — M0–M3 all shipped Dec 17–20
-> with every gate green, and even the largest milestone (M3, six stages) took two
-> days. Targets above are day-level, set at observed velocity: two days for large
-> milestones, one for smaller ones, plus slack for live-verification passes. M9
-> keeps the most slack because release work depends on clean-machine performance
-> re-verification and Linux artifacts built through CI (no unix host locally),
-> which do not compress as well as feature work. Best-effort, not commitments.
+## R1 — Editor & execution parity (SSMS core workflow)
 
-## Sequencing rationale
+| # | Item | SSMS reference | Reuse |
+|---|---|---|---|
+| R1.1 | IntelliSense upgrade: schema-qualified completion (db.schema.table → columns), keyword context from live metadata | Editor IntelliSense | P |
+| R1.2 | Local code analysis: in-editor syntax/type squiggles with quick-fixes before execute | Tools > Options / SQL Server code analysis | P |
+| R1.3 | Template Explorer: browsable query templates, insert-on-demand, user templates folder | Template Explorer | R |
+| R1.4 | Results to Text / Results to File output modes (besides grid + CSV) | Results to Grid/Text/File | R |
+| R1.5 | Include/Estimate Actual Execution Plan hotkeys (Ctrl+M / Ctrl+L) wired to the plan viewer (R2.1) | Ctrl+M / Ctrl+L | M source, R viewer |
+| R1.6 | Client statistics hotkey (Ctrl+Alt+Z): IO/time counters for the last batch | Ctrl+Alt+Z | M |
+| R1.7 | Query bookmarks: named save/restore of query text + connection + results state | Query Bookmarks (SSMS 18+) | R |
+| R1.8 | Tools > Options parity dialog: editor/grid/results defaults, reset-to-default | Tools > Options | R |
+| R1.9 | MARS: concurrent batches per connection without blocking | Multiple Active Result Sets | M |
 
-1. **M0 first** because the TDS driver is the highest-risk dependency. If
-   `tiberius` can't handle auth modes, TLS, and large result sets well, we
-   pivot before building UI on top of it.
-2. **M1–M3** deliver the core loop: connect → browse → query. This is 80% of
-   daily value.
-3. **M4–M6** are the "beat Navicat" stretch: painless grid editing (M4),
-   Blender/VS-style docking (M5), and a fast ER viewer (M6).
-4. **M7–M8** round out workflows (data movement, saved work).
-5. **M9** ships it.
+## R2 — One-stop query optimization
 
-## v1.1+ (after v1.0)
+| # | Item | SSMS reference | Reuse |
+|---|---|---|---|
+| R2.1 | Graphical execution-plan viewer: actual + estimated plans from plan XML; tree and graph views with cost/row/offset metrics; operator tooltips | Execution Plans | P (renderer R) |
+| R2.2 | Live query statistics: stream actual rows-in-flight during execution | Live Query Statistics | M |
+| R2.3 | Plan baselines & comparison: save a plan, diff two plans, flag regressions | Plan comparison / baselines | R |
+| R2.4 | Query Store UI: top resource queries, forced plans, regressed queries, plan forcing toggle | Query Store (SSMS 2016+) | M |
+| R2.5 | Index management: per-table index list with usage stats; create/edit/drop; rebuild/reorganize with fillfactor; filtered indexes | Indexes node + Object Explorer Details | P |
+| R2.6 | Statistics management: list/update/stats-info per table column | Statistics node | P |
+| R2.7 | Database tuning advisor: missing-index DMV + index/DB recommendations, apply-suggestion workflow | Database Optimization / DTA wizard | P |
+| R2.8 | Active session monitor: sp_whoisactive-style list (session, blocking, wait, CPU/IO), kill, filter | Activity Monitor / sp_whoisactive | P |
+| R2.9 | SET STATISTICS IO/TIME capture and display for executed batches | SET STATISTICS | M |
+| R2.10 | Slow-query history: top-N by duration from plan cache / Query Store with drill-down to plan | Recent Expensive Queries | M |
 
-- **Performance pass first**: super-optimize all existing functionality for
-  super-speed — loading, smooth scrolling everywhere, lerp scroll on line
-  jumps — with code + GUI tests. Backlog and test contract:
-  [post-v1 performance pass](post-v1/performance.md) (noted 2026-12-20).
-- PostgreSQL / MySQL / SQLite drivers behind the same driver interface
-- SSH tunneling, connection color tags & groups
-- Query execution plan visualization
-- Schema & data comparison/synchronization
-- Batch job scheduling
-- AI-assisted SQL (optional, local or BYO API key)
+## R3 — Object Explorer & server management
 
-See the full feature inventory for everything Navicat offers and how we treat
-it: [features/navicat-feature-inventory.md](features/navicat-feature-inventory.md).
+| # | Item | SSMS reference | Reuse |
+|---|---|---|---|
+| R3.1 | Registered-server groups: organize connections into server groups, per-group credentials, batch connect | Registered Servers | R |
+| R3.2 | Object Explorer Details (F7): tabular view of any tree node's contents with sort/filter | Object Explorer Details | R |
+| R3.3 | Tree search & filter: filter nodes by name across expanded/collapsed subtrees; favorites | Find in Object Explorer | R |
+| R3.4 | Multi-server queries: run one query against selected servers, per-server result tabs | MultiServer Query | R |
+| R3.5 | Server properties dialog: connections, memory, security, authentication config | Server Properties | M |
+| R3.6 | Dedicated Administrator Connection (DAC) bootstrap for hung servers | DAC | M |
+| R3.7 | Object context menus parity: Select Top 1000 / Edit Top 200 / Script / Delete / Drop on tree nodes | Context menus | R |
+
+## R4 — Data management & designers
+
+| # | Item | SSMS reference | Reuse |
+|---|---|---|---|
+| R4.1 | Generate Scripts wizard: per-object CREATE/ALTER/DROP script generation with option set | Generate Scripts | P |
+| R4.2 | Import/Export wizard parity: flat-file import wizard beyond CSV (delimited/fixed), export formats | Import/Export Flat File Wizard | P |
+| R4.3 | Schema compare & synchronize: diff two schemas, generate sync script | Schema Compare | P |
+| R4.4 | Data compare: row-level diff between two tables/queries with sync | Data Compare | P |
+| R4.5 | Table designer: visual column/key/index editing, save → ALTER script review | Table Designer | P |
+| R4.6 | Bulk row copy: copy/paste rows between grids and to external apps with type-aware formatting | Copy/paste rows | R |
+
+## R5 — Administration & maintenance (MSSQL-first, gated)
+
+| # | Item | SSMS reference | Reuse |
+|---|---|---|---|
+| R5.1 | Backup & restore UI: backup sets list, restore wizard with options, tail-log restore | Backup/Restore | M |
+| R5.2 | DBCC & integrity checks: run CHECKDB/VERIFYDB with streamed output panel | DBCC commands | M |
+| R5.3 | SQL Server Agent: job list/create/schedule/start, alerts, operators | Agent nodes | M |
+| R5.4 | Maintenance plans: wizard-built maintenance job sets | Maintenance Plan Wizard | M |
+| R5.5 | Database Mail: profile/account management + send test | Database Mail | M |
+| R5.6 | Security management: logins/users UI, server roles, permission viewer | Security node | M |
+| R5.7 | Extended Events: session list/create/view live events | Extended Events | M |
+| R5.8 | Policy-Based Management: conditions, facets, policies, evaluate against targets | Policy Management | M (defer candidate) |
+
+## R6 — Professional UI polish (beyond SSMS)
+
+| # | Item | Reference | Reuse |
+|---|---|---|---|
+| R6.1 | Configurable keybindings editor: remap every command, chords, export/import | Tools > Options > Keyboard | R |
+| R6.2 | Font & zoom: editor/grid font selection, UI zoom (Ctrl+wheel), per-panel zoom reset | Options / Zoom | R |
+| R6.3 | Custom themes: user-authored theme files on top of the base theme system | Themes | R |
+| R6.4 | Window management: multiple app windows, window list, reset-layout command | Window menu | R |
+| R6.5 | Command palette upgrades: recents, fuzzy actions, pinned actions | Command palette | R |
+| R6.6 | Notification center: toasts for long operations, failures, update availability | Notifications | R |
+| R6.7 | Drag & drop: files onto import wizard, table onto query builder, snippet drag-out | DnD | R |
+| R6.8 | Undo/redo extension: editor-tab-level undo stack beyond grid cell undo | Undo | R |
+| R6.9 | Multi-cursor & column editing enabled in Monaco with discoverability hints | Column editing | R |
+| R6.10 | High-DPI & square-style audit continuation: pixel audit pass on every new surface | Visual audits | R |
+
+## R7 — DBMS-ready architecture (future-proofing)
+
+| # | Item | Reference | Reuse |
+|---|---|---|---|
+| R7.1 | Driver trait extraction: move engine-specific catalog/plan/IntelliSense queries behind the driver interface | Architecture | R |
+| R7.2 | Per-engine plan adapters: plan XML (MSSQL) → normalized plan model consumed by R2.1/R2.3 | Plan model | R |
+| R7.3 | Per-engine metadata providers: object lists, columns, keys for OE/details/IntelliSense | Metadata API | R |
+
+## Sequencing
+
+R1 → R2 first (the directive's core: SSMS workflow + query optimization),
+then R6 polish interleaved, R3/R4 after, R5 last (largest MSSQL-only tail),
+R7 woven through as each engine-specific feature lands (every P/M item above
+records what becomes R once a second engine exists).
+
+Issue tracking: one issue per R-item; milestone parent issues labelled
+`tracking`. When offline, issues are logged in
+`docs/issue-ledger.md` and filed (with closing-commit notes) once online.
