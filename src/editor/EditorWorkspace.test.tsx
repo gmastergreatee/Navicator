@@ -48,7 +48,9 @@ vi.mock("monaco-editor", () => ({
     create: (...a: unknown[]) => mockCreate(...a),
     defineTheme: vi.fn(),
     setTheme: vi.fn(),
+    setModelMarkers: vi.fn(),
   },
+  MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
   languages: {
     register: vi.fn(),
     setMonarchTokensProvider: vi.fn(),

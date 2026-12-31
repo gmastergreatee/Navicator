@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
+import { analyze } from "./analyze";
 import { configureMonacoWorkers } from "./monaco-setup";
 import { registerTsqlCompletion } from "./completion";
 import { registerTsqlSignatures } from "./signatures";
@@ -130,6 +131,9 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   useEffect(() => {
     let cancelled = false;
     let observer: MutationObserver | null = null;
+    // R1.2: analysis debounce timer — declared in the effect scope so the
+    // cleanup closure can clear a pending run after unmount.
+    let analysisTimer: ReturnType<typeof setTimeout> | undefined;
     // Audit #167: the create effect is keyed on the retry nonce — the loading
     // flag must be set before the async import so the UI shows the loading
     // state during the fetch (rule text blesses the async pattern; every
@@ -183,9 +187,42 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
         });
         instanceRef.current = instance;
 
+        // R1.2: local code analysis — debounced lexical markers (squiggles)
+        // pushed through setModelMarkers; no backend round-trip.
+        const runAnalysis = () => {
+          const monaco = monacoRef.current;
+          const inst = instanceRef.current;
+          const model = inst?.getModel();
+          if (!monaco || !inst || !model) return;
+          const text = inst.getValue();
+          const marks = analyze(text).map((m) => {
+            const s = model.getPositionAt(m.start);
+            const e = model.getPositionAt(Math.min(m.end, text.length));
+            return {
+              severity:
+                m.severity === "error"
+                  ? monaco.MarkerSeverity.Error
+                  : monaco.MarkerSeverity.Warning,
+              message: m.message,
+              startLineNumber: s.lineNumber,
+              startColumn: s.column,
+              endLineNumber: e.lineNumber,
+              endColumn: e.column,
+            };
+          });
+          monaco.editor.setModelMarkers(model, "navicator-analysis", marks);
+        };
+        let analysisTimer: ReturnType<typeof setTimeout> | undefined;
+        const scheduleAnalysis = () => {
+          if (analysisTimer !== undefined) clearTimeout(analysisTimer);
+          analysisTimer = setTimeout(runAnalysis, 200);
+        };
+
         instance.onDidChangeModelContent(() => {
           onChangeRef.current(instance.getValue());
+          scheduleAnalysis();
         });
+        runAnalysis(); // initial content gets markers too
 
         // Theme tokens are rewritten on :root by the theme engine — watch and
         // re-sync so syntax colors follow base theme x dark/light live.
@@ -206,6 +243,7 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
 
     return () => {
       cancelled = true;
+      if (analysisTimer !== undefined) clearTimeout(analysisTimer);
       observer?.disconnect();
       instanceRef.current?.dispose();
       instanceRef.current = null;

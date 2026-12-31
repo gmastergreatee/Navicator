@@ -16,6 +16,7 @@ interface FakeEditor {
   getValue(): string;
   setValue(v: string): void;
   onDidChangeModelContent(fn: () => void): { dispose(): void };
+  getModel(): { getPositionAt(offset: number): { lineNumber: number; column: number } };
   dispose(): void;
 }
 
@@ -27,6 +28,7 @@ const {
   mockSetMonarch,
   mockRegisterCompletion,
   mockRegisterSignatures,
+  mockSetMarkers,
 } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
   mockDefineTheme: vi.fn(),
@@ -35,6 +37,7 @@ const {
   mockSetMonarch: vi.fn(),
   mockRegisterCompletion: vi.fn(),
   mockRegisterSignatures: vi.fn(),
+  mockSetMarkers: vi.fn(),
 }));
 
 vi.mock("monaco-editor", () => ({
@@ -42,7 +45,9 @@ vi.mock("monaco-editor", () => ({
     create: (...args: unknown[]) => mockCreate(...args),
     defineTheme: (...args: unknown[]) => mockDefineTheme(...args),
     setTheme: (...args: unknown[]) => mockSetTheme(...args),
+    setModelMarkers: (...args: unknown[]) => mockSetMarkers(...args),
   },
+  MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
   languages: {
     register: (...args: unknown[]) => mockRegister(...args),
     setMonarchTokensProvider: (...args: unknown[]) => mockSetMonarch(...args),
@@ -83,6 +88,9 @@ function makeFake(): FakeEditor {
     setValue: vi.fn((v: string) => {
       fakeValue = v;
     }),
+    getModel: () => ({
+      getPositionAt: (offset: number) => ({ lineNumber: 1, column: offset + 1 }),
+    }),
     onDidChangeModelContent: vi.fn((fn: () => void) => {
       contentListener = fn;
       return { dispose: () => undefined };
@@ -103,6 +111,7 @@ beforeEach(() => {
   mockSetMonarch.mockReset();
   mockRegisterCompletion.mockReset();
   mockRegisterSignatures.mockReset();
+  mockSetMarkers.mockReset();
   mockDefineTheme.mockImplementation((id: string) => {
     callLog.push(`define:${id}`);
   });
@@ -199,12 +208,37 @@ describe("editor creation", () => {
 describe("value and change plumbing", () => {
   it("forwards model content changes to onChange", async () => {
     const onChange = vi.fn();
-    await mount({ onChange, value: "SELECT 1" });
+    const view = await mount({ onChange, value: "SELECT 1" });
     fakeValue = "SELECT 2";
     act(() => {
       contentListener?.();
     });
     expect(onChange).toHaveBeenCalledWith("SELECT 2");
+    // Unmount: the content change schedules a 200ms analysis debounce whose
+    // callback would otherwise leak into the next test's marker assertions.
+    view.unmount();
+  });
+
+  it("pushes lexical markers for initial content and on change (R1.2)", async () => {
+    fakeValue = "SELECT (a";
+    await mount({ value: "SELECT (a" });
+    // Initial analysis runs once the editor is wired.
+    expect(mockSetMarkers).toHaveBeenCalledTimes(1);
+    const call = mockSetMarkers.mock.calls[0] as [unknown, string, Array<{ message: string }>];
+    expect(call[1]).toBe("navicator-analysis");
+    expect(call[2].map((m) => m.message)).toEqual(["Unmatched '('"]);
+
+    // Fixed content: the debounced re-analysis clears the marker.
+    mockSetMarkers.mockClear();
+    fakeValue = "SELECT (a)";
+    act(() => {
+      contentListener?.();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(mockSetMarkers).toHaveBeenCalledTimes(1);
+    expect((mockSetMarkers.mock.calls[0] as unknown[])[2]).toEqual([]);
   });
 
   it("adopts external value changes", async () => {
@@ -292,7 +326,9 @@ function fakeMonacoModule(): FakeMonaco {
       create: (...args: unknown[]) => mockCreate(...args),
       defineTheme: (...args: unknown[]) => mockDefineTheme(...args),
       setTheme: (...args: unknown[]) => mockSetTheme(...args),
+      setModelMarkers: (...args: unknown[]) => mockSetMarkers(...args),
     },
+    MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
     languages: {
       register: (...args: unknown[]) => mockRegister(...args),
       setMonarchTokensProvider: (...args: unknown[]) => mockSetMonarch(...args),
