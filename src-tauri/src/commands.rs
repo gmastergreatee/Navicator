@@ -10,14 +10,16 @@ use uuid::Uuid;
 
 use crate::driver::{
     BrowseOptions, Capabilities, CompletionItem, ConnectionConfig, DiagramGraph, DriverError,
-    DriverRegistry, GridChange, GridOpen, GridSaveResult, GridSort, MssqlAuth, NodeId,
-    QueryRequest, SessionPool, TreeNode,
+    DriverRegistry, GridChange, GridOpen, GridSaveResult, GridSort, MssqlAuth, NodeId, QueryRequest,
+    RowSet, Session, SessionPool, TreeNode,
 };
+use crate::driver::mssql::quote_ident;
 use crate::editor::{
     CsvOptions, EditorPool, ImportOptions, ImportPreview, ResultPage, ResultStore, RunContext,
     RunOutcome, RunProgress, RunRegistry, chunk_rows, decode_input, eta_ms, field_to_value,
-    preview, run_script, write_csv,
+    preview, run_script, split_batches, write_csv,
 };
+use crate::plan::PlanNode;
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -352,6 +354,99 @@ pub async fn editor_run(
         .map_err(crate::editor::err)?;
     record_history(&storage, &connection_id, database.as_deref(), &outcome);
     Ok(outcome)
+}
+
+/// R2.1: the ESTIMATED execution plan for an editor script (v1 scope — actual
+/// plans land with R2.2). Runs the script under `SET SHOWPLAN_XML ON` on the
+/// connection's dedicated editor session and returns the parsed plan forest
+/// (one root per statement plan).
+///
+/// `SET SHOWPLAN_XML OFF` runs best-effort afterwards EVEN WHEN a batch
+/// fails: a compile error aborts that batch, and leaving the flag on would
+/// turn the session's NEXT query's results into plan XML.
+#[tauri::command]
+pub async fn execution_plan(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    sql: String,
+    database: Option<String>,
+) -> Result<Vec<PlanNode>, String> {
+    let config = storage.connection_config(&connection_id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = drivers
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool
+        .open(driver, &connection_id, &config)
+        .await
+        .map_err(crate::editor::err)?;
+    let timeout = match &config {
+        ConnectionConfig::Mssql {
+            query_timeout_secs, ..
+        } => *query_timeout_secs,
+    };
+
+    // USE preamble: same quoting as the runner; failure aborts like a run.
+    if let Some(db) = database.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        plan_query(&*session, &format!("USE {};", quote_ident(db)), timeout).await?;
+    }
+    plan_query(&*session, "SET SHOWPLAN_XML ON", timeout).await?;
+
+    let mut roots: Vec<PlanNode> = Vec::new();
+    let mut failure: Option<String> = None;
+    // GO splits like a run; `GO n` repeats collapse to one execution (a plan
+    // is a compile-time artifact — repeating it adds nothing).
+    for batch in split_batches(&sql) {
+        if batch.sql.trim().is_empty() {
+            continue;
+        }
+        match plan_query(&*session, &batch.sql, timeout).await {
+            Ok(sets) => match crate::plan::plan_roots_from_rowsets(&sets) {
+                Ok(mut parsed) => roots.append(&mut parsed),
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            },
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+
+    // Best-effort restore: its failure is irrelevant once we report `failure`
+    // (the session may be gone), and on success it keeps the session clean.
+    let _ = plan_query(&*session, "SET SHOWPLAN_XML OFF", timeout).await;
+
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    if roots.is_empty() {
+        return Err("the server returned no execution plan for this script".into());
+    }
+    Ok(roots)
+}
+
+/// One SHOWPLAN session query with the configured timeout. The request is
+/// bound to a local: via `&dyn Session` the returned future borrows it.
+async fn plan_query(
+    session: &dyn Session,
+    sql: &str,
+    timeout_secs: Option<u64>,
+) -> Result<Vec<RowSet>, String> {
+    let req = QueryRequest::sql(sql);
+    let query = session.query(&req);
+    let sets = match timeout_secs {
+        Some(secs) => tokio::time::timeout(std::time::Duration::from_secs(secs), query)
+            .await
+            .map_err(|_| format!("query timed out after {secs}s"))?
+            .map_err(crate::editor::err)?,
+        None => query.await.map_err(crate::editor::err)?,
+    };
+    Ok(sets)
 }
 
 /// Record one editor run's batches into query history (M8 Stage A). Best

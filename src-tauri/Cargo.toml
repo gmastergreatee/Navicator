@@ -56,6 +56,10 @@ tracing = "0.1"
 # (docs/internet-retry-log.md #5).
 keyring = { version = "3", optional = true }
 tauri-plugin-dialog = "2.9.0"
+# R2.1: SQL Server SHOWPLAN_XML -> PlanNode parsing (src/plan.rs). Already in
+# the lockfile as a tauri-plugin-updater transitive; pinned as a direct dep
+# so resolution cannot shift underneath us (cached offline at 0.42.0).
+quick-xml = "0.42"
 # M9: auto-update from the GitHub Releases latest.json feed + relaunch after
 # install. Keys & process docs: docs/release-signing.md.
 tauri-plugin-updater = "2"

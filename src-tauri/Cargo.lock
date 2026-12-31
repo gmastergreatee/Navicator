@@ -2461,6 +2461,7 @@ dependencies = [
  "criterion",
  "futures-util",
  "keyring",
+ "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",

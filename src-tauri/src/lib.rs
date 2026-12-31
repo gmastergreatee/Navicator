@@ -9,6 +9,7 @@ pub mod commands;
 pub mod driver;
 pub mod editor;
 pub mod geometry;
+pub mod plan;
 pub mod querylog;
 pub mod storage;
 
@@ -162,6 +163,7 @@ pub fn run() {
             commands::diagram_graph,
             commands::editor_run,
             commands::editor_cancel,
+            commands::execution_plan,
             commands::query_page,
             commands::result_sort,
             commands::result_unsort,
