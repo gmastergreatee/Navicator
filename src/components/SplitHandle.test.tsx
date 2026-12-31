@@ -3,8 +3,8 @@
  * Split handle contract (src/components/SplitHandle.tsx): a pointer drag
  * reports per-move cumulative deltas plus the next sibling's measured height
  * (0 in jsdom); pointer-up ends the drag; double-click, Enter and Backspace
- * reset; ArrowUp grows (+SPLIT_KEY_STEP) and ArrowDown shrinks; clicks do not
- * bubble to the container.
+ * reset; ArrowUp grows (−SPLIT_KEY_STEP boundary movement) and ArrowDown
+ * shrinks; clicks do not bubble to the container.
  */
 
 import { cleanup, fireEvent, render } from "@testing-library/react";
@@ -82,9 +82,9 @@ describe("reset interactions", () => {
     fireEvent.keyDown(handle, { key: "Backspace" });
     expect(onReset).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(handle, { key: "ArrowUp" });
-    expect(onResize).toHaveBeenLastCalledWith(SPLIT_KEY_STEP, 0);
-    fireEvent.keyDown(handle, { key: "ArrowDown" });
     expect(onResize).toHaveBeenLastCalledWith(-SPLIT_KEY_STEP, 0);
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(onResize).toHaveBeenLastCalledWith(SPLIT_KEY_STEP, 0);
   });
 });
 

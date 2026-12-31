@@ -4,9 +4,11 @@
  * ColResizeHandle — every move reports the CUMULATIVE vertical delta from
  * pointer-down plus the target pane's measured height captured at
  * pointer-down (its next element sibling), so the caller can derive an
- * absolute target height without racing React state. Double-click (or Enter /
- * Backspace while focused) resets to the natural flex sizing; arrow keys step
- * ±SPLIT_KEY_STEP px for keyboard users.
+ * absolute target height without racing React state. Delta is boundary
+ * movement: positive when the boundary moves DOWN, which shrinks the pane
+ * (the pane sits below the boundary); the caller subtracts it. Double-click
+ * (or Enter / Backspace while focused) resets to the natural flex sizing;
+ * arrow keys step ±SPLIT_KEY_STEP px for keyboard users.
  */
 
 import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
@@ -14,8 +16,10 @@ import { useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "
 export interface SplitHandleProps {
   /** Accessible label for the separator (i18n string). */
   label: string;
-  /** Cumulative vertical delta (px) since pointer-down; `startPx` is the
-   *  next sibling's measured height at pointer-down (0 when unavailable). */
+  /** Boundary movement since the last move (positive = DOWN, which shrinks
+   *  the pane below it); `startPx` is the next sibling's measured height at
+   *  pointer-down (0 when unavailable). The caller subtracts it from the
+   *  current height. */
   onResize: (cumulativeDeltaPx: number, startPx: number) => void;
   /** Reset to natural (unset) sizing. */
   onReset: () => void;
@@ -79,8 +83,10 @@ export default function SplitHandle({ label, onResize, onReset }: SplitHandlePro
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
-      // ArrowUp grows the results pane (boundary moves up); ArrowDown shrinks.
-      onResize(e.key === "ArrowUp" ? SPLIT_KEY_STEP : -SPLIT_KEY_STEP, measuredHeight(e.currentTarget));
+      // Boundary movement: ArrowUp moves it up (-step) and grows the results
+      // pane; ArrowDown moves it down (+step) and shrinks. The caller turns
+      // movement into a height change by subtracting it.
+      onResize(e.key === "ArrowUp" ? -SPLIT_KEY_STEP : SPLIT_KEY_STEP, measuredHeight(e.currentTarget));
     } else if (e.key === "Enter" || e.key === "Backspace") {
       e.preventDefault();
       e.stopPropagation();

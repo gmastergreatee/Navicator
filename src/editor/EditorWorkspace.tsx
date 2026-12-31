@@ -343,7 +343,9 @@ export default function EditorWorkspace({
   /** Split drag: anchor on the persisted height, else the pane's measured
    *  height at pointer-down (SplitHandle reports it), then apply the delta. */
   const onSplitResize = (deltaPx: number, startPx: number): void => {
-    setResultsH((prev) => clampSplitHeight((prev ?? startPx) + deltaPx));
+    // Delta is boundary movement (positive = down); the pane sits below the
+    // boundary, so downward movement SHRINKS it.
+    setResultsH((prev) => clampSplitHeight((prev ?? startPx) - deltaPx));
     resultsDirty.current = true;
   };
 
