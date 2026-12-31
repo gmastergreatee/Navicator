@@ -9,13 +9,28 @@ const KEY = "nv.editor.resultsH";
 
 /** Smallest usable results pane (matches the pane's CSS min-height). */
 export const MIN_SPLIT_H = 120;
-/** Upper bound so a dragged-below-viewport pane can never swallow the editor. */
+/** Absolute upper bound (window-independent) for a dragged pane. */
 export const MAX_SPLIT_H = 4000;
+/** Workspace chrome around the pane: controls row (~30px) + split handle
+ *  (8px) + a minimum visible sliver of editor (~50px). A pane must never
+ *  consume all of it — otherwise the boundary and the editor vanish
+ *  (visual audit: a 918px pane in a 695px workspace overflowed the window).
+ *  Mirrored by `.nv-results-pane { max-height: calc(100% - 88px) }`. */
+export const SPLIT_CHROME_PX = 88;
 
-/** Clamp a candidate height into the usable range (non-finite → minimum). */
-export function clampSplitHeight(h: number): number {
+/** Upper bound for a pane inside a workspace of `wsH` px (never below MIN). */
+export function workspaceMaxSplitH(wsH: number): number {
+  return Math.max(MIN_SPLIT_H, wsH - SPLIT_CHROME_PX);
+}
+
+/** Clamp a candidate height into the usable range (non-finite → minimum).
+ *  `maxH` (e.g. workspaceMaxSplitH) tightens the upper bound; the result is
+ *  never below MIN_SPLIT_H even when maxH says so. */
+export function clampSplitHeight(h: number, maxH?: number): number {
   if (!Number.isFinite(h)) return MIN_SPLIT_H;
-  return Math.min(MAX_SPLIT_H, Math.max(MIN_SPLIT_H, Math.round(h)));
+  const hi =
+    maxH !== undefined && Number.isFinite(maxH) ? Math.max(MIN_SPLIT_H, maxH) : MAX_SPLIT_H;
+  return Math.min(hi, Math.max(MIN_SPLIT_H, Math.round(h)));
 }
 
 /** Persisted height, or null when unset/corrupt (never throws). */

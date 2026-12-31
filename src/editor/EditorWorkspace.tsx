@@ -54,7 +54,7 @@ import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import ContextMenu from "../components/ContextMenu";
 import { Icon, kindIcon, type IconName } from "../components/icons";
 import SplitHandle from "../components/SplitHandle";
-import { clampSplitHeight, loadResultsH, saveResultsH } from "../util/split";
+import { clampSplitHeight, loadResultsH, saveResultsH, workspaceMaxSplitH } from "../util/split";
 
 /** Per-kind tab glyph: grid tabs carry the table/view icon of their node (the
  * first id segment is the literal kind); editor tabs get a code glyph. */
@@ -335,22 +335,39 @@ export default function EditorWorkspace({
   const resultsVisible = hasRunContent(connection.id) && !gridActive;
   const [resultsH, setResultsH] = useState<number | null>(() => loadResultsH());
   const resultsDirty = useRef(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!resultsDirty.current) return;
     saveResultsH(resultsH);
   }, [resultsH]);
+
+  /** The pane may never consume the whole workspace: clamp against the live
+   *  workspace height (0/unmeasurable — jsdom — disables the tightened bound).
+   *  A persisted height from a larger window is normalized on mount. */
+  const workspaceMax = (): number | undefined => {
+    const h = workspaceRef.current?.clientHeight ?? 0;
+    return h > 0 ? workspaceMaxSplitH(h) : undefined;
+  };
+  useEffect(() => {
+    const max = workspaceMax();
+    if (max === undefined) return;
+    // External-system sync: a height persisted by a LARGER window can
+    // overflow this one; normalize once on mount against the live workspace.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setResultsH((prev) => (prev !== null && prev > max ? max : prev));
+  }, []);
 
   /** Split drag: anchor on the persisted height, else the pane's measured
    *  height at pointer-down (SplitHandle reports it), then apply the delta. */
   const onSplitResize = (deltaPx: number, startPx: number): void => {
     // Delta is boundary movement (positive = down); the pane sits below the
     // boundary, so downward movement SHRINKS it.
-    setResultsH((prev) => clampSplitHeight((prev ?? startPx) - deltaPx));
+    setResultsH((prev) => clampSplitHeight((prev ?? startPx) - deltaPx, workspaceMax()));
     resultsDirty.current = true;
   };
 
   return (
-    <div className="nv-editor-workspace">
+    <div className="nv-editor-workspace" ref={workspaceRef}>
       {/* Controls row: the tab bar scrolls horizontally on its own so Run/
           Cancel never hide behind overflowing tabs. */}
       <div className="nv-editor-controls">

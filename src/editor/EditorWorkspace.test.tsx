@@ -1230,6 +1230,42 @@ describe("run controls (M3 Stage D)", () => {
     expect(localStorage.getItem("nv.editor.resultsH")).toBeNull();
   });
 
+  it("I-3 follow-up: a measurable workspace clamps the pane so it cannot overflow", async () => {
+    localStorage.clear();
+    runResponse = {
+      outcomes: [
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+      ],
+      connection_discarded: false,
+    };
+    pageResponse = {
+      columns: [{ name: "x", type_tag: "Intn" }],
+      rows: [[7]],
+      offset: 0,
+      limit: 500,
+      total_rows: 1,
+    };
+    const view = await typedView("SELECT 1");
+    fireEvent.click(view.container.querySelector(".nv-run-btn") as HTMLButtonElement);
+    await waitFor(() => expect(view.container.querySelector(".nv-results-pane")).not.toBeNull());
+    await flush();
+
+    const workspace = view.container.querySelector(".nv-editor-workspace") as HTMLElement;
+    const handle = view.container.querySelector(".nv-split-handle") as HTMLElement;
+    const pane = view.container.querySelector(".nv-results-pane") as HTMLElement;
+    // Real windows measure the workspace; jsdom reports 0 (clamp disabled).
+    Object.defineProperty(workspace, "clientHeight", { value: 700, configurable: true });
+
+    // Growing the pane far past the workspace must stop at 700 - 88 = 612.
+    for (let i = 0; i < 80; i++) fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(pane.style.height).toBe("612px");
+    expect(localStorage.getItem("nv.editor.resultsH")).toBe("612");
+
+    // And shrinking back down still works from the clamp.
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(pane.style.height).toBe("604px");
+  });
+
   it("I-3: a persisted split height is applied when results appear", async () => {
     localStorage.setItem("nv.editor.resultsH", "300");
     runResponse = {

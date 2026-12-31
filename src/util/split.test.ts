@@ -8,9 +8,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   MAX_SPLIT_H,
   MIN_SPLIT_H,
+  SPLIT_CHROME_PX,
   clampSplitHeight,
   loadResultsH,
   saveResultsH,
+  workspaceMaxSplitH,
 } from "./split";
 
 const KEY = "nv.editor.resultsH";
@@ -31,6 +33,24 @@ describe("clampSplitHeight", () => {
     expect(clampSplitHeight(NaN)).toBe(MIN_SPLIT_H);
     expect(clampSplitHeight(Infinity)).toBe(MIN_SPLIT_H);
     expect(clampSplitHeight(-Infinity)).toBe(MIN_SPLIT_H);
+  });
+
+  it("an explicit maxH tightens the upper bound", () => {
+    expect(clampSplitHeight(918, 600)).toBe(600);
+    expect(clampSplitHeight(300, 600)).toBe(300);
+    // maxH below the floor still yields the floor, never an empty pane.
+    expect(clampSplitHeight(900, 40)).toBe(MIN_SPLIT_H);
+    // NaN maxH is ignored (absolute bound applies).
+    expect(clampSplitHeight(99999, NaN)).toBe(MAX_SPLIT_H);
+  });
+});
+
+describe("workspaceMaxSplitH", () => {
+  it("subtracts the chrome and never drops below the floor", () => {
+    expect(workspaceMaxSplitH(695)).toBe(695 - SPLIT_CHROME_PX);
+    expect(workspaceMaxSplitH(SPLIT_CHROME_PX)).toBe(MIN_SPLIT_H);
+    expect(workspaceMaxSplitH(0)).toBe(MIN_SPLIT_H);
+    expect(workspaceMaxSplitH(40)).toBe(MIN_SPLIT_H);
   });
 });
 

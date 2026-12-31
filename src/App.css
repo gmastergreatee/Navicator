@@ -1325,6 +1325,12 @@ html[data-motion="off"] *::after {
   flex: 0 0 auto;
   /* 8px (was 5px): wide enough to catch without pixel-perfect aim. */
   height: 8px;
+  /* Stay grabbable when a maximized pane squashes the editor: Monaco's
+     overflowing .view-lines otherwise win the hit test at the handle's
+     position (visual-audit probe: elementFromPoint returned .view-line),
+     so every drag after the first silently missed the handle. */
+  position: relative;
+  z-index: 20;
   cursor: row-resize;
   background: transparent;
 }
@@ -1339,6 +1345,10 @@ html[data-motion="off"] *::after {
   flex: 0 0 auto;
   height: 220px;
   min-height: 120px;
+  /* Never swallow the workspace: a persisted oversized pane (MAX_SPLIT_H is
+     window-independent) overflowed past the window bottom. Mirrors the JS
+     clamp in EditorWorkspace (SPLIT_CHROME_PX = 88). */
+  max-height: calc(100% - 88px);
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--nv-border-strong);
