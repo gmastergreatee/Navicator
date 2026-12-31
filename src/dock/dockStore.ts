@@ -25,9 +25,7 @@ import {
   dockToEmptyRoot,
   dropOn,
   ensurePanel,
-  findNodeById,
   findPanelOfType,
-  findPanelSlot,
   floatPanel,
   moveFloatBox,
   reorderPanel,
@@ -42,9 +40,7 @@ import {
 import {
   persistDockSession,
   saveModeArrangement,
-  selectSidebarCollapsed,
   store,
-  toggleSidebarCollapsed,
 } from "../state/store";
 import { setPanelHost, syncPanelWindows } from "./panelWindows";
 
@@ -248,31 +244,6 @@ export function dockMirrorFrom(panelId: string, edge: "top" | "bottom" | "left" 
   dockStore.setLayout(
     splitMirror(dockStore.getState().layout, panelId, edge, `mirror:${panelId}:${++mirrorSeq}`),
   );
-}
-
-/** The expanded edge size the edge toggle restores (fraction of the split). */
-export const EDGE_OPEN_SIZE = 0.24;
-
-/** Set the connections slot to collapsed (0), or expand it when collapsed.
- *  Audit #144: the expanded state is NOT forced to EDGE_OPEN_SIZE — a custom
- *  drag size survives restart/mode-sync; EDGE_OPEN_SIZE is only the toggle's
- *  restore target when the slot is currently collapsed (0). */
-export function syncEdge(collapsed: boolean): void {
-  const layout = dockStore.getState().layout;
-  const slot = findPanelSlot(layout, PANEL_ID.connections);
-  if (!slot) return;
-  const node = findNodeById(layout.root, slot.splitId);
-  if (!node || node.kind !== "split") return;
-  const current = node.sizes[slot.index];
-  if (collapsed === current <= 0) return; // state already agrees
-  dockStore.setLayout(resizeSplit(layout, slot.splitId, slot.index, collapsed ? 0 : EDGE_OPEN_SIZE));
-}
-
-/** Edge-toggle: flip the per-mode store override AND the dock slot together. */
-export function toggleSidebarEdge(): void {
-  const next = !selectSidebarCollapsed(store.getState());
-  syncEdge(next);
-  void toggleSidebarCollapsed();
 }
 
 function firstPanelId(root: DockLayout["root"]): string | null {

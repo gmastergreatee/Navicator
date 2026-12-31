@@ -61,7 +61,6 @@ import {
   saveScheme,
   selectConnection,
   selectNode,
-  selectSidebarCollapsed,
   setGridIdentityEditing,
   setHistoryCap,
   setHistoryEnabled,
@@ -75,7 +74,6 @@ import {
   testConfig,
   testConnection,
   toggleNode,
-  toggleSidebarCollapsed,
 } from "./store";
 
 function mssqlConfig(overrides: Partial<MssqlConfig> = {}): MssqlConfig {
@@ -731,94 +729,6 @@ describe("about dialog", () => {
     expect(s.managerClosing).toBe(true);
     expect(s.paletteClosing).toBe(true);
     expect(s.settingsClosing).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Sidebar collapse (per-mode override over mode default)
-// ---------------------------------------------------------------------------
-
-describe("selectSidebarCollapsed", () => {
-  beforeEach(resetStore);
-
-  it("falls through to the mode default when no override exists", () => {
-    // Minimal starts collapsed, Normal/Advanced expanded.
-    expect(selectSidebarCollapsed(store.getState())).toBe(true);
-    store.set({ settings: { ...store.getState().settings, mode: "normal" } });
-    expect(selectSidebarCollapsed(store.getState())).toBe(false);
-    store.set({ settings: { ...store.getState().settings, mode: "advanced" } });
-    expect(selectSidebarCollapsed(store.getState())).toBe(false);
-  });
-
-  it("a per-mode override wins over the mode default", () => {
-    store.set({
-      settings: { ...store.getState().settings, sidebarCollapsed: { minimal: false } },
-    });
-    expect(selectSidebarCollapsed(store.getState())).toBe(false);
-
-    store.set({
-      settings: { ...store.getState().settings, mode: "normal", sidebarCollapsed: { normal: true } },
-    });
-    expect(selectSidebarCollapsed(store.getState())).toBe(true);
-  });
-
-  it("overrides for other modes do not leak into the active mode", () => {
-    store.set({
-      settings: { ...store.getState().settings, sidebarCollapsed: { normal: true } },
-    });
-    // Active mode is minimal (default) — its own default (collapsed) applies.
-    expect(selectSidebarCollapsed(store.getState())).toBe(true);
-  });
-
-  it("an unknown active mode id falls back to Minimal (findMode)", () => {
-    store.set({ settings: { ...store.getState().settings, mode: "ghost-mode" } });
-    expect(selectSidebarCollapsed(store.getState())).toBe(true);
-  });
-});
-
-describe("toggleSidebarCollapsed", () => {
-  beforeEach(resetStore);
-
-  it("persists a per-mode override and leaves the mode default intact", async () => {
-    invokeMock.mockResolvedValue(undefined);
-    // Minimal defaults to collapsed (true) -> toggling EXPANDS it, so the
-    // override records the negation: false.
-    await toggleSidebarCollapsed();
-
-    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
-    expect(selectSidebarCollapsed(store.getState())).toBe(false);
-    // The built-in default object was never mutated.
-    expect(BUILTIN_MODES[0].layout.sidebarCollapsed).toBe(true);
-    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
-      key: "ui.settings",
-      value: expect.objectContaining({
-        sidebarCollapsed: { minimal: false },
-      }),
-    });
-  });
-
-  it("toggling twice returns to the original state", async () => {
-    invokeMock.mockResolvedValue(undefined);
-    await toggleSidebarCollapsed(); // collapsed -> expanded (override false)
-    await toggleSidebarCollapsed(); // expanded -> collapsed (override true)
-    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(true);
-    expect(selectSidebarCollapsed(store.getState())).toBe(true);
-  });
-
-  it("writes only the active mode's key", async () => {
-    invokeMock.mockResolvedValue(undefined);
-    store.set({ settings: { ...store.getState().settings, mode: "advanced" } });
-    await toggleSidebarCollapsed();
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ advanced: true });
-  });
-
-  it("keeps the local change when persistence fails", async () => {
-    invokeMock.mockRejectedValue(new Error("disk full"));
-    await toggleSidebarCollapsed();
-    // persistSettings is optimistic: the override is applied before the
-    // backend write and survives a rejection (next save retries).
-    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
-    expect(selectSidebarCollapsed(store.getState())).toBe(false);
   });
 });
 

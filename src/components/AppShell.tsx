@@ -2,12 +2,15 @@
  * The application shell. Layout is driven entirely by the active UI mode
  * (docs/ui-design.md, "UI modes"):
  *
- * - Minimal: connection list (starts collapsed, Blender-style edge toggle)
- *   + the persistent status bar; the command palette is the primary
- *   navigation for everything else.
- * - Normal: Navicat-style default view — sidebar + status bar, calm content.
- * - Advanced: full tooling — sidebar, status bar, inspector, editor
- *   toolbar, side panels, welcome cheat sheet.
+ * - Minimal: connection list + the persistent status bar; the command palette
+ *   is the primary navigation for everything else.
+ * - Normal: Navicat-style default view — panels + status bar, calm content.
+ * - Advanced: full tooling — panels, status bar, inspector, editor toolbar,
+ *   side panels, welcome cheat sheet.
+ *
+ * Everything is a dock panel (no sidebar concept): the connections list is a
+ * plain panel like any other — docked, floatable, retypable, resizable via its
+ * split bar. Custom modes reuse this same structure via their layout flags.
  *
  * Chrome: the window is BORDERLESS (tauri.conf.json `decorations: false`) —
  * the custom titlebar below is the ONLY titlebar: a Tauri drag region
@@ -16,8 +19,7 @@
  * maximize-restore / close). Do not re-add native decorations.
  *
  * The menu bar and the status bar render in EVERY mode (product decision:
- * both are thin, informational chrome that never hides). Custom modes reuse
- * this same structure via their layout flags (they may hide the sidebar).
+ * both are thin, informational chrome that never hides).
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -33,8 +35,6 @@ import {
   openPalette,
   selectActiveMode,
   selectConnection,
-  selectSidebarCollapsed,
-  store,
   useApp,
 } from "../state/store";
 import {
@@ -62,8 +62,6 @@ import {
   flushDockSession,
   initDockLayout,
   restoreDockSession,
-  syncEdge,
-  toggleSidebarEdge,
   useDockStore,
 } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
@@ -130,7 +128,6 @@ export { dbOfNode } from "./panelContent";
 export default function AppShell() {
   const state = useApp();
   const mode = selectActiveMode(state);
-  const collapsed = selectSidebarCollapsed(state);
   const { layout } = useDockStore();
   const selected =
     state.connections.find((c) => c.id === state.selectedConnectionId) ?? null;
@@ -152,7 +149,6 @@ export default function AppShell() {
     bootedFor.current = modeId;
     const restored = first && restoreDockSession();
     if (!restored) initDockLayout(modeId, mode.layout);
-    syncEdge(selectSidebarCollapsed(store.getState()));
     // Audit #155: mode.layout is the CONTENT of the mode keyed by modeId —
     // built-in layouts are module constants; custom layouts re-materialize
     // with fresh identity on every allModes() call, so listing them would
@@ -217,11 +213,7 @@ export default function AppShell() {
 
       <MenuBar />
 
-      <div className="nv-body" data-sidebar-collapsed={collapsed ? "" : undefined}>
-        {/* GUI fix #192: the "Collapse Connections List" edge strip is REMOVED
-            for now — collapsing happens from the panel header icon and the
-            View > Connections List menu item; there is no floating strip. */}
-
+      <div className="nv-body">
         <main
           className="nv-workspace"
           onClick={(e) => {
@@ -238,10 +230,6 @@ export default function AppShell() {
             layout={layout}
             renderPanel={renderPanel}
             getLegacyId={(id) => (id === PANEL_ID.connections ? "nv-connection-list" : undefined)}
-            isCollapsed={(id) => (id === PANEL_ID.connections ? collapsed : undefined)}
-            panelClassName={(id) => (id === PANEL_ID.connections ? "nv-sidebar" : undefined)}
-            collapsible={(id) => id === PANEL_ID.connections}
-            onCollapse={() => toggleSidebarEdge()}
             onEmptyNewQuery={
               selected
                 ? () => {

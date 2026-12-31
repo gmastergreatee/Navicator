@@ -96,11 +96,11 @@ describe("defaultLayout", () => {
     }
   });
 
-  it("minimal starts with the sidebar collapsed", () => {
+  it("minimal starts with the connections panel visible (no collapse)", () => {
     const layout = defaultLayout("minimal");
     const root = layout.root!;
     expect(root.kind).toBe("split");
-    if (root.kind === "split") expect(root.sizes[0]).toBe(0);
+    if (root.kind === "split") expect(root.sizes[0]).toBeCloseTo(0.24, 6);
   });
 
   it("advanced has three columns", () => {

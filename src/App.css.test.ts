@@ -185,13 +185,13 @@ describe("App.css: keyframes and shorthands", () => {
     const declarations = [...stripped.matchAll(/(?<![-\w])transition:\s*([^;]+);/g)].map(
       (m) => m[1],
     );
-    // Eight chrome transitions (menu items, icon buttons, sidebar rail, ...)
-    // plus the titlebar brand hover transition, plus the two M2 tree
-    // transitions (row hover background, caret rotation), plus the M4
-    // review-row hover/dim transition. Every entry must name a var duration
-    // so motion levels can scale or kill them globally. (GUI fix #192:
-    // removing the edge strip dropped one chrome transition.)
-    expect(declarations).toHaveLength(12);
+    // Eight chrome transitions (menu items, icon buttons, ...) plus the
+    // titlebar brand hover transition, plus the two M2 tree transitions (row
+    // hover background, caret rotation), plus the M4 review-row hover/dim
+    // transition. Every entry must name a var duration so motion levels can
+    // scale or kill them globally. (GUI fix #192 removed the edge strip and
+    // the sidebar-rail removal dropped the rail width transition.)
+    expect(declarations).toHaveLength(11);
     for (const declaration of declarations) {
       for (const entry of declaration.split(",")) {
         const parts = entry.trim().split(/\s+/);
@@ -388,31 +388,17 @@ describe("App.css: party swaps and exit phase", () => {
   });
 });
 
-describe("App.css: sidebar width has one source of truth", () => {
-  it("the root defines --nv-sidebar-w and nothing hardcodes the width", () => {
-    expect(ruleBlock(stripped, "\n:root {")).toMatch(/--nv-sidebar-w:\s*260px;/);
-    expect(stripped).not.toMatch(/width:\s*260px/);
-  });
-
-  it("the rail and its inner wrapper ride the variable", () => {
-    const rail = ruleBlock(stripped, "\n.nv-sidebar {");
-    expect(rail).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
-    expect(rail).toMatch(/transition:\s*width\s+var\(--nv-motion-slow\)/);
-    expect(ruleBlock(stripped, "\n.nv-sidebar-inner {")).toMatch(/width:\s*var\(--nv-sidebar-w\);/);
-  });
-
-  it("collapse zeroes the rail width (GUI fix #192: the edge strip is gone)", () => {
-    const collapsedRail = ruleBlock(
-      stripped,
-      "\n.nv-body[data-sidebar-collapsed] .nv-sidebar {",
-    );
-    expect(collapsedRail).toMatch(/width:\s*0;/);
-    expect(collapsedRail).toMatch(/border-right-width:\s*0;/);
+describe("App.css: no sidebar rail remains", () => {
+  it("the rail, collapsed-rail rule and edge strip are all gone", () => {
+    expect(ruleBlock(stripped, "\n:root {")).not.toMatch(/--nv-sidebar-w/);
+    expect(stripped).not.toMatch(/\.nv-sidebar\s*\{/);
+    expect(stripped).not.toMatch(/data-sidebar-collapsed/);
     expect(stripped).not.toMatch(/\.nv-edge-toggle\b/);
+    expect(stripped).not.toMatch(/\.nv-panel-collapse\b/);
   });
 
-  it("the other 260px in the file is the palette's max-height, not a width", () => {
-    expect(stripped).toMatch(/max-height:\s*260px/);
+  it("the connections panel content spans its panel slot", () => {
+    expect(ruleBlock(stripped, "\n.nv-sidebar-inner {")).toMatch(/width:\s*100%;/);
   });
 });
 

@@ -857,25 +857,12 @@ describe("MenuBar rendered content", () => {
     alertSpy.mockRestore();
   });
 
-  it("View > Connection list checkbox mirrors the effective collapse state", () => {
+  it("View menu has no Connection list item (the panel is never collapsible)", () => {
     const { bar, container } = renderBar();
     fireEvent.click(sectionButton(bar, en.menu.view));
-    const sidebarItem = menuItems(container)[0];
-    // Minimal defaults to collapsed -> the list checkbox is unchecked.
-    expect(sidebarItem.getAttribute("aria-checked")).toBe("false");
-    expect(sidebarItem.querySelector(".nv-menu-check")?.textContent).toBe("");
-
-    cleanup();
-    resetStore();
-    // User expanded it via the per-mode override -> checked, with the mark.
-    store.set({
-      settings: { ...structuredClone(DEFAULT_SETTINGS), sidebarCollapsed: { minimal: false } },
-    });
-    const view = renderBar();
-    fireEvent.click(sectionButton(view.bar, en.menu.view));
-    const sidebarItem2 = menuItems(view.container)[0];
-    expect(sidebarItem2.getAttribute("aria-checked")).toBe("true");
-    expect(sidebarItem2.querySelector(".nv-menu-check")?.textContent).toBe("✓");
+    const labels = menuItems(container)
+      .map((m) => m.querySelector(".nv-menu-label")?.textContent);
+    expect(labels).not.toContain("Connection list");
   });
 
   it("audit #131: View dock-panel items title their panels from the catalog", () => {
@@ -948,23 +935,8 @@ describe("MenuBar rendered content", () => {
     const checked2 = menuItems(view.container)
       .filter((m) => m.getAttribute("aria-checked") === "true")
       .map((m) => m.querySelector(".nv-menu-label")?.textContent);
-    // Advanced's layout default is sidebarCollapsed: false, so with no user
-    // override the "Connection list" checkbox is checked too (DOM order:
-    // the sidebar item comes first, then the mode items).
-    expect(checked2).toEqual([en.menu.connectionList, `${en.menu.switchMode}: Advanced`]);
-  });
-
-  it("View > Connection list toggle runs toggleSidebarCollapsed", () => {
-    const { bar, container } = renderBar();
-    fireEvent.click(sectionButton(bar, en.menu.view));
-    fireEvent.click(menuItems(container)[0]);
-    expect(store.getState().settings.sidebarCollapsed["minimal"]).toBe(false);
-    expect(invokeMock).toHaveBeenCalledWith(
-      "settings_set",
-      expect.objectContaining({
-        key: "ui.settings",
-      }),
-    );
+    // Advanced mode: only the mode item is checked.
+    expect(checked2).toEqual([`${en.menu.switchMode}: Advanced`]);
   });
 });
 

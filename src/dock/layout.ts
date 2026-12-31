@@ -165,9 +165,10 @@ export const PANEL_ID = {
  * The three built-in fixed arrangements (task 5: modes store placement AND
  * types). The connections+tree pair shares one tab group (the tree renders
  * under the selected connection today; tabbing them keeps that UX while both
- * stay individually dockable/retypable). Minimal starts with the sidebar
- * collapsed (size 0) — the edge toggle (Stage B) restores it. Panels follow
- * the mode's layout flags: the inspector only exists in Advanced.
+ * stay individually dockable/retypable). Every mode starts with the
+ * connections panel visible (there is no collapse — the panel is resized via
+ * its split bar like any other). Panels follow the mode's layout flags: the
+ * inspector only exists in Advanced.
  */
 export function defaultLayout(mode: "minimal" | "normal" | "advanced"): DockLayout {
   const withInspector = mode === "advanced";
@@ -189,7 +190,7 @@ export function defaultLayout(mode: "minimal" | "normal" | "advanced"): DockLayo
 
   if (mode === "minimal") {
     return {
-      root: split("s:root", "h", [sidebar, editor], [0, 1]),
+      root: split("s:root", "h", [sidebar, editor], [0.24, 0.76]),
       floating: [],
       panels,
     };

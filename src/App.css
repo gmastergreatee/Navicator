@@ -77,11 +77,6 @@
   /* Single source of truth for control height: inputs, selects, color
      pickers and buttons all align to it (perfect control alignment). */
   --nv-control-h: 28px;
-
-  /* Single source of truth for sidebar width: the rail, the fixed inner
-     wrapper and the edge toggle all align to it, so collapsing animates
-     width without ever reflowing content. */
-  --nv-sidebar-w: 260px;
 }
 
 * {
@@ -693,29 +688,8 @@ html[data-motion="off"] *::after {
   flex: 1 1 auto;
   display: flex;
   min-height: 0;
-  /* Anchor for the edge toggle (absolute, rides the sidebar width). */
+  /* Anchor for absolutely-positioned dock/floating children. */
   position: relative;
-}
-
-.nv-sidebar {
-  width: var(--nv-sidebar-w);
-  flex: 0 0 auto;
-  background: var(--nv-bg-raised);
-  border-right: 1px solid var(--nv-border);
-  box-shadow: var(--nv-shadow-1);
-  z-index: 4;
-  /* Clipping instead of scrolling: the collapse animates this width to 0
-     while the fixed-width inner wrapper keeps its own layout (no reflow). */
-  overflow: hidden;
-  transition: width var(--nv-motion-slow) var(--nv-motion-ease),
-    border-right-width var(--nv-motion-slow) var(--nv-motion-ease);
-}
-
-/* Collapsed: zero width, no border line. Driven by the body flag so the
-   edge toggle moves in lockstep with the same state. */
-.nv-body[data-sidebar-collapsed] .nv-sidebar {
-  width: 0;
-  border-right-width: 0;
 }
 
 .nv-workspace {
@@ -757,14 +731,6 @@ html[data-motion="off"] *::after {
 .nv-dock-group > .nv-panel {
   flex: 1 1 auto;
   height: auto;
-}
-
-/* The docked connections panel keeps the legacy .nv-sidebar anchor class;
-   inside the dock its width comes from the split slot, not the fixed var.
-   (.nv-body[data-sidebar-collapsed] .nv-sidebar still wins when collapsed.) */
-.nv-dock .nv-sidebar {
-  width: 100%;
-  border-right: none;
 }
 
 .nv-panel-head {
@@ -1902,21 +1868,16 @@ html[data-motion="off"] *::after {
   border: 0;
 }
 
-/* --- sidebar ------------------------------------------------------------ */
+/* --- connections panel content -------------------------------------------- */
 
 .nv-sidebar-inner {
-  /* Fixed width: content never reflows while the sidebar collapses. */
-  width: var(--nv-sidebar-w);
+  /* Follows the panel slot width — the connections list is a plain dock
+     panel now (no sidebar rail, no collapse). */
+  width: 100%;
   display: flex;
   flex-direction: column;
   height: 100%;
   overflow-y: auto;
-}
-
-/* Docked (the only place it renders today): follow the panel slot width so
-   the list and tree span the entire panel instead of a narrower fixed rail. */
-.nv-dock .nv-sidebar-inner {
-  width: 100%;
 }
 
 /* GUI fix #192: the "Collapse Connections List" edge strip (.nv-edge-toggle)

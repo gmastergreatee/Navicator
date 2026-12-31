@@ -65,16 +65,6 @@ export interface DockRendererProps {
   renderPanel: (panelId: string) => React.ReactNode;
   /** Optional legacy DOM id (contract anchors like #nv-connection-list). */
   getLegacyId?: (panelId: string) => string | undefined;
-  /** Optional per-panel collapsed marker (data-collapsed=""). */
-  isCollapsed?: (panelId: string) => boolean | undefined;
-  /** Optional extra class for DOCKED panels only (e.g. the legacy
-   *  `.nv-sidebar` contract anchor on the connections panel). */
-  panelClassName?: (panelId: string) => string | undefined;
-  /** Optional: which panels support VS-style collapse (auto-hide). The
-   *  header collapse button renders only for these, docked ones. */
-  collapsible?: (panelId: string) => boolean | undefined;
-  /** Optional: collapse/expand toggle invoked from the panel header. */
-  onCollapse?: (panelId: string) => void;
   /** Empty-workspace recovery (all panels closed): "New query" action,
    *  rendered only when a connection is selected (undefined = hidden). */
   onEmptyNewQuery?: () => void;
@@ -83,12 +73,12 @@ export interface DockRendererProps {
 }
 
 export default function DockRenderer(props: DockRendererProps) {
-  const { layout, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse, onEmptyNewQuery, onEmptyReset } =
+  const { layout, renderPanel, getLegacyId, onEmptyNewQuery, onEmptyReset } =
     props;
   return (
     <div className="nv-dock" data-layout-root={layout.root ? "docked" : "empty"}>
       {layout.root &&
-        renderNode(layout, layout.root, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse)}
+        renderNode(layout, layout.root, renderPanel, getLegacyId)}
       {/* Fix E (E4): inside Tauri every floating panel is a real OS window
           (panelWindows.ts) — the in-window overlay would duplicate it. The
           overlay stays the degradation path for plain-browser dev/tests. */}
@@ -101,9 +91,6 @@ export default function DockRenderer(props: DockRendererProps) {
               panelId={panelId}
               renderPanel={renderPanel}
               getLegacyId={getLegacyId}
-              isCollapsed={isCollapsed}
-              collapsible={collapsible}
-              onCollapse={onCollapse}
               docked={false}
               floatBox={getFloatBox(layout, panelId)}
             />
@@ -141,23 +128,10 @@ function renderNode(
   node: DockNode,
   renderPanel: DockRendererProps["renderPanel"],
   getLegacyId: DockRendererProps["getLegacyId"],
-  isCollapsed: DockRendererProps["isCollapsed"],
-  panelClassName: DockRendererProps["panelClassName"],
-  collapsible: DockRendererProps["collapsible"],
-  onCollapse: DockRendererProps["onCollapse"],
 ): React.ReactNode {
   if (node.kind === "group")
-    return renderGroup(
-      layout,
-      node,
-      renderPanel,
-      getLegacyId,
-      isCollapsed,
-      panelClassName,
-      collapsible,
-      onCollapse,
-    );
-  return renderSplit(layout, node, renderPanel, getLegacyId, isCollapsed, panelClassName, collapsible, onCollapse);
+    return renderGroup(layout, node, renderPanel, getLegacyId);
+  return renderSplit(layout, node, renderPanel, getLegacyId);
 }
 
 function renderGroup(
@@ -165,10 +139,6 @@ function renderGroup(
   node: Extract<DockNode, { kind: "group" }>,
   renderPanel: DockRendererProps["renderPanel"],
   getLegacyId: DockRendererProps["getLegacyId"],
-  isCollapsed: DockRendererProps["isCollapsed"],
-  panelClassName: DockRendererProps["panelClassName"],
-  collapsible: DockRendererProps["collapsible"],
-  onCollapse: DockRendererProps["onCollapse"],
 ): React.ReactNode {
   return (
     <div className="nv-dock-group" data-group-id={node.id}>
@@ -179,10 +149,6 @@ function renderGroup(
           panelId={node.active}
           renderPanel={renderPanel}
           getLegacyId={getLegacyId}
-          isCollapsed={isCollapsed}
-          panelClassName={panelClassName}
-          collapsible={collapsible}
-          onCollapse={onCollapse}
           docked
         />
       )}
@@ -304,10 +270,6 @@ function renderSplit(
   node: Extract<DockNode, { kind: "split" }>,
   renderPanel: DockRendererProps["renderPanel"],
   getLegacyId: DockRendererProps["getLegacyId"],
-  isCollapsed: DockRendererProps["isCollapsed"],
-  panelClassName: DockRendererProps["panelClassName"],
-  collapsible: DockRendererProps["collapsible"],
-  onCollapse: DockRendererProps["onCollapse"],
 ): React.ReactNode {
   return (
     <div
@@ -337,16 +299,7 @@ function renderSplit(
               overflow: "hidden",
             }}
           >
-            {renderNode(
-            layout,
-            child,
-            renderPanel,
-            getLegacyId,
-            isCollapsed,
-            panelClassName,
-            collapsible,
-            onCollapse,
-          )}
+            {renderNode(layout, child, renderPanel, getLegacyId)}
           </div>
         </Fragment>
       ))}
@@ -457,10 +410,6 @@ function PanelHost({
   panelId,
   renderPanel,
   getLegacyId,
-  isCollapsed,
-  panelClassName,
-  collapsible,
-  onCollapse,
   docked,
   floatBox,
 }: {
@@ -468,10 +417,6 @@ function PanelHost({
   panelId: string;
   renderPanel: DockRendererProps["renderPanel"];
   getLegacyId?: DockRendererProps["getLegacyId"];
-  isCollapsed?: DockRendererProps["isCollapsed"];
-  panelClassName?: DockRendererProps["panelClassName"];
-  collapsible?: DockRendererProps["collapsible"];
-  onCollapse?: DockRendererProps["onCollapse"];
   docked: boolean;
   /** GUI fix #192.2: floating-window geometry (only set for floating hosts). */
   floatBox?: FloatBox;
@@ -480,7 +425,6 @@ function PanelHost({
   const panel = layout.panels[panelId];
   if (!panel) return null;
   const legacy = getLegacyId?.(panelId);
-  const extra = docked ? panelClassName?.(panelId) : undefined;
 
   // Stage C: a docked panel is a drop target. The hover position resolves to
   // one of nine zones; the drop delegates to the engine (dockDrop -> dropOn).
@@ -558,12 +502,9 @@ function PanelHost({
 
   return (
     <section
-      className={
-        (extra ? `nv-panel ${extra}` : "nv-panel") + (floating ? " nv-float-window" : "")
-      }
+      className={"nv-panel" + (floating ? " nv-float-window" : "")}
       data-panel-id={panelId}
       id={legacy}
-      data-collapsed={isCollapsed?.(panelId) ? "" : undefined}
       style={
         floating && floatBox
           ? { left: floatBox.x, top: floatBox.y, width: floatBox.w, height: floatBox.h }
@@ -576,20 +517,6 @@ function PanelHost({
         <TypeSelect panelId={panelId} current={panel.type} layout={layout} />
         <span className="nv-panel-title">{panel.title}</span>
         <span className="nv-panel-actions">
-          {/* VS-style auto-hide: collapsible panels carry a collapse icon in
-              the header; while collapsed the panel shrinks to the labelled
-              edge strip rendered by the caller (AppShell). */}
-          {docked && collapsible?.(panelId) && onCollapse && (
-            <button
-              type="button"
-              className="nv-icon-btn nv-panel-collapse"
-              title={isCollapsed?.(panelId) ? t.sidebar.expand : t.sidebar.collapse}
-              aria-label={isCollapsed?.(panelId) ? t.sidebar.expand : t.sidebar.collapse}
-              onClick={() => onCollapse(panelId)}
-            >
-              <Icon name="chevronLeft" />
-            </button>
-          )}
           {docked && <MirrorHandle panelId={panelId} />}
           {/* Audit #75: on a FLOATING panel this button docks it back into
               the first docked group (dockBack); dockFloat is a no-op there. */}

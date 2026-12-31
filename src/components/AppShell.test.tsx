@@ -2,16 +2,14 @@
 /**
  * AppShell layout contract (src/components/AppShell.tsx). The shell renders
  * the chrome that NEVER hides (menu bar, status bar) and drives the body
- * purely from the active mode's layout flags plus the per-mode sidebar
- * override:
+ * from the active mode's layout flags. Everything is a dock panel — the
+ * connections list is a plain panel (no sidebar concept, no collapse):
  *
- * - Minimal (default): sidebar collapsed via `data-sidebar-collapsed` on
- *   `.nv-body` and `data-collapsed` on the aside; GUI fix #192 removed the
- *   edge strip — the header collapse icon (and View menu) toggle the state
- *   and persist a per-mode override on click.
- * - Normal/Advanced: sidebar expanded; unknown mode ids fall back to
- *   Minimal; built-in ids win de-duplication over customs.
- * - Custom modes reuse the same structure and may hide the sidebar.
+ * - Every built-in mode renders the connections panel docked and visible;
+ *   unknown mode ids fall back to Minimal; built-in ids win de-duplication
+ *   over customs.
+ * - Custom modes reuse the same structure; `layout.sidebar: false` floats
+ *   the connections panel instead of docking it.
  * - Overlays mount only while their open flag is true; loadError renders a
  *   banner; the workspace click contract clears selection only on the
  *   workspace element itself.
@@ -33,7 +31,6 @@ import AppShell, { dbOfNode } from "./AppShell";
 import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS, type UiSettings } from "../state/settings";
 import { en as t } from "../i18n/en";
-import { BUILTIN_MODES } from "../theme/modes";
 import { defaultLayout, serializeLayout } from "../dock/layout";
 import type { ConnectionSummary, UiMode } from "../api";
 import {
@@ -198,69 +195,58 @@ describe("AppShell chrome", () => {
   });
 });
 
-describe("AppShell sidebar collapse", () => {
-  it("Minimal (default) renders the collapsed sidebar with NO edge strip (GUI fix #192)", () => {
+describe("AppShell connections panel (plain dock panel, no sidebar concept)", () => {
+  /** The connections panel as a DOCKED panel (floating panels carry the
+   *  nv-float-window class; the legacy #nv-connection-list id is shared). */
+  function dockedConnections(container: HTMLElement): Element | null {
+    const el = container.querySelector("#nv-connection-list");
+    return el !== null && !el.classList.contains("nv-float-window") ? el : null;
+  }
+
+  it("Minimal (default) renders the connections panel visible, with no collapse button", () => {
     const view = render(<AppShell />);
-    const body = view.container.querySelector(".nv-body")!;
-    expect(body.getAttribute("data-sidebar-collapsed")).toBe("");
-    const aside = view.container.querySelector("#nv-connection-list")!;
-    expect(aside.getAttribute("data-collapsed")).toBe("");
-    // The floating strip is gone; expansion lives in the header icon + View menu.
-    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
-    const header = aside.querySelector(".nv-panel-collapse");
-    expect(header).not.toBeNull();
-    expect(header!.getAttribute("title")).toBe(t.sidebar.expand);
+    const panel = dockedConnections(view.container);
+    expect(panel).not.toBeNull();
+    expect(panel!.hasAttribute("data-collapsed")).toBe(false);
+    expect(panel!.querySelector(".nv-panel-collapse")).toBeNull();
+    expect(view.container.querySelector(".nv-panel-collapse")).toBeNull();
   });
 
-  it.each(["normal", "advanced"])("the %s mode renders an expanded sidebar", (modeId) => {
+  it.each(["normal", "advanced"])("the %s mode renders the connections panel visible", (modeId) => {
     resetStore({ settings: withMode(modeId) });
     const view = render(<AppShell />);
-    const body = view.container.querySelector(".nv-body")!;
-    expect(body.hasAttribute("data-sidebar-collapsed")).toBe(false);
-    const aside = view.container.querySelector("#nv-connection-list")!;
-    expect(aside.hasAttribute("data-collapsed")).toBe(false);
-    // VS-style: the floating edge toggle is GONE while expanded — collapse
-    // lives in the panel header icon instead.
-    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
-    const header = aside.querySelector(".nv-panel-collapse");
-    expect(header).not.toBeNull();
-    expect(header!.getAttribute("title")).toBe(t.sidebar.collapse);
-    expect(header!.getAttribute("aria-label")).toBe(t.sidebar.collapse);
+    const panel = dockedConnections(view.container);
+    expect(panel).not.toBeNull();
+    expect(panel!.hasAttribute("data-collapsed")).toBe(false);
+    expect(panel!.querySelector(".nv-panel-collapse")).toBeNull();
   });
 
-  it("an unknown mode id falls back to Minimal (collapsed)", () => {
+  it("an unknown mode id falls back to Minimal with the panel visible", () => {
     resetStore({ settings: withMode("nope") });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-body")!.getAttribute("data-sidebar-collapsed")).toBe("");
+    expect(dockedConnections(view.container)).not.toBeNull();
   });
 
-  it("a per-mode override beats the mode default", () => {
-    // Normal defaults to expanded; the override collapses it.
-    resetStore({ settings: withMode("normal", { sidebarCollapsed: { normal: true } }) });
-    const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-body")!.getAttribute("data-sidebar-collapsed")).toBe("");
-  });
-
-  it("a custom mode with layout.sidebar false hides the sidebar and the edge toggle", () => {
+  it("a custom mode with layout.sidebar false floats the connections panel", () => {
     resetStore({
       customs: [customMode("cx", { layout: { sidebar: false } })],
       settings: withMode("cx"),
     });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-sidebar")).toBeNull();
-    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
+    expect(dockedConnections(view.container)).toBeNull();
+    expect(view.container.querySelector(".nv-float-window")).not.toBeNull();
     // Chrome is unconditional even in custom modes.
     expect(view.container.querySelector(".nv-statusbar")).not.toBeNull();
     expect(view.container.querySelector(".nv-menubar")).not.toBeNull();
   });
 
-  it("built-in ids win de-duplication — a custom 'advanced' cannot hide the sidebar", () => {
+  it("built-in ids win de-duplication — a custom 'advanced' cannot float the panel", () => {
     resetStore({
       customs: [customMode("advanced", { layout: { sidebar: false } })],
       settings: withMode("advanced"),
     });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-sidebar")).not.toBeNull();
+    expect(dockedConnections(view.container)).not.toBeNull();
   });
 
   // Audit #155: the dock-rebuild effect keys on the MODE ID only. Custom
@@ -272,16 +258,16 @@ describe("AppShell sidebar collapse", () => {
       settings: withMode("cx"),
     });
     const view = render(<AppShell />);
-    expect(view.container.querySelector(".nv-sidebar")).toBeNull();
+    expect(dockedConnections(view.container)).toBeNull(); // floating
     act(() => {
-      // Same id, new payload (advanced defaults show the sidebar).
+      // Same id, new payload (advanced defaults dock the panel).
       store.set({ customs: [customMode("cx", { layout: {} })] });
     });
-    expect(view.container.querySelector(".nv-sidebar")).toBeNull(); // no rebuild
+    expect(dockedConnections(view.container)).toBeNull(); // still floating — no rebuild
     act(() => {
       store.set({ settings: withMode("normal") });
     });
-    expect(view.container.querySelector(".nv-sidebar")).not.toBeNull(); // id switch rebuilds
+    expect(dockedConnections(view.container)).not.toBeNull(); // id switch rebuilds
   });
 });
 
@@ -346,79 +332,15 @@ describe("AppShell Stage F: session restore beats mode default", () => {
   });
 });
 
-describe("AppShell sidebar collapse toggles", () => {
-  it("the header expand icon in Minimal writes a per-mode override, persists it and flips the UI", async () => {
+describe("AppShell connections panel — no collapse affordance anywhere", () => {
+  it.each(["minimal", "normal", "advanced"])("the %s mode has no collapse button", (modeId) => {
+    resetStore({ settings: withMode(modeId) });
     const view = render(<AppShell />);
-    await act(async () => {
-      fireEvent.click(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!);
-    });
-
-    // Store: override written for the ACTIVE mode only; mode default untouched.
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ minimal: false });
+    expect(view.container.querySelector(".nv-panel-collapse")).toBeNull();
+    expect(view.container.querySelector("#nv-connection-list")).not.toBeNull();
     expect(
-      BUILTIN_MODES.find((m) => m.id === "minimal")!.layout.sidebarCollapsed,
-    ).toBe(true);
-    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
-      key: "ui.settings",
-      value: expect.objectContaining({ mode: "minimal", sidebarCollapsed: { minimal: false } }),
-    });
-
-    // DOM flipped: expanded — and the header icon now offers collapse again.
-    expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
-      false,
-    );
-    expect(view.container.querySelector("#nv-connection-list")!.hasAttribute("data-collapsed")).toBe(
-      false,
-    );
-    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
-    const header = view.container.querySelector("#nv-connection-list .nv-panel-collapse");
-    expect(header!.getAttribute("title")).toBe(t.sidebar.collapse);
-  });
-
-  it("the header collapse icon collapses back (no strip returns — GUI fix #192)", async () => {
-    resetStore({ settings: withMode("normal") });
-    const view = render(<AppShell />);
-    await act(async () => {
-      fireEvent.click(view.container.querySelector(".nv-panel-collapse")!);
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ normal: true });
-    expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
-      true,
-    );
-    // Collapsed: NO strip — the hidden panel's header icon is the only label.
-    expect(view.container.querySelector(".nv-edge-toggle")).toBeNull();
-    expect(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!.getAttribute("title")).toBe(
-      t.sidebar.expand,
-    );
-  });
-
-  it("clicking in Normal collapses it via the header icon (default is expanded)", async () => {
-    resetStore({ settings: withMode("normal") });
-    const view = render(<AppShell />);
-    await act(async () => {
-      fireEvent.click(view.container.querySelector(".nv-panel-collapse")!);
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ normal: true });
-    expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
-      true,
-    );
-    // The override belongs to the active mode only — no cross-mode leakage.
-    expect(Object.keys(store.getState().settings.sidebarCollapsed)).toEqual(["normal"]);
-  });
-
-  it("expand via the header icon then collapse again round-trips the same key", async () => {
-    const view = render(<AppShell />);
-    await act(async () => {
-      fireEvent.click(view.container.querySelector("#nv-connection-list .nv-panel-collapse")!);
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ minimal: false });
-    await act(async () => {
-      fireEvent.click(view.container.querySelector(".nv-panel-collapse")!);
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ minimal: true });
-    expect(view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed")).toBe(
-      true,
-    );
+      view.container.querySelector(".nv-body")!.hasAttribute("data-sidebar-collapsed"),
+    ).toBe(false);
   });
 });
 

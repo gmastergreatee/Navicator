@@ -17,7 +17,7 @@
  */
 
 import type { AppState } from "../state/store";
-import { selectActiveMode, selectModes, selectSidebarCollapsed } from "../state/store";
+import { selectActiveMode, selectModes } from "../state/store";
 import type { en } from "../i18n/en";
 import { hasActiveEditor } from "../editor/activeEditor";
 import { hasGridDoc } from "../editor/gridStore";
@@ -70,7 +70,6 @@ export interface MenuActions {
   /** Window > Open panel… — panel picker for rebuilding an empty workspace. */
   openPanel: () => void;
   checkUpdates: () => void;
-  toggleSidebar: () => void;
   setMode: (id: string) => void;
   deleteSelected: () => void;
   testSelected: () => void;
@@ -115,7 +114,6 @@ export interface MenuActions {
 export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): MenuSection[] {
   const hasSelection = state.selectedConnectionId !== null;
   const activeMode = selectActiveMode(state);
-  const collapsed = selectSidebarCollapsed(state);
   const modes = selectModes(state);
   // Editor commands light up only while a query tab is mounted (Stage F).
   // The MenuBar subscribes to the registry so this read stays live.
@@ -217,13 +215,6 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
       id: "view",
       label: t.menu.view,
       commands: [
-        {
-          id: "view.sidebar",
-          label: t.menu.connectionList,
-          checked: !collapsed,
-          run: actions.toggleSidebar,
-        },
-        { id: "view.sep1", role: "separator" },
         ...modes.map((m) => ({
           id: `view.mode.${m.id}`,
           label: `${t.menu.switchMode}: ${m.name}`,

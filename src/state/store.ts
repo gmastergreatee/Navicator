@@ -442,28 +442,6 @@ export function closeImport(): void {
   store.set({ importOpen: false, importClosing: false });
 }
 
-// --- Sidebar collapse ---------------------------------------------------------
-
-/** Effective sidebar collapse state: per-mode user override wins over the
- * active mode's default. */
-export function selectSidebarCollapsed(state: AppState): boolean {
-  const mode = selectActiveMode(state);
-  const override = state.settings.sidebarCollapsed[mode.id];
-  return override ?? mode.layout.sidebarCollapsed;
-}
-
-/** Toggle the sidebar collapse state for the active mode and persist it as a
- * per-mode user override (the mode default itself is never mutated). */
-export async function toggleSidebarCollapsed(): Promise<void> {
-  const s = store.getState();
-  const mode = selectActiveMode(s);
-  const effective = selectSidebarCollapsed(s);
-  await persistSettings({
-    ...s.settings,
-    sidebarCollapsed: { ...s.settings.sidebarCollapsed, [mode.id]: !effective },
-  });
-}
-
 export async function setMode(id: string): Promise<void> {
   const settings = { ...store.getState().settings, mode: id, density: findMode(selectModes(store.getState()), id).density };
   await persistSettings(settings);

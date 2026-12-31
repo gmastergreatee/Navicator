@@ -39,7 +39,6 @@ import {
   setMode,
   store,
   testConnection,
-  toggleSidebarCollapsed,
   useApp,
 } from "../state/store";
 import { dockActivate, dockActivateType, dockEnsure, saveArrangementToMode, useDockStore } from "../dock/dockStore";
@@ -161,7 +160,6 @@ export default function MenuBar() {
       openAbout: () => openAbout(),
       openPanel: () => openPanelPicker(),
       checkUpdates: () => void checkForUpdates(),
-      toggleSidebar: () => void toggleSidebarCollapsed(),
       setMode: (id) => void setMode(id),
       // Audit #45: Tools > Delete connection confirms natively (menu items
       // have no room for the inline two-step the sidebar/manager use). The

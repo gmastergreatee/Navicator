@@ -7,13 +7,9 @@
  */
 
 export interface ModeLayout {
-  /** Sidebar (connection list) visible. Every built-in mode shows it —
-   * connecting must never depend on mode — but custom modes may hide it. */
+  /** Dock the connections panel. Every built-in mode shows it — connecting
+   * must never depend on mode — but custom modes may float it instead. */
   sidebar: boolean;
-  /** Default collapsed state of the sidebar (Blender-style edge toggle).
-   * Users override per mode via `settings.sidebarCollapsed`; the override
-   * always wins over this default. */
-  sidebarCollapsed: boolean;
   /** Persistent status bar — visible in EVERY mode (product decision: the
    * bar is thin, informational, and never hides). */
   statusBar: boolean;
@@ -37,12 +33,10 @@ export interface UiModeDef {
   density: Density;
 }
 
-/** Minimal: connection list (collapsed by default) + the always-visible
- * status bar. Everything else yields to the palette; the sidebar appears on
- * demand via the edge toggle. */
+/** Minimal: connection list + the always-visible status bar. Everything else
+ * yields to the palette. */
 const minimalLayout: ModeLayout = {
   sidebar: true,
-  sidebarCollapsed: true,
   statusBar: true,
   inspector: false,
   editorToolbar: false,
@@ -50,12 +44,11 @@ const minimalLayout: ModeLayout = {
   welcomeTips: false,
 };
 
-/** Normal: the Navicat-style default view — connection list on the left,
- * a persistent status bar at the bottom, one calm content area. No
- * inspector, no pinned toolbars, no side panels. */
+/** Normal: the Navicat-style default view — connection list panel, a
+ * persistent status bar at the bottom, one calm content area. No inspector,
+ * no pinned toolbars, no side panels. */
 const normalLayout: ModeLayout = {
   sidebar: true,
-  sidebarCollapsed: false,
   statusBar: true,
   inspector: false,
   editorToolbar: false,
@@ -67,7 +60,6 @@ const normalLayout: ModeLayout = {
  * tier. All panels pinned, plus the welcome cheat sheet. */
 const advancedLayout: ModeLayout = {
   sidebar: true,
-  sidebarCollapsed: false,
   statusBar: true,
   inspector: true,
   editorToolbar: true,

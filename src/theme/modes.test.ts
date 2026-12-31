@@ -41,10 +41,10 @@ describe("built-in modes", () => {
     }
   });
 
-  it("starts Minimal with the sidebar collapsed and the loud modes expanded", () => {
-    expect(BUILTIN_MODES[0].layout.sidebarCollapsed).toBe(true);
-    expect(BUILTIN_MODES[1].layout.sidebarCollapsed).toBe(false);
-    expect(BUILTIN_MODES[2].layout.sidebarCollapsed).toBe(false);
+  it("every built-in mode shows the connections panel (no collapse state)", () => {
+    for (const m of BUILTIN_MODES) {
+      expect(m.layout.sidebar, `mode ${m.id} hides the connections panel`).toBe(true);
+    }
   });
 
   it("keeps layout visibility monotonic: Minimal ⊆ Normal ⊆ Advanced", () => {

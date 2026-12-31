@@ -34,10 +34,6 @@ export interface UiSettings {
   density: Density;
   /** Global animation level (Off / Normal / Extra / Party). */
   motion: MotionPref;
-  /** Per-mode user override for the sidebar collapse state. The effective
-   * state is `override ?? mode.layout.sidebarCollapsed`; keys absent here
-   * fall through to the mode default. */
-  sidebarCollapsed: Record<string, boolean>;
   /** Reveal engine-shipped system objects in the schema tree (mssql: `sys`,
    * `information_schema`, `is_ms_shipped`). Default off — matches the
    * backend `BrowseOptions` default. */
@@ -88,7 +84,6 @@ export const DEFAULT_SETTINGS: UiSettings = {
   fonts: { ...DEFAULT_FONTS },
   density: "compact",
   motion: "normal",
-  sidebarCollapsed: {},
   showSystemObjects: false,
   welcomeEnabled: true,
   wheelScrollTabs: true,
@@ -158,17 +153,6 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
-  // Per-mode sidebar-collapse overrides: keep only boolean values, drop
-  // everything else so a corrupt record degrades to "use mode defaults".
-  const sidebarCollapsed: Record<string, boolean> = {};
-  if (typeof raw.sidebarCollapsed === "object" && raw.sidebarCollapsed !== null) {
-    for (const [modeId, value] of Object.entries(raw.sidebarCollapsed as Record<string, unknown>)) {
-      if (modeId.length > 0 && typeof value === "boolean") {
-        sidebarCollapsed[modeId] = value;
-      }
-    }
-  }
-
   // Per-table identity-editing opt-ins (M4 Stage D): same defensive merge as
   // above — only non-empty keys with boolean values survive, so a corrupt
   // record degrades to "identity read-only" instead of throwing.
@@ -220,7 +204,6 @@ export function mergeSettings(stored: unknown): UiSettings {
       typeof raw.motion === "string" && MOTION_LEVELS.has(raw.motion)
         ? (raw.motion as MotionPref)
         : d.motion,
-    sidebarCollapsed,
     // Only a real boolean wins; anything else falls back to the default
     // (off), so a corrupt stored value degrades safely.
     showSystemObjects:

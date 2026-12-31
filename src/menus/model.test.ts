@@ -73,7 +73,6 @@ function spyActions(): MenuActions {
     openAbout: vi.fn(),
     openPanel: vi.fn(),
     checkUpdates: vi.fn(),
-    toggleSidebar: vi.fn(),
     setMode: vi.fn(),
     deleteSelected: vi.fn(),
     testSelected: vi.fn(),
@@ -421,26 +420,6 @@ describe("View menu", () => {
     expect(find(sections, "view.snippets").checked).toBe(true);
 
     closeAll();
-  });
-
-  it("Connection list checkbox mirrors the effective collapse state (inverted)", () => {
-    // Default: Minimal starts collapsed -> unchecked.
-    let sections = buildMenu(baseState(), actions, en);
-    expect(find(sections, "view.sidebar").checked).toBe(false);
-
-    // User expands it via the per-mode override -> checked.
-    sections = buildMenu(
-      baseState({
-        settings: { ...structuredClone(DEFAULT_SETTINGS), sidebarCollapsed: { minimal: false } },
-      }),
-      actions,
-      en,
-    );
-    expect(find(sections, "view.sidebar").checked).toBe(true);
-
-    // Toggle action is wired.
-    find(sections, "view.sidebar").run!();
-    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
   });
 
   it("lists one item per mode with the active mode checked", () => {

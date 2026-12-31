@@ -8,12 +8,11 @@
  * - Every action delegates to the engine and marks the layout dirty;
  *   initDockLayout itself is clean (dirty=false).
  * - dockBack re-docks a floating panel into the first group found.
- * - toggleSidebarEdge flips the per-mode store override AND the dock slot;
- *   syncEdge is idempotent and a no-op while the panel floats.
+ * - There is no sidebar collapse: the connections panel is resized via its
+ *   split bar like any other panel (no syncEdge/toggleSidebarEdge).
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
 import {
   dockActivate,
   dockActivateType,
@@ -32,9 +31,6 @@ import {
   initDockLayout,
   restoreDockSession,
   saveArrangementToMode,
-  syncEdge,
-  toggleSidebarEdge,
-  EDGE_OPEN_SIZE,
 } from "./dockStore";
 import { defaultLayout, PANEL_ID, serializeLayout, type DockLayout } from "./layout";
 import { store } from "../state/store";
@@ -92,8 +88,10 @@ beforeEach(() => {
 
 describe("initDockLayout", () => {
   it("builds the built-in arrangements 1:1 and marks them clean", () => {
+    // Minimal and Normal both start with the connections panel visible —
+    // there is no collapse state any more.
     initDockLayout("minimal", { sidebar: true, inspector: false });
-    expect(sizeOfConnections()).toBe(0);
+    expect(sizeOfConnections()).toBeCloseTo(0.24, 6);
     expect(dockStore.getState().dirty).toBe(false);
 
     initDockLayout("normal", { sidebar: true, inspector: false });
@@ -285,70 +283,6 @@ describe("dock actions", () => {
   });
 });
 
-describe("edge toggle", () => {
-  it("toggleSidebarEdge flips the store override and the dock slot together", () => {
-    // Normal starts expanded; the store override is unset (false).
-    expect(store.getState().settings.sidebarCollapsed).toEqual({});
-    act(() => {
-      toggleSidebarEdge();
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ normal: true });
-    expect(sizeOfConnections()).toBe(0);
-
-    act(() => {
-      toggleSidebarEdge();
-    });
-    expect(store.getState().settings.sidebarCollapsed).toEqual({ normal: false });
-    expect(sizeOfConnections()).toBeCloseTo(EDGE_OPEN_SIZE, 6);
-  });
-
-  it("syncEdge is idempotent when the slot already matches", () => {
-    syncEdge(false); // normal already expanded at 0.24
-    const before = currentLayout();
-    syncEdge(false);
-    expect(currentLayout()).toBe(before); // no rebuild when nothing changes
-  });
-
-  // --- audit #144: custom sizes survive the boot sync -------------------------
-
-  it("syncEdge keeps a custom expanded size instead of snapping to 0.24", () => {
-    dockResize("s:root", 0, 0.36);
-    const before = currentLayout();
-    syncEdge(false); // the AppShell boot sync — must be a no-op when expanded
-    expect(sizeOfConnections()).toBeCloseTo(0.36, 6);
-    expect(currentLayout()).toBe(before); // no rebuild at all
-  });
-
-  it("syncEdge still collapses a custom-expanded slot to 0", () => {
-    dockResize("s:root", 0, 0.36);
-    syncEdge(true);
-    expect(sizeOfConnections()).toBe(0);
-  });
-
-  it("the collapse→expand toggle still restores EDGE_OPEN_SIZE", () => {
-    dockResize("s:root", 0, 0.36);
-    syncEdge(true); // collapse
-    syncEdge(false); // expand — documented toggle target, not the old custom size
-    expect(sizeOfConnections()).toBeCloseTo(EDGE_OPEN_SIZE, 6);
-  });
-
-  it("boot: a persisted custom size survives restore + sync (regression)", () => {
-    dockResize("s:root", 0, 0.3627);
-    flushDockSession(); // what the debounced persist wrote at exit
-    initDockLayout("normal", { sidebar: true, inspector: false }); // fresh boot build
-    expect(restoreDockSession()).toBe(true);
-    syncEdge(false); // AppShell boot sync — used to clobber 0.3627 back to 0.24
-    expect(sizeOfConnections()).toBeCloseTo(0.3627, 6);
-  });
-
-  it("syncEdge is a no-op while the connections panel floats", () => {
-    initDockLayout("cx", { sidebar: false, inspector: false });
-    const before = currentLayout();
-    syncEdge(true);
-    expect(currentLayout()).toBe(before);
-  });
-});
-
 describe("Stage F: arrangements + session restore", () => {
   /** The settings_set invoke calls, as [key, value] pairs. */
   function settingsWrites(): Array<[string, Record<string, unknown>]> {
@@ -380,7 +314,7 @@ describe("Stage F: arrangements + session restore", () => {
       },
     });
     expect(() => initDockLayout("normal", { sidebar: true, inspector: false })).not.toThrow();
-    expect(sizeOfConnections()).toBeCloseTo(EDGE_OPEN_SIZE, 6); // normal default
+    expect(sizeOfConnections()).toBeCloseTo(0.24, 6); // normal default
     expect(dockStore.getState().dirty).toBe(false);
   });
 

@@ -282,10 +282,6 @@ export const en = {
     copyConnectionString: "Copy connection string",
     copied: "Copied",
   },
-  sidebar: {
-    collapse: "Collapse connection list",
-    expand: "Show connection list",
-  },
   dock: {
     float: "Float panel",
     dockBack: "Dock panel back",
@@ -599,7 +595,6 @@ export const en = {
     formatSelection: "Format selection",
     formatDocument: "Format document",
     preferences: "Preferences…",
-    connectionList: "Connection list",
     switchMode: "Switch mode",
     saveArrangement: "Save arrangement to mode",
     reload: "Reload",
