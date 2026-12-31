@@ -847,7 +847,8 @@ impl MssqlSession {
     async fn completion_for_database(&self, db: &str) -> DriverResult<Vec<CompletionItem>> {
         let mut out = Vec::new();
 
-        // Schemas (browse SQL reused verbatim).
+        // Schemas (browse SQL reused verbatim). Owner = the database the
+        // schema belongs to, so `FROM db.` can narrow to its schemas (R1.1).
         for set in self
             .query(&QueryRequest::sql(Self::schemas_sql(db, false)))
             .await?
@@ -857,14 +858,15 @@ impl MssqlSession {
                     out.push(CompletionItem {
                         label: name.to_owned(),
                         kind: "schema".into(),
-                        owner: None,
+                        owner: Some(db.to_owned()),
                         detail: None,
                     });
                 }
             }
         }
 
-        // Objects: tables, views, procedures, functions.
+        // Objects: tables, views, procedures, functions. Owner =
+        // "schema.name" so `FROM db.schema.` resolves objects by path (R1.1).
         for set in self
             .query(&QueryRequest::sql(Self::completion_objects_sql(db)))
             .await?
@@ -872,11 +874,12 @@ impl MssqlSession {
             for row in set.rows {
                 let name = row.first().and_then(|v| v.as_str()).map(str::to_owned);
                 let kind = row.get(1).and_then(|v| v.as_str()).map(str::to_owned);
+                let schema = row.get(2).and_then(|v| v.as_str()).map(str::to_owned);
                 if let (Some(name), Some(kind)) = (name, kind) {
                     out.push(CompletionItem {
+                        owner: schema.map(|s| format!("{s}.{name}")),
                         label: name,
                         kind,
-                        owner: None,
                         detail: None,
                     });
                 }
@@ -928,13 +931,15 @@ impl MssqlSession {
     /// schema, then name). Pinned by
     /// `completion_sql_builders_carry_use_prefix_and_filters`.
     fn completion_objects_sql(db: &str) -> String {
-        // Column order is load-bearing: the parser reads name from column 0
-        // and kind from column 1 (a live test caught SCHEMA_NAME sitting in
-        // column 0, which made every object's label its schema).
+        // Column order is load-bearing: the parser reads name from column 0,
+        // kind from column 1 and owner schema from column 2 (a live test
+        // caught SCHEMA_NAME sitting in column 0, which made every object's
+        // label its schema).
         format!(
             "{} SELECT o.name, \
              CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' \
-                  WHEN 'P' THEN 'procedure' ELSE 'function' END \
+                  WHEN 'P' THEN 'procedure' ELSE 'function' END, \
+             SCHEMA_NAME(o.schema_id) \
              FROM sys.objects o \
              WHERE o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF') \
                AND o.is_ms_shipped = 0 \
@@ -3920,6 +3925,15 @@ mod tests {
         );
         assert!(obj.contains("is_ms_shipped = 0"), "{obj}");
         assert!(obj.contains("ORDER BY CASE o.type"), "{obj}");
+        // R1.1: owner schema in column 2 (name=0, kind=1 — order pinned).
+        // The select list holds exactly two commas (3 columns); the CASE
+        // expression for kind contains no commas itself.
+        let select_list = obj
+            .split_once("SELECT")
+            .map(|(_, rest)| rest.split_once("FROM").map(|(s, _)| s).unwrap_or(""))
+            .unwrap_or("");
+        assert_eq!(select_list.matches(',').count(), 2, "{obj}");
+        assert!(select_list.contains("SCHEMA_NAME(o.schema_id)"), "{obj}");
 
         let col = MssqlSession::completion_columns_sql("we]db");
         assert!(col.starts_with("USE [we]]db]; SELECT"), "{col}");
@@ -5128,6 +5142,12 @@ mod tests {
                     // Columns carry owner + type detail; nothing else does.
                     assert!(i.owner.is_some(), "column without owner: {i:?}");
                     assert!(i.detail.is_some(), "column without type detail: {i:?}");
+                }
+                // R1.1: schemas carry their database as owner; objects carry
+                // "schema.name". Detail stays column-only.
+                "schema" | "table" | "view" | "procedure" | "function" => {
+                    assert!(i.owner.is_some(), "{} without owner: {i:?}", i.kind);
+                    assert!(i.detail.is_none(), "{i:?}");
                 }
                 _ => assert!(i.owner.is_none() && i.detail.is_none(), "{i:?}"),
             }

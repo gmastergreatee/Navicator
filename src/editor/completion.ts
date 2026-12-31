@@ -11,8 +11,12 @@
  * Context-aware narrowing lives in the pure `suggest()`:
  *  - after FROM/JOIN/INTO/UPDATE/APPLY/EXEC… only schema objects;
  *  - after USE only databases;
- *  - after `alias.` / `table.` the columns of that table — aliases are
- *    resolved from FROM/JOIN clauses in the same text (heuristic, v1 scope);
+ *  - `FROM db.` narrows to that database's schemas, `FROM db.schema.` to
+ *    that schema's objects (owners: schemas "database", objects
+ *    "schema.name" — R1.1);
+ *  - `alias.` / `table.` / `schema.table.` resolve columns by owner-path
+ *    suffix (longest path wins; aliases resolved from FROM/JOIN clauses in
+ *    the same text — heuristic, single-table references);
  *  - otherwise everything, filtered by the typed prefix.
  *
  * The Monaco glue (`registerTsqlCompletion`) is called once under SqlEditor's
@@ -98,37 +102,44 @@ function filterPrefix(items: readonly Suggestion[], prefix: string): Suggestion[
   return items.filter((i) => i.label.toLowerCase().startsWith(lower));
 }
 
-/** Columns whose owner's table part equals `lower` (case-insensitive,
- *  bracket-tolerant: stored owners may read `dbo.[Order Items]`). */
-function columnsOfTable(
+/** Columns whose owner path ends with `segs` (case-insensitive,
+ *  bracket-tolerant: stored owners may read `dbo.[Order Items]`). Owner
+ *  shapes: columns `schema.table`, schemas `database` (R1.1). */
+function columnsByOwnerSuffix(
   schemaItems: readonly CompletionItem[],
-  lower: string,
+  segs: readonly string[],
 ): Suggestion[] {
+  const lower = segs.map((s) => normalizeOwner(s).toLowerCase());
   return toSuggestions(
     schemaItems.filter((c) => {
       if (c.kind !== "column") return false;
-      const parts = (c.owner ?? "").split(".");
-      return normalizeOwner(parts[parts.length - 1] ?? "").toLowerCase() === lower;
+      const owner = (c.owner ?? "").toLowerCase().split(".").map((p) => normalizeOwner(p));
+      const tail = owner.slice(-lower.length);
+      return tail.length === lower.length && tail.every((p, i) => p === lower[i]);
     }),
   );
 }
 
-/** Dot-context resolution: `alias.`/`table.` -> that table's columns.
- *  Unknown owners yield nothing (no noise); `FROM sch.` is handled by the
- *  introducer path before this runs. */
-function columnsForOwner(
-  owner: string,
+/** Dot-context resolution: `alias.`/`table.`/`schema.table.` -> columns.
+ *  Longest owner path wins; unknown owners fall back to alias resolution
+ *  from FROM/JOIN clauses, then yield nothing (no noise). */
+function columnsForOwnerPath(
+  segs: readonly string[],
   text: string,
   schemaItems: readonly CompletionItem[],
   prefix: string,
 ): Suggestion[] {
-  const lower = owner.toLowerCase();
-  const direct = columnsOfTable(schemaItems, lower);
-  if (direct.length > 0) return filterPrefix(direct, prefix);
+  if (segs.length >= 2) {
+    const bySchemaTable = columnsByOwnerSuffix(schemaItems, segs.slice(-2));
+    if (bySchemaTable.length > 0) return filterPrefix(bySchemaTable, prefix);
+  }
+  const last = segs[segs.length - 1] ?? "";
+  const byTable = columnsByOwnerSuffix(schemaItems, [last]);
+  if (byTable.length > 0) return filterPrefix(byTable, prefix);
 
-  const resolved = aliasTables(text).get(lower);
+  const resolved = aliasTables(text).get(last.toLowerCase());
   if (resolved !== undefined) {
-    const viaAlias = columnsOfTable(schemaItems, resolved.toLowerCase());
+    const viaAlias = columnsByOwnerSuffix(schemaItems, [resolved]);
     if (viaAlias.length > 0) return filterPrefix(viaAlias, prefix);
   }
   return [];
@@ -147,18 +158,35 @@ export function suggest(
   const prefix = wordPrefix(text);
   const before = text.slice(0, text.length - prefix.length);
 
-  // `alias.` / `table.` immediately before the cursor.
-  const dot = /((?:\[[^\]]*\])|[\w$]+)\.$/.exec(before);
+  // A dotted reference immediately before the cursor — one or more
+  // segments (`tbl.`, `sch.tbl.`, `db.sch.tbl.`).
+  const dot = /((?:\[[^\]]*\]|[\w$]+)(?:\.(?:\[[^\]]*\]|[\w$]+))*)\.$/.exec(before);
   if (dot !== null) {
-    const owner = normalizeOwner(dot[1]);
+    const segs = (dot[1].match(/\[[^\]]*\]|[\w$]+/g) ?? []).map(normalizeOwner);
     const beforeDot = text.slice(0, dot.index);
     const lastWord = /([\w$]+)\s*$/.exec(beforeDot)?.[1]?.toUpperCase() ?? "";
     if (OBJECT_INTRODUCERS.has(lastWord)) {
-      // `FROM sch.` — completing an object name; the backend does not tag
-      // objects with schemas, so narrow by kind only (documented v1 limit).
+      if (segs.length >= 2) {
+        // `FROM sch.tbl.` — objects of that schema (owner "schema.name").
+        const sch = segs[segs.length - 1].toLowerCase();
+        const scoped = schemaItems.filter(
+          (i) =>
+            OBJECT_KINDS.has(i.kind) &&
+            (i.owner ?? "").toLowerCase().split(".")[0] === sch,
+        );
+        if (scoped.length > 0) return filterPrefix(toSuggestions(scoped), prefix);
+        return filterPrefix(toSuggestions(schemaItems.filter((i) => OBJECT_KINDS.has(i.kind))), prefix);
+      }
+      // `FROM db.` — schemas of that database (owner = database name).
+      const db = segs[segs.length - 1].toLowerCase();
+      const schemas = schemaItems.filter(
+        (i) => i.kind === "schema" && (i.owner ?? "").toLowerCase() === db,
+      );
+      if (schemas.length > 0) return filterPrefix(toSuggestions(schemas), prefix);
+      // Unknown db prefix: narrow by kind only (documented v1 limit).
       return filterPrefix(toSuggestions(schemaItems.filter((i) => OBJECT_KINDS.has(i.kind))), prefix);
     }
-    return filterPrefix(columnsForOwner(owner, text, schemaItems, prefix), prefix);
+    return filterPrefix(columnsForOwnerPath(segs, text, schemaItems, prefix), prefix);
   }
 
   // Introducer keywords: narrow to the kinds that make sense there.

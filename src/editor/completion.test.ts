@@ -225,6 +225,71 @@ describe("suggest — dot context", () => {
   });
 });
 
+describe("suggest — R1.1 schema-qualified paths", () => {
+  /** Tagged fixture: schemas owned by a database, objects owned by
+   *  "schema.name" (the shape the backend now emits). */
+  const OWNERS: CompletionItem[] = [
+    { label: "Sales", kind: "database", owner: null, detail: null },
+    { label: "hr", kind: "schema", owner: "Sales", detail: null },
+    { label: "finance", kind: "schema", owner: "Sales", detail: null },
+    { label: "Employees", kind: "table", owner: "hr.Employees", detail: null },
+    { label: "Contracts", kind: "table", owner: "finance.Contracts", detail: null },
+    { label: "Id", kind: "column", owner: "hr.Employees", detail: "int" },
+    { label: "Name", kind: "column", owner: "hr.Employees", detail: "nvarchar" },
+    { label: "Amount", kind: "column", owner: "finance.Contracts", detail: "money" },
+    { label: "Ref", kind: "column", owner: "dbo.Orders", detail: "int" },
+  ];
+
+  it("FROM db. offers that database's schemas", () => {
+    expect(labels(suggest("FROM Sales.", OWNERS))).toEqual(["finance", "hr"]);
+  });
+
+  it("FROM db.schema. offers that schema's objects only", () => {
+    expect(labels(suggest("FROM Sales.hr.", OWNERS))).toEqual(["Employees"]);
+    expect(labels(suggest("FROM Sales.finance.", OWNERS))).toEqual(["Contracts"]);
+  });
+
+  it("path matching is case-insensitive and prefix-filtered", () => {
+    expect(labels(suggest("FROM sales.HR.", OWNERS))).toEqual(["Employees"]);
+    expect(labels(suggest("FROM Sales.hr.Emp", OWNERS))).toEqual(["Employees"]);
+  });
+
+  it("db.schema.table. resolves columns by owner path, not just table name", () => {
+    expect(
+      labels(suggest("SELECT * FROM Sales.hr.Employees WHERE Employees.", OWNERS)),
+    ).toEqual(["Id", "Name"]);
+    expect(labels(suggest("SELECT hr.Employees.", OWNERS))).toEqual(["Id", "Name"]);
+  });
+
+  it("an owner path resolves columns with no FROM clause at all", () => {
+    // `dbo.Orders.` matches the owner directly — no alias needed.
+    expect(labels(suggest("SELECT dbo.Orders.", OWNERS))).toEqual(["Ref"]);
+  });
+
+  it("unknown multi-segment paths yield nothing (no noise)", () => {
+    expect(suggest("SELECT x.y.z.", OWNERS)).toEqual([]);
+    expect(suggest("SELECT nope.nada.", OWNERS)).toEqual([]);
+  });
+
+  it("an unknown db prefix falls back to kind-only narrowing", () => {
+    // Documented v1 limit: `FROM unknown.` cannot scope schemas, so object
+    // kinds are offered instead of nothing.
+    expect(labels(suggest("FROM unknown.", OWNERS))).toEqual([
+      "Contracts",
+      "Employees",
+      "Sales",
+      "finance",
+      "hr",
+    ]);
+  });
+
+  it("bracketed multi-segment references resolve", () => {
+    expect(
+      labels(suggest("SELECT [Sales].[hr].[Employees].", OWNERS)),
+    ).toEqual(["Id", "Name"]);
+  });
+});
+
 describe("suggest — generic context", () => {
   it("merges static and schema suggestions when no introducer precedes", () => {
     const out = suggest("SELECT *, ", SCHEMA);
