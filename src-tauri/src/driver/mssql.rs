@@ -454,9 +454,11 @@ impl Session for MssqlSession {
     ///
     /// Only tiberius' `CommandStream` surfaces Done counts — `QueryStream`
     /// drops them — and the sole raw-SQL CommandStream entry point is
-    /// `sp_executesql` (raw SQL as an RPC name fails with 2812). Nested
-    /// batches do NOT keep `#temp` tables alive across calls (probe 5), so
-    /// any batch mentioning `#` stays on the count-blind `simple_query`
+    /// `sp_executesql` (raw SQL as an RPC name fails with 2812). Bind only
+    /// `@stmt`: an empty `@params` puts sp_executesql in prepare mode, which
+    /// rejects batch-first DDL (CREATE PROC/VIEW/TRIGGER) with 156 (probe 9).
+    /// Nested batches do NOT keep `#temp` tables alive across calls (probe 5),
+    /// so any batch mentioning `#` stays on the count-blind `simple_query`
     /// path: temp-table scripts keep their M0 semantics, everything else
     /// gains SSMS-style "(N rows affected)" counts. `SET NOCOUNT ON`
     /// suppresses the Done tokens server-side, so the count stays 0 exactly
@@ -473,9 +475,12 @@ impl Session for MssqlSession {
         if q.params.is_empty() && !q.sql.contains('#') {
             // Counted path: one sp_executesql pass yields Metadata + Rows +
             // RowsAffected per statement (probe: execute() counts [0,1,1]).
+            // Bind ONLY @stmt: a provided @params — even an empty string —
+            // switches sp_executesql to prepare mode, where batch-first DDL
+            // (CREATE PROC/VIEW/TRIGGER) fails with 156/111 (probe 9). The
+            // stmt-only direct mode counts DML identically (probe 9k).
             let mut cmd = Command::new("sp_executesql");
             cmd.bind_param("@stmt", q.sql.as_str());
-            cmd.bind_param("@params", "");
             let stream = cmd
                 .exec(conn)
                 .await
@@ -4950,9 +4955,32 @@ mod tests {
             .expect("nocount insert");
         assert_eq!(n, 0, "NOCOUNT ON must suppress the count");
 
-        // Teardown (best effort — the table name is unique either way).
+        // Batch-head DDL regression (probe 9): binding an empty `@params`
+        // put sp_executesql in prepare mode, where CREATE PROC/VIEW fails
+        // with 156. The stmt-only path must accept it. No USE prefix — the
+        // editor never adds one, and `USE [db]; CREATE PROC` in a single
+        // batch is error 111 in SSMS too (probe 9m).
+        let proc = format!("navicator_f1_proc_{}", uuid::Uuid::new_v4().as_simple());
+        let (_, n) = session
+            .query_with_rows_affected(&QueryRequest::sql(format!(
+                "CREATE PROC [{proc}] AS SELECT 7 AS seven;"
+            )))
+            .await
+            .expect("create proc via counted path");
+        assert_eq!(n, 0, "DDL reports no DML count");
+        let (sets, _) = session
+            .query_with_rows_affected(&QueryRequest::sql(format!("EXEC [{proc}];")))
+            .await
+            .expect("exec proc");
+        assert_eq!(sets.len(), 1, "EXEC returns one result set");
+        assert_eq!(sets[0].rows.len(), 1, "the proc returns one row");
+
+        // Teardown (best effort — the names are unique either way).
         let _ = session
             .query_with_rows_affected(&q(format!("DROP TABLE [{table}];")))
+            .await;
+        let _ = session
+            .query_with_rows_affected(&QueryRequest::sql(format!("DROP PROC [{proc}];")))
             .await;
     }
 

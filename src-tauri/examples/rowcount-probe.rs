@@ -203,7 +203,7 @@ async fn db_name<C>(client: &mut tiberius::Client<C>) -> String
 where
   C: futures_util::AsyncRead + futures_util::AsyncWrite + Unpin + Send,
 {
-    let mut stream = match client.query("SELECT DB_NAME()", &[]).await {
+    let stream = match client.query("SELECT DB_NAME()", &[]).await {
         Ok(s) => s,
         Err(e) => return format!("err:{e}"),
     };
