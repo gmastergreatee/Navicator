@@ -12,9 +12,9 @@
  * Deliberately NOT registered here: Ctrl+/ (toggle comment) and Ctrl+F (find)
  * keep Monaco's own default bindings; the menu/palette reach the same
  * behaviour through src/editor/editCommands.ts. R1.5 added Ctrl+M / Ctrl+L
- * (plan hotkeys) — verified against monaco 0.58 keybindings: no default
- * binding exists for 2048|43, 2048|42 or 2560|56 (Ctrl+Alt+Z is free too,
- * reserved for R1.6 client statistics).
+ * (plan hotkeys) and R1.6 adds Ctrl+Alt+Z (client statistics) — verified
+ * against monaco 0.58 keybindings: no default binding exists for 2048|43,
+ * 2048|42 or 2560|56 (Ctrl+Alt+Z is free).
  */
 
 import type { editor } from "monaco-editor";
@@ -33,6 +33,7 @@ const KEY_W = 53;
 const KEY_F5 = 63;
 const KEY_L = 42;
 const KEY_M = 43;
+const KEY_Z = 56;
 
 /** Ctrl+Enter — smart run: selection wins, else statement-at-caret. */
 export const KB_SMART_RUN = MOD_CTRL | KEY_ENTER; // 2051
@@ -52,6 +53,9 @@ export const KB_FORMAT_DOCUMENT = MOD_CTRL | MOD_SHIFT | KEY_F; // 3108
 export const KB_INCLUDE_PLAN = MOD_CTRL | KEY_M; // 2091
 /** Ctrl+L — SSMS "Display Estimated Execution Plan": request the plan (R1.5). */
 export const KB_ESTIMATE_PLAN = MOD_CTRL | KEY_L; // 2090
+/** Ctrl+Alt+Z — SSMS "Client Statistics": SET STATISTICS IO/TIME output for
+ *  the script, rendered in the Messages pane (R1.6). */
+export const KB_CLIENT_STATS = MOD_CTRL | MOD_ALT | KEY_Z; // 2616
 
 /** What each shortcut does — wired by EditorWorkspace to registry actions. */
 export interface ShortcutHandlers {
@@ -61,6 +65,7 @@ export interface ShortcutHandlers {
   closeTab(): void;
   formatDocument(): void;
   showPlan(): void;
+  clientStats(): void;
 }
 
 /**
@@ -80,4 +85,5 @@ export function wireShortcuts(
   instance.addCommand(KB_FORMAT_DOCUMENT, () => handlers.formatDocument());
   instance.addCommand(KB_INCLUDE_PLAN, () => handlers.showPlan());
   instance.addCommand(KB_ESTIMATE_PLAN, () => handlers.showPlan());
+  instance.addCommand(KB_CLIENT_STATS, () => handlers.clientStats());
 }

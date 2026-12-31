@@ -504,6 +504,33 @@ export async function executionPlan(
   return invoke<PlanNode[]>("execution_plan", { connectionId, sql, database });
 }
 
+/** R1.6: one parsed SET STATISTICS IO line (Ctrl+Alt+Z "Client Statistics"). */
+export interface TableIo {
+  table: string;
+  scan_count: number;
+  logical_reads: number;
+  physical_reads: number;
+}
+
+/** R1.6: client-statistics output for one script run. `messages` always
+ *  carries the raw captured server lines; `io`/`times` are best-effort
+ *  structured extracts (empty when the wording doesn't match). */
+export interface ClientStats {
+  messages: string[];
+  io: TableIo[];
+  times: string[];
+}
+
+/** R1.6: SET STATISTICS IO/TIME output for an editor script — the backend
+ *  wraps each GO batch in the flag pair and captures the server messages. */
+export async function clientStatistics(
+  connectionId: string,
+  sql: string,
+  database: string | null,
+): Promise<ClientStats> {
+  return invoke<ClientStats>("client_statistics", { connectionId, sql, database });
+}
+
 /** One page of a stored result set (the grid's virtualized window). */
 export async function queryPage(
   resultId: string,

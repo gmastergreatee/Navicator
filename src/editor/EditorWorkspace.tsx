@@ -25,12 +25,13 @@ import CrudGrid from "./CrudGrid";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
+import { useClientStats } from "./clientStatsStore";
 import { requestPlan } from "./planStore";
 import { dockActivate, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { clearActiveEditor, setActiveEditor } from "./activeEditor";
 import { wireShortcuts } from "./shortcuts";
-import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab, showPlan } from "./actions";
+import { closeActiveTab, clientStats, formatDocument, runAll, runQuery, saveActiveTab, showPlan } from "./actions";
 import {
   closeTab,
   flushAll,
@@ -169,6 +170,7 @@ export default function EditorWorkspace({
 }) {
   const ws = useEditorWorkspace();
   useRuns(); // subscribe to run progress/outcomes
+  useClientStats(); // subscribe to R1.6 client stats (hasRunContent gate)
   const app = useApp();
   const dark = currentVariant(app.settings.theme.variant) === "dark";
 
@@ -652,6 +654,7 @@ export default function EditorWorkspace({
               closeTab: closeActiveTab,
               formatDocument: formatDocument,
               showPlan: showPlan,
+              clientStats: clientStats,
             });
           }}
         />

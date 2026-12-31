@@ -24,6 +24,7 @@ import {
   runStateFor,
   useRuns,
 } from "./runs";
+import { clearClientStats, clientStatsFor, useClientStats } from "./clientStatsStore";
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -35,10 +36,18 @@ function dirOf(path: string): string {
   return i < 0 ? "" : path.slice(0, i + 1);
 }
 
-/** True when the pane has anything to show (run in flight or finished). */
+/** True when the pane has anything to show (run in flight or finished,
+ *  R1.6 client statistics, or either pane's error state). */
 export function hasRunContent(connectionId: string): boolean {
   const st = runStateFor(connectionId);
-  return st.running || st.outcomes.length > 0 || st.error !== null;
+  const cs = clientStatsFor(connectionId);
+  return (
+    st.running ||
+    st.outcomes.length > 0 ||
+    st.error !== null ||
+    cs.stats !== null ||
+    cs.error !== null
+  );
 }
 
 export default function ResultsPane({
@@ -50,6 +59,7 @@ export default function ResultsPane({
   heightPx?: number | null;
 }) {
   useRuns(); // subscribe — re-render on every progress/outcome change
+  useClientStats(); // subscribe — R1.6 client statistics land in Messages
   const st = runStateFor(connection.id);
   const tabs = resultTabsFor(st.outcomes);
   const [active, setActive] = useState<string>("messages");
@@ -201,6 +211,11 @@ export default function ResultsPane({
   };
 
   const messages = buildMessages(st.outcomes);
+  // R1.6: Ctrl+Alt+Z output — SSMS prints client statistics in the Messages
+  // pane, so the raw captured lines render here verbatim (plus the backend
+  // error when the request itself failed).
+  const cs = clientStatsFor(connection.id);
+  const statLines = cs.stats?.messages ?? [];
 
   // Audit #77: ARIA tablist keyboard pattern — ArrowLeft/Right activate the
   // neighbour tab and move focus to it (wrap at both ends).
@@ -256,6 +271,7 @@ export default function ResultsPane({
             className="nv-results-clear"
             onClick={() => {
               clearResults(connection.id);
+              clearClientStats(connection.id);
               setTextLines([]);
               setFileNotes([]);
             }}
@@ -294,6 +310,8 @@ export default function ResultsPane({
             {messages.length === 0 &&
             textLines.length === 0 &&
             fileNotes.length === 0 &&
+            statLines.length === 0 &&
+            cs.error === null &&
             !st.running &&
             st.error === null ? (
               <div className="nv-msg-note">{t.editor.noMessages}</div>
@@ -301,6 +319,15 @@ export default function ResultsPane({
             {messages.map((line, i) => (
               <div key={i} className={`nv-msg-line ${line.kind}`}>
                 {line.text}
+              </div>
+            ))}
+            {/* R1.6: client statistics lines (Ctrl+Alt+Z). */}
+            {cs.error !== null && (
+              <div className="nv-msg-line error">{cs.error}</div>
+            )}
+            {statLines.map((line, i) => (
+              <div key={`cs-${i}`} className="nv-msg-line info">
+                {line}
               </div>
             ))}
             {/* R1.4: text-mode rows and file-mode export notes. */}

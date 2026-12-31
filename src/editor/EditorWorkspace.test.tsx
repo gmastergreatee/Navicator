@@ -76,6 +76,7 @@ vi.mock("../theme/engine", () => ({
 import EditorWorkspace from "./EditorWorkspace";
 import { getActiveEditor, resetActiveEditor, setActiveEditor } from "./activeEditor";
 import {
+  KB_CLIENT_STATS,
   KB_CLOSE_TAB,
   KB_ESTIMATE_PLAN,
   KB_FORMAT_DOCUMENT,
@@ -86,13 +87,14 @@ import {
   KB_SMART_RUN_F5,
 } from "./shortcuts";
 import { resetRuns } from "./runs";
+import { resetClientStats } from "./clientStatsStore";
 import { isEditorTab, openGridTab, resetWorkspace, selectTab, workspace } from "./workspace";
 import * as wsMod from "./workspace";
 import { resetGridStore } from "./gridStore";
 import { store } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { ConnectionSummary, EditorTab, GridOpenResult, ResultPage, RunOutcome } from "../api";
+import type { ClientStats, ConnectionSummary, EditorTab, GridOpenResult, ResultPage, RunOutcome } from "../api";
 
 const CONNECTION: ConnectionSummary = {
   id: "conn1",
@@ -226,6 +228,7 @@ let runGate: Promise<RunOutcome> | null = null;
 let runResponse: RunOutcome | null = null;
 let runError: Error | null = null;
 let pageResponse: ResultPage | null = null;
+let statsResponse: ClientStats | null = null;
 // Grid-document stub (M4 Stage C): table_open serves CrudGrid's first fetch.
 let gridOpenResponse: GridOpenResult | null = null;
 let handlers: Array<(ev: { payload: Record<string, unknown> }) => void> = [];
@@ -298,6 +301,14 @@ function installInvoke(): void {
           limit: args.limit,
           total_rows: 0,
         };
+      case "client_statistics":
+        return (
+          statsResponse ?? {
+            messages: ["Table 't'. Scan count 1, logical reads 3, physical reads 0."],
+            io: [],
+            times: [],
+          }
+        );
       case "table_open":
         return gridOpenResponse ?? {
           meta: { columns: [], key_columns: [], read_only_reason: null },
@@ -358,6 +369,7 @@ beforeEach(() => {
   runGate = null;
   runResponse = null;
   runError = null;
+  statsResponse = null;
   pageResponse = null;
   gridOpenResponse = null;
   handlers = [];
@@ -375,6 +387,7 @@ beforeEach(() => {
   installInvoke();
   resetWorkspace();
   resetRuns();
+  resetClientStats();
   resetGridStore();
   resetActiveEditor();
   resetStore();
@@ -1359,11 +1372,11 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     expect(reg!.connectionId).toBe("conn1");
   });
 
-  it("binds exactly the eight editor-scoped shortcuts with verified numerics", async () => {
+  it("binds exactly the nine editor-scoped shortcuts with verified numerics", async () => {
     await mountedWith();
     const fake = mockCreate.mock.results[0].value as FakeEditor;
-    expect(fake.addCommand).toHaveBeenCalledTimes(8);
-    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090]);
+    expect(fake.addCommand).toHaveBeenCalledTimes(9);
+    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090, 2616]);
     // The KB constants themselves are pinned against monaco 0.58 key codes.
     // R1.5: Ctrl+M (2091) and Ctrl+L (2090) are free of Monaco defaults.
     expect([
@@ -1375,7 +1388,22 @@ describe("active-editor registry hub (M3 Stage F)", () => {
       KB_FORMAT_DOCUMENT,
       KB_INCLUDE_PLAN,
       KB_ESTIMATE_PLAN,
-    ]).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090]);
+      KB_CLIENT_STATS,
+    ]).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090, 2616]);
+  });
+
+  it("client statistics alone open the results pane (stats subscription, R1.6)", async () => {
+    const view = await mountedWith();
+    act(() => {
+      addCommandCalls[8].handler(); // KB_CLIENT_STATS (2616)
+    });
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("client_statistics", expect.anything()));
+    await flush();
+    // Regression: EditorWorkspace must subscribe to the stats store — the
+    // hasRunContent gate (runs+plans+stats) only re-renders a subscriber, and
+    // without the subscription the pane stays hidden after a stats-only run.
+    expect(view.container.querySelector(".nv-results-pane")).not.toBeNull();
+    expect(view.container.textContent).toContain("Scan count");
   });
 
   it("Ctrl+Enter with a caret runs statement-at-caret (statementLine sent)", async () => {

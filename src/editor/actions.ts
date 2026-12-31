@@ -26,6 +26,7 @@ import {
 } from "./editCommands";
 import { formatInstance } from "./formatScope";
 import { saveDoc } from "./gridStore";
+import { requestClientStats } from "./clientStatsStore";
 import { requestPlan } from "./planStore";
 import { runScript } from "./runs";
 import { closeTab, isEditorTab, isGridTab, saveNow, workspace } from "./workspace";
@@ -184,6 +185,20 @@ export function showPlan(): void {
   void requestPlan(tab.connectionId, tab.sqlText, database);
   dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
   dockActivate(PANEL_ID.planViewer);
+}
+
+/**
+ * R1.6: Ctrl+Alt+Z "Client Statistics" — the same registry action SSMS
+ * exposes under Query. Runs the script under SET STATISTICS IO/TIME and
+ * appends the server's counter lines to the Messages pane (no new panel,
+ * exactly where SSMS prints them). Grid tabs have no SQL: no-op, like every
+ * other registry-gated action.
+ */
+export function clientStats(): void {
+  const tab = resolveActiveTab();
+  if (tab === null || !isEditorTab(tab)) return;
+  const database = databaseFor(tab.connectionId);
+  void requestClientStats(tab.connectionId, tab.sqlText, database);
 }
 
 // --- edit operations (menu + palette; Monaco's own Ctrl+/ and Ctrl+F cover
