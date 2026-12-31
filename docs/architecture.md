@@ -150,10 +150,9 @@ commands themselves stay request/response.
 App data dir (Tauri core `app.path().app_data_dir()`, no plugin needed),
 e.g. `%APPDATA%/dev.navicator.app/`:
 
-- `navicator.db` (SQLite, `rusqlite` bundled — `tauri-plugin-sql` deferred,
-  see docs/internet-retry-log.md): `connections`, `history`, `snippets`,
-  `ui_settings`, `ui_modes`. `history`/`snippets` tables are created at
-  first run so later milestones need no migration.
+- `navicator.db` (SQLite, `rusqlite` bundled): `connections`, `history`,
+  `snippets`, `ui_settings`, `ui_modes`. `history`/`snippets` tables are
+  created at first run so later milestones need no migration.
 - Passwords: OS keyring (`KeyringSecretStore`, service `navicator`, account
   = connection id) keyed by `navicator:<connection-id>`, probed with a real
   round-trip at startup. `FallbackSecretStore` keeps the keyring first and
@@ -192,9 +191,8 @@ ui_modes(id TEXT PK, name TEXT, mode_json TEXT, version INT,
 - No telemetry, no network calls except to the databases themselves.
 - **Platform targets: Windows and Linux (v1), macOS (v1.x).** Nothing
   platform-specific in core logic. Driver feature matrix differs per OS —
-  see [roadmap/m0-driver-spike.md](roadmap/m0-driver-spike.md) §Platform
-  matrix (integrated auth needs `sspi-rs`/GSSAPI on Linux; TLS library choice
-  per platform). Keyring works on both out of the box.
+  integrated auth needs `sspi-rs`/GSSAPI on Linux; TLS library choice per
+  platform. Keyring works on both out of the box.
 
 ## Testing strategy
 

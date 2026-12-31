@@ -215,9 +215,8 @@ Light/dark and all custom themes are just different token values:
   center merges both into one tabbed composite panel (VS-style), and an edge
   drop performs a directional split instead. Composite panels register a
   temporary custom type in the dropdown collection, removed when its last
-  reference closes. Only the menu bar and status bar are fixed chrome — see
-  [roadmap/m5-panel-docking.md](roadmap/m5-panel-docking.md). Panels stay
-  collapsible and resizable throughout.
+  reference closes. Only the menu bar and status bar are fixed chrome.
+  Panels stay collapsible and resizable throughout.
 - **Tab bar**: compact, overflow scrolls; pinned tabs supported; each tab has
   an unsaved-dot and an optional per-tab theme dot. Tab headers are SQUARE with
   a polished Navicat-style look (user directive, 2026-12-20) — no rounded
