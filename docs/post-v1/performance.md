@@ -1,7 +1,8 @@
 # Post-v1 Performance Pass — "super-speed" optimization
 
-Status: 📌 noted 2026-12-20 — starts AFTER v1.0 ships (M9 done). Not a
-milestone: a dedicated optimization pass that touches every existing feature.
+Status: ✅ completed 2026-12-31 — all parts landed, GUI test green, see the
+implementation record below. Not a milestone: a dedicated optimization pass
+that touched every existing feature.
 
 ## Directive (user, 2026-12-20)
 
@@ -75,3 +76,27 @@ GUI level:
 - Line jumps animate when motion ≠ Off and never feel instant then.
 - Editor scrolling is smooth while typing/diagnostics run.
 - All existing perf targets still hold; nothing regresses.
+
+## Implementation record (2026-12-31)
+
+| Part | What landed | Commit |
+|---|---|---|
+| 1 | Frame scheduler + lerped scroll animator utilities (motion-gated) | 0c0dff9 |
+| 2 | Grid scroll handlers coalesced into one rAF window update (latest wins) | fadc150 |
+| 3 | Lerped grid jumps (PageUp/Down, Ctrl+Home, go-to-row) | ca95dab |
+| 4 | Memoized grid rows (`ResultRow`/`CrudRow`) + vitest render benches | 39812dc |
+| 5 | Monaco per-scroll-tick view-state writes coalesced per frame | c85306e |
+| 6 | Lookup-table hex encoding for BLOB cells + criterion bench | 7b467b9 |
+| 7 | 100k-row GUI scroll test, real CDP input (`scripts/perf-100k.mjs`) | 2698a3f |
+| 8 | This close-out + CHANGELOG Unreleased section | (this commit) |
+
+Rust-side audit verdicts (part 6): session pooling reuse confirmed
+(`driver/mod.rs` SessionPool + liveness probe), CSV export already streams
+(`write_csv<W: Write>` + BufWriter), result paging slices an in-memory store
+(`editor/store.rs`, no re-queries), TDS chunk size is internal to tiberius
+(no knob to turn). The one real fix was the per-byte `format!` allocation in
+binary-cell hex encoding.
+
+Part 7 evidence: 100,000-row result rendered and scrolled with real CDP wheel
+input — frame p50/p95 7ms, max 8ms, zero long tasks; query completed in 208ms
+server-side; screenshot `docs/screenshots/perf-100k-grid.png` inspected clean.

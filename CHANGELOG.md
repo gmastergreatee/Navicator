@@ -3,6 +3,51 @@
 All notable changes to Navicator are documented here. The project adheres to
 semantic versioning.
 
+## [Unreleased]
+
+Post-v1 hardening: the SSMS migration exercise (F1–F5 parity fixes) and the
+super-speed performance pass (`docs/post-v1/performance.md`).
+
+### Fixed
+
+- **DML row counts (F1)** — SSMS-style "(N rows affected)" totals for DML
+  batches via a counted `sp_executesql` path; only `@stmt` is bound so
+  batch-first DDL (CREATE PROC/VIEW/TRIGGER) keeps working, and batches
+  mentioning `#temp` tables stay on the count-blind path (nested batches do
+  not keep temp tables alive across calls).
+- **Split panes** — results-pane split drag direction was inverted; the
+  results pane is clamped to the workspace height and the splitter handle
+  stays grabbable while the pane is maximized; splitter grab targets widened
+  (4px→7px bars, 5px→8px handles).
+- **Workspace** — the registry/favorites follow editor focus (F2/F3); the
+  leftover "sidebar" concept is gone (connections list is a plain dock
+  panel) and welcome hints say "Connections panel".
+
+### Performance
+
+- **Scroll & motion** — new frame scheduler and lerped scroll animator
+  utilities (motion-gated); grid scroll handlers coalesced into one rAF
+  window update (latest wins); grid jumps (PageUp/PageDown/Ctrl+Home,
+  go-to-row) animate smoothly instead of snapping.
+- **Rendering** — grid rows memoized (`ResultRow`/`CrudRow`) with stable
+  handler bundles; render counters exposed for tests and benches.
+- **Editor** — Monaco per-scroll-tick view-state writes coalesced into one
+  frame (per-panel overlay restore stays synchronous and exact).
+- **Rust** — binary-cell hex encoding uses a static lookup table instead of
+  a per-byte `format!` allocation (dominates large BLOB columns); criterion
+  microbench added (`cargo bench`).
+
+### Tests & tooling
+
+- 100k-row GUI scroll test with real CDP input (frame-budget assertions,
+  screenshot evidence) — `scripts/perf-100k.mjs`.
+- Vitest render benches for the grid (`src/editor/grid-render.bench.tsx`).
+
+### Docs
+
+- Post-v1 performance pass and SSMS migration exercise write-ups with
+  verification evidence; squarish-style visual audit screenshots.
+
 ## [1.1.0] — 2026-12-28
 
 Maintenance release: ~150 GUI/audit fixes from four audit rounds (#100–#191),
