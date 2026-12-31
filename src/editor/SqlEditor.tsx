@@ -212,7 +212,6 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
           });
           monaco.editor.setModelMarkers(model, "navicator-analysis", marks);
         };
-        let analysisTimer: ReturnType<typeof setTimeout> | undefined;
         const scheduleAnalysis = () => {
           if (analysisTimer !== undefined) clearTimeout(analysisTimer);
           analysisTimer = setTimeout(runAnalysis, 200);
