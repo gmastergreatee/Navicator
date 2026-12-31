@@ -813,8 +813,10 @@ html[data-motion="off"] *::after {
   min-height: 0;
 }
 
+/* 7px (was 4px): a real grab target — the user should not need FPS-shooter
+   aim to catch the splitter (user directive, 2026-12-31). */
 .nv-split-bar {
-  flex: 0 0 4px;
+  flex: 0 0 7px;
   cursor: col-resize;
   background: transparent;
 }
@@ -1320,7 +1322,8 @@ html[data-motion="off"] *::after {
    Drag (or arrow keys) resizes the pane; double-click resets to default. */
 .nv-split-handle {
   flex: 0 0 auto;
-  height: 5px;
+  /* 8px (was 5px): wide enough to catch without pixel-perfect aim. */
+  height: 8px;
   cursor: row-resize;
   background: transparent;
 }
