@@ -8,6 +8,8 @@ Start here. Everything is split into small, focused files.
   query-optimization tooling (exhaustive list, one GitHub issue per item)
 - [Post-v1 performance pass](post-v1/performance.md) — completed 2026-12-31;
   directive, scope, test contract and implementation record
+- [Roadmap batch 01 analysis](post-v1/batch-01-analysis.md) — best-practices
+  analysis for R1.1–R1.4 + R2.1 (the first five roadmap items)
 - [SSMS migration exercise](post-v1/ssms-migration.md) — parity findings
   (rows-affected, registry focus, split drag, resize clamp) and fixes
 - [Feature inventory](features/navicat-feature-inventory.md) — every known
