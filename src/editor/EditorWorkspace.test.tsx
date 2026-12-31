@@ -23,6 +23,7 @@
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import type { editor } from "monaco-editor";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -71,7 +72,7 @@ vi.mock("../theme/engine", () => ({
 }));
 
 import EditorWorkspace from "./EditorWorkspace";
-import { getActiveEditor, resetActiveEditor } from "./activeEditor";
+import { getActiveEditor, resetActiveEditor, setActiveEditor } from "./activeEditor";
 import {
   KB_CLOSE_TAB,
   KB_FORMAT_DOCUMENT,
@@ -144,6 +145,7 @@ interface FakeEditor {
   setScrollTop(top: number): void;
   onDidChangeCursorPosition(fn: (e: unknown) => void): { dispose(): void };
   onDidChangeCursorSelection(fn: (e: unknown) => void): { dispose(): void };
+  onDidFocusEditorWidget(fn: () => void): { dispose(): void };
   onDidScrollChange(fn: (e: unknown) => void): { dispose(): void };
   addCommand(kb: number, handler: () => void): string | null;
   getModel(): FakeTextModel | null;
@@ -158,6 +160,7 @@ let fakeValue = "";
 let contentListener: (() => void) | null = null;
 let cursorListener: ((e: unknown) => void) | null = null;
 let selectionListener: ((e: unknown) => void) | null = null;
+let focusListener: (() => void) | null = null;
 let scrollListener: ((e: unknown) => void) | null = null;
 // Stage F fake surface (reset per test in beforeEach).
 let addCommandCalls: Array<{ kb: number; handler: () => void }> = [];
@@ -184,6 +187,10 @@ function makeFake(): FakeEditor {
     }),
     onDidChangeCursorSelection: vi.fn((fn: (e: unknown) => void) => {
       selectionListener = fn;
+      return { dispose: () => undefined };
+    }),
+    onDidFocusEditorWidget: vi.fn((fn: () => void) => {
+      focusListener = fn;
       return { dispose: () => undefined };
     }),
     onDidScrollChange: vi.fn((fn: (e: unknown) => void) => {
@@ -334,6 +341,7 @@ beforeEach(() => {
   contentListener = null;
   cursorListener = null;
   selectionListener = null;
+  focusListener = null;
   scrollListener = null;
   addCommandCalls = [];
   fakeModel = null;
@@ -1274,6 +1282,20 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     expect(reg!.instance).toBe(mockCreate.mock.results[0].value);
     expect(reg!.connectionId).toBe("conn1");
     expect(reg!.tabId).toBe(workspace.getState().activeByConnection["conn1"]);
+  });
+
+  it("editor focus re-registers the instance (mirrors own view states)", async () => {
+    await mountedWith();
+    const fake = mockCreate.mock.results[0].value as FakeEditor;
+    expect(fake.onDidFocusEditorWidget).toHaveBeenCalledTimes(1);
+    // Simulate the mirror bug: another panel's editor registered itself last.
+    setActiveEditor({} as editor.IStandaloneCodeEditor, "other", "other-tab");
+    act(() => {
+      focusListener?.();
+    });
+    const reg = getActiveEditor();
+    expect(reg!.instance).toBe(fake);
+    expect(reg!.connectionId).toBe("conn1");
   });
 
   it("binds exactly the six editor-scoped shortcuts with verified numerics", async () => {

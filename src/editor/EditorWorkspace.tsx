@@ -583,6 +583,14 @@ export default function EditorWorkspace({
             // bind the five editor-scoped commands (once per instance).
             registeredRef.current = instance;
             setActiveEditor(instance, connection.id, active.id);
+            // Registry follows FOCUS (SSMS-migration exercise F2/F3): dock
+            // mirrors each own an independent view state, and every
+            // registry-gated action (smart run reads the caret, save, close,
+            // format, copy) must target the editor the user is typing in —
+            // not whichever mirror happened to mount last.
+            instance.onDidFocusEditorWidget(() => {
+              setActiveEditor(instance, connection.id, active.id);
+            });
             wireShortcuts(instance, {
               smartRun: runQuery,
               runAll: runAll,
