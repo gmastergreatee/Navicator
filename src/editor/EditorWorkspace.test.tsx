@@ -924,6 +924,27 @@ describe("view state persistence", () => {
     expect((mockCreate.mock.results[0].value as FakeEditor).setScrollTop).toHaveBeenCalledWith(300);
   });
 
+  // Perf pass §3/§5: scroll ticks must not patch the shared tab record once
+  // per event — Monaco fires several scroll events per smooth-scroll frame.
+  it("coalesces scroll view-state writes into one frame (perf pass §5)", async () => {
+    tabRows = [row({ id: "a", sql_text: "SELECT 1", scroll_top: null })];
+    await mount("p1");
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    const spy = vi.spyOn(workspace, "patchTab");
+    act(() => {
+      scrollListener?.({ scrollTop: 111 });
+      scrollListener?.({ scrollTop: 222 });
+      scrollListener?.({ scrollTop: 0 }); // adversarial: 0 is a real position
+    });
+    // Nothing patches synchronously: all ticks collapsed into one pending frame.
+    expect(spy).not.toHaveBeenCalled();
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    const scrollPatches = spy.mock.calls.filter(([, patch]) => patch.scrollTop !== undefined);
+    expect(scrollPatches).toHaveLength(1);
+    expect(scrollPatches[0][1]).toEqual({ scrollTop: 0 }); // latest-wins
+    spy.mockRestore();
+  });
+
   it("restores each workspace tab's own view when switching tabs inside one panel", async () => {
     // Adversarial: a panel-scoped-only overlay would leak tab b's scroll onto
     // tab a. The overlay key must be (panel, tab), so tab a gets its own

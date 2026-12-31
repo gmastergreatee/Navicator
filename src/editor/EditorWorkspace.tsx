@@ -55,6 +55,7 @@ import ContextMenu from "../components/ContextMenu";
 import { Icon, kindIcon, type IconName } from "../components/icons";
 import SplitHandle from "../components/SplitHandle";
 import { clampSplitHeight, loadResultsH, saveResultsH, workspaceMaxSplitH } from "../util/split";
+import { createFrameScheduler } from "../util/perf";
 
 /** Per-kind tab glyph: grid tabs carry the table/view icon of their node (the
  * first id segment is the literal kind); editor tabs get a code glyph. */
@@ -124,10 +125,22 @@ function wireView(
     setViewState(id, view);
     remember(view);
   });
+  // Perf pass §3/§5: Monaco fires onDidScrollChange per scroll tick — several
+  // per frame with smooth wheel/touchpad scrolling. Each tick used to patch the
+  // shared tab record, re-rendering every tab-state subscriber inside the
+  // scroll frame (editor-scroll jank). Coalesce the persisted write into ONE
+  // frame, latest-wins; the per-panel overlay stays synchronous (O(1) map
+  // write) so an immediate tab switch still restores the exact scroll.
+  const scrollFrames = createFrameScheduler();
+  let pendingScrollTop: number | null = null;
   instance.onDidScrollChange((e) => {
-    const view = { scrollTop: e.scrollTop };
-    setViewState(id, view);
-    remember(view);
+    remember({ scrollTop: e.scrollTop });
+    pendingScrollTop = e.scrollTop;
+    scrollFrames.schedule(() => {
+      const top = pendingScrollTop;
+      pendingScrollTop = null;
+      if (top !== null) setViewState(id, { scrollTop: top });
+    });
   });
 }
 
