@@ -10,6 +10,9 @@
 
 import type { editor } from "monaco-editor";
 import { store } from "../state/store";
+import { dockActivate, dockEnsure } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
+import { en as t } from "../i18n/en";
 import { getActiveEditor } from "./activeEditor";
 import {
   copySelection,
@@ -23,8 +26,9 @@ import {
 } from "./editCommands";
 import { formatInstance } from "./formatScope";
 import { saveDoc } from "./gridStore";
+import { requestPlan } from "./planStore";
 import { runScript } from "./runs";
-import { closeTab, isGridTab, saveNow, workspace } from "./workspace";
+import { closeTab, isEditorTab, isGridTab, saveNow, workspace } from "./workspace";
 import type { EditorTabState } from "./workspace";
 
 /** Database context for a connection (null = server default). */
@@ -164,6 +168,22 @@ export function formatDocument(): void {
   withInstance((instance) => {
     formatInstance(instance, "document");
   });
+}
+
+/**
+ * R1.5: the plan hotkeys (Ctrl+M "Include Actual Execution Plan", Ctrl+L
+ * "Display Estimated Execution Plan") both call this — the same registry
+ * action the toolbar button runs. v1 shows the estimated plan for both;
+ * actual capture lands with R2.2. Grid tabs have no SQL to plan: no-op,
+ * exactly like every other registry-gated action.
+ */
+export function showPlan(): void {
+  const tab = resolveActiveTab();
+  if (tab === null || !isEditorTab(tab)) return;
+  const database = databaseFor(tab.connectionId);
+  void requestPlan(tab.connectionId, tab.sqlText, database);
+  dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
+  dockActivate(PANEL_ID.planViewer);
 }
 
 // --- edit operations (menu + palette; Monaco's own Ctrl+/ and Ctrl+F cover

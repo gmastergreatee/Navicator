@@ -30,7 +30,7 @@ import { dockActivate, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { clearActiveEditor, setActiveEditor } from "./activeEditor";
 import { wireShortcuts } from "./shortcuts";
-import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab } from "./actions";
+import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab, showPlan } from "./actions";
 import {
   closeTab,
   flushAll,
@@ -651,6 +651,7 @@ export default function EditorWorkspace({
               save: saveActiveTab,
               closeTab: closeActiveTab,
               formatDocument: formatDocument,
+              showPlan: showPlan,
             });
           }}
         />

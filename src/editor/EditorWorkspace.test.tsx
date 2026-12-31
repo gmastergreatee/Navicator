@@ -77,7 +77,9 @@ import EditorWorkspace from "./EditorWorkspace";
 import { getActiveEditor, resetActiveEditor, setActiveEditor } from "./activeEditor";
 import {
   KB_CLOSE_TAB,
+  KB_ESTIMATE_PLAN,
   KB_FORMAT_DOCUMENT,
+  KB_INCLUDE_PLAN,
   KB_RUN_ALL,
   KB_SAVE,
   KB_SMART_RUN,
@@ -1357,12 +1359,13 @@ describe("active-editor registry hub (M3 Stage F)", () => {
     expect(reg!.connectionId).toBe("conn1");
   });
 
-  it("binds exactly the six editor-scoped shortcuts with verified numerics", async () => {
+  it("binds exactly the eight editor-scoped shortcuts with verified numerics", async () => {
     await mountedWith();
     const fake = mockCreate.mock.results[0].value as FakeEditor;
-    expect(fake.addCommand).toHaveBeenCalledTimes(6);
-    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 63, 2563, 2097, 2101, 3108]);
+    expect(fake.addCommand).toHaveBeenCalledTimes(8);
+    expect(addCommandCalls.map((c) => c.kb)).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090]);
     // The KB constants themselves are pinned against monaco 0.58 key codes.
+    // R1.5: Ctrl+M (2091) and Ctrl+L (2090) are free of Monaco defaults.
     expect([
       KB_SMART_RUN,
       KB_SMART_RUN_F5,
@@ -1370,7 +1373,9 @@ describe("active-editor registry hub (M3 Stage F)", () => {
       KB_SAVE,
       KB_CLOSE_TAB,
       KB_FORMAT_DOCUMENT,
-    ]).toEqual([2051, 63, 2563, 2097, 2101, 3108]);
+      KB_INCLUDE_PLAN,
+      KB_ESTIMATE_PLAN,
+    ]).toEqual([2051, 63, 2563, 2097, 2101, 3108, 2091, 2090]);
   });
 
   it("Ctrl+Enter with a caret runs statement-at-caret (statementLine sent)", async () => {

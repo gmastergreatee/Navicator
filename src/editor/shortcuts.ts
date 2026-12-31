@@ -11,7 +11,10 @@
  *
  * Deliberately NOT registered here: Ctrl+/ (toggle comment) and Ctrl+F (find)
  * keep Monaco's own default bindings; the menu/palette reach the same
- * behaviour through src/editor/editCommands.ts.
+ * behaviour through src/editor/editCommands.ts. R1.5 added Ctrl+M / Ctrl+L
+ * (plan hotkeys) — verified against monaco 0.58 keybindings: no default
+ * binding exists for 2048|43, 2048|42 or 2560|56 (Ctrl+Alt+Z is free too,
+ * reserved for R1.6 client statistics).
  */
 
 import type { editor } from "monaco-editor";
@@ -28,6 +31,8 @@ const KEY_F = 36;
 const KEY_S = 49;
 const KEY_W = 53;
 const KEY_F5 = 63;
+const KEY_L = 42;
+const KEY_M = 43;
 
 /** Ctrl+Enter — smart run: selection wins, else statement-at-caret. */
 export const KB_SMART_RUN = MOD_CTRL | KEY_ENTER; // 2051
@@ -41,6 +46,12 @@ export const KB_SAVE = MOD_CTRL | KEY_S; // 2097
 export const KB_CLOSE_TAB = MOD_CTRL | KEY_W; // 2101
 /** Ctrl+Shift+F — format the whole document. */
 export const KB_FORMAT_DOCUMENT = MOD_CTRL | MOD_SHIFT | KEY_F; // 3108
+/** Ctrl+M — SSMS "Include Actual Execution Plan": request the plan (R1.5).
+ *  v1 shows the estimated plan (actual capture lands with R2.2); both plan
+ *  hotkeys delegate to the same registry action as the toolbar button. */
+export const KB_INCLUDE_PLAN = MOD_CTRL | KEY_M; // 2091
+/** Ctrl+L — SSMS "Display Estimated Execution Plan": request the plan (R1.5). */
+export const KB_ESTIMATE_PLAN = MOD_CTRL | KEY_L; // 2090
 
 /** What each shortcut does — wired by EditorWorkspace to registry actions. */
 export interface ShortcutHandlers {
@@ -49,6 +60,7 @@ export interface ShortcutHandlers {
   save(): void;
   closeTab(): void;
   formatDocument(): void;
+  showPlan(): void;
 }
 
 /**
@@ -66,4 +78,6 @@ export function wireShortcuts(
   instance.addCommand(KB_SAVE, () => handlers.save());
   instance.addCommand(KB_CLOSE_TAB, () => handlers.closeTab());
   instance.addCommand(KB_FORMAT_DOCUMENT, () => handlers.formatDocument());
+  instance.addCommand(KB_INCLUDE_PLAN, () => handlers.showPlan());
+  instance.addCommand(KB_ESTIMATE_PLAN, () => handlers.showPlan());
 }
