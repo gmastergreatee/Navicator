@@ -472,9 +472,12 @@ impl Session for MssqlSession {
             .as_mut()
             .ok_or_else(|| DriverError::Config("session is closed".into()))?;
 
-        if q.params.is_empty() && !q.sql.contains('#') {
+        if q.params.is_empty() && !q.sql.contains('#') && !q.plain_batch {
             // Counted path: one sp_executesql pass yields Metadata + Rows +
             // RowsAffected per statement (probe: execute() counts [0,1,1]).
+            // `plain_batch` bypasses it (R2.1): session settings set inside
+            // one sp_executesql call do NOT survive to the next call, so
+            // SHOWPLAN batches must take the plain path below.
             // Bind ONLY @stmt: a provided @params — even an empty string —
             // switches sp_executesql to prepare mode, where batch-first DDL
             // (CREATE PROC/VIEW/TRIGGER) fails with 156/111 (probe 9). The
@@ -1114,6 +1117,7 @@ impl MssqlSession {
         let req = QueryRequest {
             sql,
             params: vec![serde_json::Value::String(schema.to_owned())],
+            plain_batch: false,
         };
         let mut out = Vec::new();
         for set in self.query(&req).await? {
@@ -1185,6 +1189,7 @@ impl MssqlSession {
         let col_req = QueryRequest {
             sql: col_sql,
             params: params.clone(),
+            plain_batch: false,
         };
 
         // -- indexes + their parts (grouped client-side by index name) -------
@@ -1209,12 +1214,14 @@ impl MssqlSession {
         let ix_req = QueryRequest {
             sql: ix_sql,
             params: params.clone(),
+            plain_batch: false,
         };
 
         // -- foreign keys (column pairs grouped client-side by FK name) ------
         let fk_req = QueryRequest {
             sql: Self::fk_sql(db),
             params,
+            plain_batch: false,
         };
 
         // Columns.
@@ -1293,6 +1300,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: col_sql,
                 params: params.clone(),
+                plain_batch: false,
             })
             .await?
         {
@@ -1329,6 +1337,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: ix_sql,
                 params: params.clone(),
+                plain_batch: false,
             })
             .await?
         {
@@ -1344,6 +1353,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: fk_sql,
                 params,
+                plain_batch: false,
             })
             .await?
         {
@@ -1379,6 +1389,7 @@ impl MssqlSession {
                 serde_json::Value::String(name.to_owned()),
                 serde_json::Value::String(schema.to_owned()),
             ],
+            plain_batch: false,
         };
         for set in self.query(&req).await? {
             if let Some(def) = set
@@ -1439,6 +1450,7 @@ impl MssqlSession {
                     serde_json::Value::String(name.to_owned()),
                     serde_json::Value::String(schema.to_owned()),
                 ],
+                plain_batch: false,
             })
             .await
         {
@@ -1481,6 +1493,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: row_sql,
                 params: page_params,
+                plain_batch: false,
             })
             .await?;
         // `USE` produces no result set; the SELECT always does.
@@ -1585,6 +1598,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: col_sql,
                 params: target_params.clone(),
+                plain_batch: false,
             })
             .await?
         {
@@ -1613,6 +1627,7 @@ impl MssqlSession {
             .query(&QueryRequest {
                 sql: pk_sql,
                 params: target_params,
+                plain_batch: false,
             })
             .await?
         {
@@ -1667,7 +1682,7 @@ impl MssqlSession {
 
         let (sql, params) =
             grid_save_batch(db, schema, name, &catalog, &key_names, &changes, force)?;
-        let sets = self.query(&QueryRequest { sql, params }).await?;
+        let sets = self.query(&QueryRequest { sql, params, plain_batch: false }).await?;
         parse_save_sets(sets)
     }
 }

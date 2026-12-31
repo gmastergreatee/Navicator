@@ -432,12 +432,15 @@ pub async fn execution_plan(
 
 /// One SHOWPLAN session query with the configured timeout. The request is
 /// bound to a local: via `&dyn Session` the returned future borrows it.
+/// Plain-batch path: the `SET SHOWPLAN_XML ON` this enables must survive to
+/// the NEXT query on the connection, which the counted `sp_executesql` path
+/// breaks (R2.1 probe).
 async fn plan_query(
     session: &dyn Session,
     sql: &str,
     timeout_secs: Option<u64>,
 ) -> Result<Vec<RowSet>, String> {
-    let req = QueryRequest::sql(sql);
+    let req = QueryRequest::plain(sql);
     let query = session.query(&req);
     let sets = match timeout_secs {
         Some(secs) => tokio::time::timeout(std::time::Duration::from_secs(secs), query)

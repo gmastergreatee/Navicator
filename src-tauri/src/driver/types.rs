@@ -45,6 +45,13 @@ pub struct QueryRequest {
     /// scalars (null / bool / number / string); drivers map them to engine
     /// parameters. Empty is the common ad-hoc case.
     pub params: Vec<serde_json::Value>,
+    /// Force the plain-batch path even when a counted RPC path exists
+    /// (MSSQL `sp_executesql`). Session settings like `SET SHOWPLAN_XML ON`
+    /// apply only within the invocation that sets them, so the SHOWPLAN
+    /// wrapper must not go through the RPC path (R2.1 probe: the flag is
+    /// lost between two `sp_executesql` calls). Default false.
+    #[serde(default)]
+    pub plain_batch: bool,
 }
 
 impl QueryRequest {
@@ -53,6 +60,18 @@ impl QueryRequest {
         Self {
             sql: sql.into(),
             params: Vec::new(),
+            plain_batch: false,
+        }
+    }
+
+    /// R2.1: a parameter-less batch that MUST take the plain-batch path
+    /// (never wrapped in the counted RPC call) — used by the execution-plan
+    /// command, whose `SET SHOWPLAN_XML ON` has to persist to the next batch.
+    pub fn plain(sql: impl Into<String>) -> Self {
+        Self {
+            sql: sql.into(),
+            params: Vec::new(),
+            plain_batch: true,
         }
     }
 }
