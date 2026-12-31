@@ -57,7 +57,8 @@
   --nv-editor-size: 13px;
   --nv-line-height: 1.5;
 
-  --nv-radius: 6px;
+  /* Squarish design: every corner is square; circles/pills opt in explicitly. */
+  --nv-radius: 0;
 
   /* --- motion system -----------------------------------------------------
      html[data-motion] (src/theme/engine.ts -> applyMotion) overrides these
@@ -156,7 +157,7 @@ input[type="color"] {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--nv-scrollbar);
-  border-radius: 4px;
+  border-radius: 0;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--nv-scrollbar-hover);
@@ -625,7 +626,7 @@ html[data-motion="off"] *::after {
   padding: 6px 10px;
   border: none;
   background: none;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: 12.5px;
   color: var(--nv-text);
   text-align: left;
@@ -993,7 +994,7 @@ html[data-motion="off"] *::after {
   padding: 18px;
   background: var(--nv-bg-raised);
   border: 1px solid var(--nv-border-strong);
-  border-radius: 10px;
+  border-radius: 0;
   box-shadow: 0 14px 44px color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
   animation: nv-pop-in var(--nv-motion-slow) var(--nv-motion-ease);
 }
@@ -1175,7 +1176,7 @@ html[data-motion="off"] *::after {
   min-width: 60px;
   padding: 1px 4px;
   border: 1px solid var(--nv-accent);
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
   color: var(--nv-text);
   font-size: 12px;
@@ -1210,7 +1211,7 @@ html[data-motion="off"] *::after {
   flex: 0 0 auto;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 0;
   background: transparent;
   color: var(--nv-text-faint);
   cursor: pointer;
@@ -1596,7 +1597,7 @@ html[data-motion="off"] *::after {
   max-height: 220px;
   overflow: auto;
   border: 1px solid var(--nv-border-strong);
-  border-radius: 6px;
+  border-radius: 0;
 }
 
 .import-preview-grid table,
@@ -1822,7 +1823,7 @@ html[data-motion="off"] *::after {
   font: inherit;
   color: inherit;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 0;
   padding: 0 2px;
 }
 
@@ -2109,7 +2110,7 @@ html[data-motion="off"] *::after {
   margin-top: 16px;
   padding: 10px;
   border: 1px solid var(--nv-border);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
   box-shadow: var(--nv-shadow-1);
 }
@@ -2285,7 +2286,7 @@ html[data-motion="off"] *::after {
   max-height: 86vh;
   background: var(--nv-bg-raised);
   border: 1px solid var(--nv-border-strong);
-  border-radius: 12px;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   box-shadow: 0 18px 54px color-mix(in srgb, var(--nv-bg-sunken) 62%, transparent);
@@ -2337,7 +2338,7 @@ html[data-motion="off"] *::after {
   padding: 22px;
   background: var(--nv-bg-raised);
   border: 1px solid var(--nv-border-strong);
-  border-radius: 10px;
+  border-radius: 0;
   box-shadow: 0 14px 44px color-mix(in srgb, var(--nv-bg-sunken) 60%, transparent);
   text-align: center;
   animation: nv-pop-in var(--nv-motion-slow) var(--nv-motion-ease);
@@ -2582,7 +2583,7 @@ html[data-motion="off"] *::after {
   align-items: center;
   gap: 4px;
   height: 28px;
-  border-radius: 4px;
+  border-radius: 0;
   padding: 0 6px;
   border: 1px solid var(--nv-border);
 }
@@ -2692,7 +2693,7 @@ html[data-motion="off"] *::after {
   font-style: normal;
   font-size: 9.5px;
   padding: 1px 5px;
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--nv-bg-sunken);
   color: var(--nv-text-faint);
   border: 1px solid var(--nv-border);
@@ -2706,7 +2707,7 @@ html[data-motion="off"] *::after {
   max-height: 60vh;
   background: var(--nv-bg-raised);
   border: 1px solid var(--nv-border-strong);
-  border-radius: 10px;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3288,7 +3289,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   width: 220px;
   padding: 2px 6px;
   border: 1px solid var(--nv-border);
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--nv-editor-bg);
   color: var(--nv-text);
   font-size: 12px;
@@ -3320,7 +3321,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   width: 90px;
   padding: 2px 6px;
   border: 1px solid var(--nv-border);
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--nv-editor-bg);
   color: var(--nv-text);
   font-size: 12px;
@@ -3444,7 +3445,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   margin: 12px 16px 0;
   padding: 8px 10px;
   border: 1px solid var(--nv-border-strong);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--nv-editor-bg);
   color: var(--nv-text);
   font: inherit;
@@ -3506,7 +3507,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   gap: 6px 8px;
   padding: 8px 10px;
   border: 1px solid var(--nv-border);
-  border-radius: 8px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--nv-grid-row-alt) 55%, transparent);
   cursor: pointer;
   font-size: 12px;
@@ -3529,7 +3530,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-review-op {
   flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: 0;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
@@ -3555,7 +3556,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   flex: 0 0 auto;
   padding: 1px 6px;
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   background: var(--nv-editor-bg);
   color: var(--nv-text-muted);
   font-family: var(--nv-font-editor);
@@ -3583,7 +3584,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 
 .nv-review-old {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--nv-danger) 10%, transparent);
   color: var(--nv-danger);
   font-family: var(--nv-font-editor);
@@ -3592,7 +3593,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 
 .nv-review-new {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--nv-success) 12%, transparent);
   color: var(--nv-success);
   font-family: var(--nv-font-editor);
@@ -3644,7 +3645,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   padding: 4px;
   background: var(--nv-bg-raised);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
@@ -3655,7 +3656,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   width: 100%;
   padding: 6px 8px;
   border: none;
-  border-radius: 3px;
+  border-radius: 0;
   background: transparent;
   color: var(--nv-text);
   font: inherit;
@@ -3704,7 +3705,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-bg);
   color: var(--nv-text);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   padding: 3px 6px;
   font: inherit;
 }
@@ -3752,7 +3753,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
 .nv-diagram-card {
   width: 300px;
   border: 1px solid var(--nv-border);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
   color: var(--nv-text);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
@@ -3817,7 +3818,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-bg);
   color: var(--nv-text);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   padding: 3px 8px;
   font: inherit;
   /* Fix #14: shrinkable (never below a usable floor) instead of fixed. */
@@ -3894,7 +3895,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-bg);
   color: var(--nv-text);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   padding: 4px 8px;
   font: inherit;
   min-width: 0;
@@ -3931,7 +3932,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid var(--nv-border);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
 }
 
@@ -3995,7 +3996,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-bg);
   color: var(--nv-text);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   padding: 4px 8px;
   font: inherit;
   min-width: 0;
@@ -4034,7 +4035,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   flex-wrap: wrap;
   padding: 6px 8px;
   border: 1px solid var(--nv-border);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
 }
 
@@ -4056,7 +4057,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   text-transform: uppercase;
   letter-spacing: 0.4px;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--nv-bg-sunken);
   color: var(--nv-text-muted);
   margin-right: 4px;
@@ -4150,7 +4151,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   align-items: center;
   gap: 6px;
   border: 1px solid var(--nv-border);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--nv-bg-raised);
   padding: 4px 8px;
 }
@@ -4205,7 +4206,7 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-bg);
   color: var(--nv-text);
   border: 1px solid var(--nv-border);
-  border-radius: 4px;
+  border-radius: 0;
   padding: 4px 8px;
   font: inherit;
   resize: vertical;
