@@ -17,6 +17,8 @@ Start here. Everything is split into small, focused files.
   - [M9 — Packaging & release](roadmap/m9-release.md)
 - [Post-v1 performance pass](post-v1/performance.md) — super-speed
   optimization backlog after v1.0 ships (noted 2026-12-20)
+- [SSMS migration exercise](post-v1/ssms-migration.md) — parity findings
+  (rows-affected, registry focus, split drag, resize clamp) and fixes
 - [Feature inventory](features/navicat-feature-inventory.md) — every known
   Navicat feature, mapped to v1 / v1.x / out of scope
 - [v1 scope](features/v1-scope.md) — implementation approach per v1 feature
