@@ -78,7 +78,8 @@ describe("defaultLayout", () => {
       expect(Object.keys(layout.panels)).toHaveLength(mode === "advanced" ? 4 : 3);
       // M6 Stage B: the diagram panel joins BASE_PANEL_TYPES but NOT the
       // built-in arrangements — it is retyped in place on demand. M8 Stage B/C:
-      // history/snippets/queryLog are opt-in via ensurePanel — same, not in defaults.
+      // history/snippets/queryLog are opt-in via ensurePanel — same, not in
+      // defaults. R2.1: planViewer is opt-in the same way.
       const expectedPresent: Record<string, boolean> = {
         connections: true,
         tree: true,
@@ -89,6 +90,7 @@ describe("defaultLayout", () => {
         snippets: false,
         queryLog: false,
         templateExplorer: false,
+        planViewer: false,
       };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);

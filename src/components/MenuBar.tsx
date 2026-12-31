@@ -248,6 +248,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.templateExplorer, "templateExplorer", t.menu.templateExplorer);
         dockActivate(PANEL_ID.templateExplorer);
       },
+      // R2.1 — Execution Plan viewer (estimated plans from the plan store).
+      openPlanViewer: () => {
+        dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
+        dockActivate(PANEL_ID.planViewer);
+      },
     }),
     [selectedId],
   );

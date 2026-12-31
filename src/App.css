@@ -4319,3 +4319,103 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   padding: 4px 8px;
   font: inherit;
 }
+
+/* --- R2.1: execution-plan viewer (vertical operator tree + details) -------- */
+.nv-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.nv-plan-split {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.nv-plan-tree {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-content: flex-start;
+}
+
+.nv-plan-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 1px solid transparent;
+  border-left: 2px solid var(--nv-border);
+  color: var(--nv-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 3px 6px;
+}
+
+.nv-plan-node:hover {
+  background: var(--nv-accent-soft);
+}
+
+.nv-plan-node.selected {
+  border-color: var(--nv-accent-line);
+  background: var(--nv-accent-soft);
+}
+
+.nv-plan-op {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-plan-metric {
+  color: var(--nv-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.nv-plan-details {
+  flex: 0 0 220px;
+  border: 1px solid var(--nv-border);
+  padding: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nv-plan-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid var(--nv-border);
+  padding-bottom: 4px;
+}
+
+.nv-plan-props {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+
+.nv-plan-props dt {
+  color: var(--nv-text-muted);
+}
+
+.nv-plan-props dd {
+  margin: 0;
+  word-break: break-word;
+}

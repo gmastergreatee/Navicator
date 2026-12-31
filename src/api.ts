@@ -479,6 +479,31 @@ export async function editorCancel(runId: string): Promise<void> {
   await invoke<void>("editor_cancel", { runId });
 }
 
+/** R2.1: one operator of an estimated execution plan (mirrors the Rust
+ *  `PlanNode` in src-tauri/src/plan.rs — snake_case wire names). `cost`/
+ *  `rows` are optimizer estimates; null when the engine reported nothing. */
+export interface PlanNode {
+  operator: string;
+  logical_op: string | null;
+  cost: number | null;
+  rows: number | null;
+  node_id: string | null;
+  parallel: boolean | null;
+  children: PlanNode[];
+}
+
+/** R2.1: the ESTIMATED plan for a T-SQL script — runs SET SHOWPLAN_XML on
+ *  the connection's editor session and returns the parsed operator forest
+ *  (one root per statement plan). Rejects with the backend's error string
+ *  (malformed plan XML, no plan for the script, …). */
+export async function executionPlan(
+  connectionId: string,
+  sql: string,
+  database: string | null,
+): Promise<PlanNode[]> {
+  return invoke<PlanNode[]>("execution_plan", { connectionId, sql, database });
+}
+
 /** One page of a stored result set (the grid's virtualized window). */
 export async function queryPage(
   resultId: string,

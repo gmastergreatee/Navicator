@@ -25,6 +25,9 @@ import CrudGrid from "./CrudGrid";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
+import { requestPlan } from "./planStore";
+import { dockActivate, dockEnsure } from "../dock/dockStore";
+import { PANEL_ID } from "../dock/layout";
 import { clearActiveEditor, setActiveEditor } from "./activeEditor";
 import { wireShortcuts } from "./shortcuts";
 import { closeActiveTab, formatDocument, runAll, runQuery, saveActiveTab } from "./actions";
@@ -557,6 +560,25 @@ export default function EditorWorkspace({
         </button>
       </div>
         <div className="nv-editor-actions">
+          {/* R2.1: estimated-plan request — runs SET SHOWPLAN_XML over the
+              script on the editor session and opens the plan viewer. Gated
+              exactly like Run: the session is single (no MARS yet), so a plan
+              request never interleaves with a live run. */}
+          <button
+            type="button"
+            className="nv-icon-btn nv-plan-btn"
+            title={t.editor.showPlan}
+            aria-label={t.editor.showPlan}
+            disabled={!canRun}
+            onClick={() => {
+              if (active === null || !isEditorTab(active)) return;
+              void requestPlan(connection.id, active.sqlText, connection.config.database ?? null);
+              dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
+              dockActivate(PANEL_ID.planViewer);
+            }}
+          >
+            <Icon name="layers" />
+          </button>
           {rs.running ? (
             <>
               <span className="nv-run-progress" role="status">

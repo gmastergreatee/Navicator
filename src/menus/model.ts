@@ -103,6 +103,8 @@ export interface MenuActions {
   openQueryLog: () => void;
   // R1.3 — Template Explorer (SSMS-style categorized template tree).
   openTemplateExplorer: () => void;
+  // R2.1 — Execution Plan viewer panel (estimated plans, planStore).
+  openPlanViewer: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -264,6 +266,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.templateExplorer,
           checked: panelOpen(PANEL_ID.templateExplorer),
           run: actions.openTemplateExplorer,
+        },
+        {
+          id: "view.planViewer",
+          label: t.menu.executionPlan,
+          checked: panelOpen(PANEL_ID.planViewer),
+          run: actions.openPlanViewer,
         },
         {
           id: "view.queryLog",

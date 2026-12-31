@@ -29,6 +29,7 @@ import HistoryPanel from "./HistoryPanel";
 import SnippetsPanel from "./SnippetsPanel";
 import TemplateExplorer from "./TemplateExplorer";
 import QueryLogPanel from "./QueryLogPanel";
+import PlanViewerPanel from "./PlanViewerPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -111,6 +112,10 @@ export function renderPanelContent(panelId: string): ReactNode {
       // R1.3: SSMS-style template tree over the snippets store — works with
       // no connection (inserts into the active editor when one exists).
       return <TemplateExplorer />;
+    case "planViewer":
+      // R2.1: estimated execution plan for the connection's last plan
+      // request (planStore); empty state until a request lands.
+      return selected ? <PlanViewerPanel connId={selected.id} /> : <div className="nv-dock-hint">{t.dock.empty}</div>;
     default:
       return <div className="nv-dock-hint">{t.dock.empty}</div>;
   }
