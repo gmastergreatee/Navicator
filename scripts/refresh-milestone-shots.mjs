@@ -53,7 +53,6 @@ const shot = async (cdp, name) => {
 // Native (OS-level) screen capture + foreground-window title: CDP screenshots only
 // see the webview, so a stray native file dialog is invisible to them and silently
 // swallows every subsequent input event. Detect via the OS and close with ESC.
-const BASE_TITLE = "Navicator";
 const nativeTitle = () => {
   try {
     return execSync("powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dlg-foreground.ps1").toString().trim();
