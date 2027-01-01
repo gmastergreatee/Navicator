@@ -10,6 +10,7 @@ pub mod commands;
 pub mod driver;
 pub mod editor;
 pub mod geometry;
+pub mod indexes;
 pub mod live;
 pub mod plan;
 pub mod querystore;
@@ -179,6 +180,12 @@ pub fn run() {
             commands::query_store_plans,
             commands::query_store_force_plan,
             commands::query_store_unforce_plan,
+            commands::indexes_list,
+            commands::indexes_create,
+            commands::indexes_edit,
+            commands::indexes_rebuild,
+            commands::indexes_reorganize,
+            commands::indexes_drop,
             commands::client_statistics,
             commands::query_page,
             commands::result_sort,

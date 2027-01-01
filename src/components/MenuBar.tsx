@@ -258,6 +258,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.queryStore, "queryStore", t.menu.queryStore);
         dockActivate(PANEL_ID.queryStore);
       },
+      // R2.5 — Index management panel (list, create/edit, rebuild/reorganize/drop).
+      openIndexes: () => {
+        dockEnsure(PANEL_ID.indexes, "indexes", t.menu.indexes);
+        dockActivate(PANEL_ID.indexes);
+      },
     }),
     [selectedId],
   );

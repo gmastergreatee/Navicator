@@ -1060,6 +1060,103 @@ export async function queryStoreUnforcePlan(
   return invoke<void>("query_store_unforce_plan", { connectionId, database, queryId, planId });
 }
 
+/** One index row (mirrors src-tauri `IxInfo`): metadata + definition + usage. */
+export interface IxInfo {
+  table: string;
+  name: string;
+  /** `type_desc` — HEAP / CLUSTERED / NONCLUSTERED / … */
+  type_desc: string;
+  unique: boolean;
+  is_primary_key: boolean;
+  is_unique_constraint: boolean;
+  /** 0 = the server default (no explicit fill factor). */
+  fill_factor: number;
+  has_filter: boolean;
+  filter_definition: string;
+  /** Key columns, comma-joined in key_ordinal order. */
+  key_columns: string;
+  /** Include columns, comma-joined. */
+  include_columns: string;
+  /** `sys.dm_db_index_usage_stats` counters (0 when never used / after reset). */
+  seeks: number;
+  scans: number;
+  lookups: number;
+  updates: number;
+  /** Style-121 string of the latest user seek/scan/lookup/update; null = never used. */
+  last_usage: string | null;
+}
+
+/** One index creation request (mirrors src-tauri `IxCreateReq`). `key_columns`
+ *  entries may carry a trailing ASC/DESC; `filter` is the raw WHERE predicate. */
+export interface IxCreateReq {
+  table: string;
+  name: string;
+  unique: boolean;
+  key_columns: string[];
+  include_columns: string[];
+  filter: string | null;
+  fill_factor: number | null;
+}
+
+export async function indexesList(
+  connectionId: string,
+  database: string | null,
+): Promise<IxInfo[]> {
+  return invoke<IxInfo[]>("indexes_list", { connectionId, database });
+}
+
+export async function indexesCreate(
+  connectionId: string,
+  database: string | null,
+  req: IxCreateReq,
+): Promise<void> {
+  return invoke<void>("indexes_create", { connectionId, database, req });
+}
+
+/** Edit = drop `oldName` and recreate as `req` (one batch). */
+export async function indexesEdit(
+  connectionId: string,
+  database: string | null,
+  oldName: string,
+  req: IxCreateReq,
+): Promise<void> {
+  return invoke<void>("indexes_edit", { connectionId, database, oldName, req });
+}
+
+export async function indexesRebuild(
+  connectionId: string,
+  database: string | null,
+  table: string,
+  index: string,
+  fillFactor?: number | null,
+): Promise<void> {
+  return invoke<void>("indexes_rebuild", {
+    connectionId,
+    database,
+    table,
+    index,
+    fillFactor: fillFactor ?? null,
+  });
+}
+
+export async function indexesReorganize(
+  connectionId: string,
+  database: string | null,
+  table: string,
+  index: string,
+): Promise<void> {
+  return invoke<void>("indexes_reorganize", { connectionId, database, table, index });
+}
+
+export async function indexesDrop(
+  connectionId: string,
+  database: string | null,
+  table: string,
+  index: string,
+): Promise<void> {
+  return invoke<void>("indexes_drop", { connectionId, database, table, index });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

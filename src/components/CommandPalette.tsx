@@ -152,6 +152,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.queryStore);
         },
       },
+      {
+        // R2.5 — Index management panel (list, create/edit, rebuild/reorganize/drop).
+        key: "cmd-indexes",
+        section: "commands",
+        label: t.palette.indexes,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.indexes, "indexes", t.menu.indexes);
+          dockActivate(PANEL_ID.indexes);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

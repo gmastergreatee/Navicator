@@ -26,6 +26,10 @@ use crate::querystore::{
     parse_qs_query_stats, parse_qs_status, qs_force_sql, qs_interval_stats_sql,
     qs_plans_sql, qs_set_enabled_sql, qs_status_sql, qs_top_queries_sql, regressions,
 };
+use crate::indexes::{
+    IxCreateReq, IxInfo, ix_create_sql, ix_drop_sql, ix_edit_sql, ix_list_sql, ix_rebuild_sql,
+    ix_reorganize_sql, parse_ix_list,
+};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -756,6 +760,119 @@ pub async fn query_store_unforce_plan(
 ) -> Result<(), String> {
     let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
     qs_run(&*session, &qs_force_sql(query_id, plan_id, true), timeout).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// R2.5: Index management (issue #15) — per-table index list with usage stats,
+// create / edit (drop+recreate) / rebuild / reorganize / drop. MSSQL-only
+// catalog views; [`crate::indexes`] owns the SQL shapes and parsers. Same
+// session + timeout discipline as Query Store (qs_open/qs_run).
+// ---------------------------------------------------------------------------
+
+/// Every named index in the target database: metadata, definition (key/include
+/// columns, filter, fill factor) and usage stats (seeks/scans/lookups/updates).
+#[tauri::command]
+pub async fn indexes_list(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+) -> Result<Vec<IxInfo>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &ix_list_sql(), timeout).await?;
+    parse_ix_list(&sets)
+}
+
+/// Create one index (optional unique / include / filter / fill factor).
+#[tauri::command]
+pub async fn indexes_create(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    req: IxCreateReq,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = ix_create_sql(&req)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Edit = drop the old index and recreate it in one batch (ALTER INDEX cannot
+/// change the key columns, so the panel prefills the create form and swaps).
+#[tauri::command]
+pub async fn indexes_edit(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    old_name: String,
+    req: IxCreateReq,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = ix_edit_sql(&old_name, &req)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Full offline rebuild; the optional fill factor overrides the stored one for
+/// this run only.
+// Tauri injects the three `State` resources plus the command's own arguments,
+// so the count is dictated by the signature, not by us.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn indexes_rebuild(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    table: String,
+    index: String,
+    fill_factor: Option<i64>,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = ix_rebuild_sql(&table, &index, fill_factor)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Leaf-level compaction. No fill factor (2025 REORGANIZE only accepts
+/// LOB_COMPACTION), so the stored fill factor simply stays.
+#[tauri::command]
+pub async fn indexes_reorganize(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    table: String,
+    index: String,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = ix_reorganize_sql(&table, &index)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Drop one index.
+#[tauri::command]
+pub async fn indexes_drop(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    table: String,
+    index: String,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = ix_drop_sql(&table, &index)?;
+    qs_run(&*session, &sql, timeout).await?;
     Ok(())
 }
 

@@ -107,6 +107,8 @@ export interface MenuActions {
   openPlanViewer: () => void;
   // R2.4 — Query Store panel (top queries, regressions, forced plans).
   openQueryStore: () => void;
+  // R2.5 — Index management panel (list, create/edit, rebuild/reorganize/drop).
+  openIndexes: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -280,6 +282,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.queryStore,
           checked: panelOpen(PANEL_ID.queryStore),
           run: actions.openQueryStore,
+        },
+        {
+          id: "view.indexes",
+          label: t.menu.indexes,
+          checked: panelOpen(PANEL_ID.indexes),
+          run: actions.openIndexes,
         },
         {
           id: "view.queryLog",

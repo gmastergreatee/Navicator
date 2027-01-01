@@ -92,6 +92,7 @@ describe("defaultLayout", () => {
         templateExplorer: false,
         planViewer: false,
         queryStore: false,
+        indexes: false,
       };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);

@@ -4662,3 +4662,167 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   font-size: 12px;
   padding: 8px;
 }
+
+/* ---------------------------------------------------------------------------
+ * R2.5 — Index management panel (issue #15).
+ * ------------------------------------------------------------------------- */
+
+.nv-ix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.nv-ix-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.nv-ix-db {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.nv-ix-db select {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.nv-ix-btn {
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.nv-ix-btn:hover {
+  background: var(--nv-accent-soft);
+}
+
+.nv-ix-danger {
+  border-color: var(--nv-danger);
+  color: var(--nv-danger);
+}
+
+.nv-ix-error {
+  flex: none;
+  color: var(--nv-danger);
+  font-size: 12px;
+}
+
+.nv-ix-loading {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+}
+
+.nv-ix-form {
+  flex: none;
+  border: 1px solid var(--nv-border);
+  background: var(--nv-bg-sunken);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nv-ix-form-title {
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-ix-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 10px;
+}
+
+.nv-ix-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-ix-grid input {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+}
+
+.nv-ix-unique {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+}
+
+.nv-ix-hint {
+  font-size: 11px;
+  color: var(--nv-text-muted);
+}
+
+.nv-ix-form-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.nv-ix-table {
+  border-collapse: collapse;
+  font-family: var(--nv-font-editor);
+  font-size: 10.5px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: 100%;
+}
+
+.nv-ix-table th,
+.nv-ix-table td {
+  border: 1px solid var(--nv-border);
+  padding: 2px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-ix-table th {
+  color: var(--nv-text-muted);
+  background: var(--nv-bg-sunken);
+  position: sticky;
+  top: 0;
+}
+
+.nv-ix-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.nv-ix-empty {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  padding: 8px;
+}
