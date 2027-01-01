@@ -61,13 +61,17 @@ import {
   saveScheme,
   selectConnection,
   selectNode,
+  setAutoListCompletion,
+  setGridDefaultIdentityEditing,
   setGridIdentityEditing,
   setHistoryCap,
   setHistoryEnabled,
   setMode,
   setMotion,
+  setResultsDefaultOutputMode,
   setShowSystemObjects,
   setWelcomeEnabled,
+  setWordWrap,
   setWindowOverride,
   startSystemWatch,
   store,
@@ -1671,24 +1675,26 @@ describe("M4 Stage D setGridIdentityEditing", () => {
     });
   });
 
-  it("turning off removes the entry entirely (absent = read-only default)", async () => {
+  it("turning off stores an explicit false (wins over the app-level default)", async () => {
     invokeMock.mockResolvedValue(undefined);
     await setGridIdentityEditing("table:db_test:dbo:Users", true);
     await setGridIdentityEditing("table:db_test:dbo:Orders", true);
 
     await setGridIdentityEditing("table:db_test:dbo:Users", false);
 
-    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Users"]).toBeUndefined();
+    // R1.8: absent would mean "follow settings.grid.defaultIdentityEditing",
+    // so the off-flip must persist an explicit false instead.
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Users"]).toBe(false);
     // The other table keeps its opt-in — toggles are per-table.
     expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Orders"]).toBe(true);
   });
 
-  it("turning off an absent node is a harmless no-op", async () => {
+  it("turning off an absent node records an explicit false", async () => {
     invokeMock.mockResolvedValue(undefined);
 
     await setGridIdentityEditing("table:db_test:dbo:Ghost", false);
 
-    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Ghost"]).toBeUndefined();
+    expect(store.getState().settings.gridIdentityEditing["table:db_test:dbo:Ghost"]).toBe(false);
   });
 
   it("keeps the local value even when persistence fails", async () => {
@@ -1706,5 +1712,65 @@ describe("M4 Stage D setGridIdentityEditing", () => {
     await setGridIdentityEditing("table:db_test:dbo:Users", true);
 
     expect(store.getState().settings.showSystemObjects).toBe(true);
+  });
+});
+
+describe("R1.8 defaults setters", () => {
+  beforeEach(resetStore);
+
+  it("setWordWrap persists the editor.wordWrap flag", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setWordWrap(false);
+
+    expect(store.getState().settings.editor.wordWrap).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("settings_set", {
+      key: "ui.settings",
+      value: expect.objectContaining({
+        editor: { wordWrap: false, autoListCompletion: true },
+      }),
+    });
+  });
+
+  it("setAutoListCompletion persists the editor.autoListCompletion flag", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setAutoListCompletion(false);
+
+    expect(store.getState().settings.editor.autoListCompletion).toBe(false);
+    expect(store.getState().settings.editor.wordWrap).toBe(true); // sibling untouched
+  });
+
+  it("setGridDefaultIdentityEditing persists the grid default", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setGridDefaultIdentityEditing(true);
+
+    expect(store.getState().settings.grid.defaultIdentityEditing).toBe(true);
+    // The per-table record is untouched — defaults are global only.
+    expect(store.getState().settings.gridIdentityEditing).toEqual({});
+  });
+
+  it("setResultsDefaultOutputMode persists the results default", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await setResultsDefaultOutputMode("text");
+
+    expect(store.getState().settings.results.defaultOutputMode).toBe("text");
+  });
+
+  it("toggles keep the local value even when persistence fails", async () => {
+    invokeMock.mockRejectedValue(new Error("save boom"));
+
+    await setWordWrap(false);
+    await setAutoListCompletion(false);
+    await setGridDefaultIdentityEditing(true);
+    await setResultsDefaultOutputMode("file");
+
+    const s = store.getState().settings;
+    expect(s.editor.wordWrap).toBe(false);
+    expect(s.editor.autoListCompletion).toBe(false);
+    expect(s.grid.defaultIdentityEditing).toBe(true);
+    expect(s.results.defaultOutputMode).toBe("file");
   });
 });

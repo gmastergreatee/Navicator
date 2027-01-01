@@ -28,10 +28,15 @@ import {
   setWheelScrollInvert,
   setHistoryEnabled,
   setHistoryCap,
+  setWordWrap,
+  setAutoListCompletion,
+  setGridDefaultIdentityEditing,
+  setResultsDefaultOutputMode,
   useApp,
   requestCloseSettings,
   WINDOW_SCOPE,
 } from "../state/store";
+import type { OutputMode } from "../editor/outputMode";
 import { BUILTIN_THEMES, getBuiltinTheme } from "../theme/builtin";
 import { currentVariant } from "../theme/engine";
 import { resolveTheme } from "../theme/resolve";
@@ -277,6 +282,62 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               {t.settings.wheelScrollInvert}
             </label>
             <p className="nv-hint">{t.settings.wheelScrollInvertHint}</p>
+          </section>
+
+          {/* R1.8: SSMS Tools > Options parity — editor, grid and results
+              defaults. Each persists immediately; the query editor re-applies
+              the two editor options live (no restart). */}
+          <section>
+            <h3>{t.settings.editor}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.editor.wordWrap}
+                onChange={(e) => void setWordWrap(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.wordWrap}
+            </label>
+            <p className="nv-hint">{t.settings.wordWrapHint}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.editor.autoListCompletion}
+                onChange={(e) => void setAutoListCompletion(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.autoListCompletion}
+            </label>
+            <p className="nv-hint">{t.settings.autoListCompletionHint}</p>
+          </section>
+
+          <section>
+            <h3>{t.settings.grid}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={s.grid.defaultIdentityEditing}
+                onChange={(e) => void setGridDefaultIdentityEditing(e.currentTarget.checked)}
+              />{" "}
+              {t.settings.defaultIdentityEditing}
+            </label>
+            <p className="nv-hint">{t.settings.defaultIdentityEditingHint}</p>
+          </section>
+
+          <section>
+            <h3>{t.settings.results}</h3>
+            <label className="nv-field">
+              <span>{t.settings.defaultOutputMode}</span>
+              <select
+                value={s.results.defaultOutputMode}
+                onChange={(e) =>
+                  void setResultsDefaultOutputMode(e.currentTarget.value as OutputMode)
+                }
+              >
+                <option value="grid">{t.editor.outputGrid}</option>
+                <option value="text">{t.editor.outputText}</option>
+                <option value="file">{t.editor.outputFile}</option>
+              </select>
+            </label>
+            <p className="nv-hint">{t.settings.defaultOutputModeHint}</p>
           </section>
 
           {/* M2: schema browser preference. Persisted only — open trees

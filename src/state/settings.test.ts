@@ -343,3 +343,62 @@ describe("mergeSettings — history privacy (M8)", () => {
     }
   });
 });
+
+describe("mergeSettings — R1.8 SSMS-parity defaults", () => {
+  it("defaults: word wrap on, auto list completion on, identity default off, output grid", () => {
+    expect(DEFAULT_SETTINGS.editor.wordWrap).toBe(true);
+    expect(DEFAULT_SETTINGS.editor.autoListCompletion).toBe(true);
+    expect(DEFAULT_SETTINGS.grid.defaultIdentityEditing).toBe(false);
+    expect(DEFAULT_SETTINGS.results.defaultOutputMode).toBe("grid");
+    const m = mergeSettings(null);
+    expect(m.editor).toEqual(DEFAULT_SETTINGS.editor);
+    expect(m.grid).toEqual(DEFAULT_SETTINGS.grid);
+    expect(m.results).toEqual(DEFAULT_SETTINGS.results);
+  });
+
+  it("real booleans win for both editor toggles and the grid default", () => {
+    expect(
+      mergeSettings({ editor: { wordWrap: false, autoListCompletion: false } }).editor,
+    ).toEqual({ wordWrap: false, autoListCompletion: false });
+    expect(mergeSettings({ grid: { defaultIdentityEditing: true } }).grid.defaultIdentityEditing)
+      .toBe(true);
+  });
+
+  it("non-boolean values degrade to defaults (never throw)", () => {
+    for (const bad of ["yes", 1, 0, null, [], {}]) {
+      expect(mergeSettings({ editor: { wordWrap: bad } }).editor.wordWrap).toBe(true);
+      expect(mergeSettings({ editor: { autoListCompletion: bad } }).editor.autoListCompletion)
+        .toBe(true);
+      expect(mergeSettings({ grid: { defaultIdentityEditing: bad } }).grid.defaultIdentityEditing)
+        .toBe(false);
+    }
+  });
+
+  it("only grid|text|file win for the default output mode", () => {
+    expect(mergeSettings({ results: { defaultOutputMode: "text" } }).results.defaultOutputMode)
+      .toBe("text");
+    expect(mergeSettings({ results: { defaultOutputMode: "file" } }).results.defaultOutputMode)
+      .toBe("file");
+    for (const bad of ["grid-ish", "GRID", 0, null, [], {}]) {
+      expect(mergeSettings({ results: { defaultOutputMode: bad } }).results.defaultOutputMode)
+        .toBe("grid");
+    }
+  });
+
+  it("malformed group objects (non-object groups) degrade to defaults", () => {
+    for (const bad of ["editor", 42, null, [], true]) {
+      const m = mergeSettings({ editor: bad, grid: bad, results: bad });
+      expect(m.editor).toEqual(DEFAULT_SETTINGS.editor);
+      expect(m.grid).toEqual(DEFAULT_SETTINGS.grid);
+      expect(m.results).toEqual(DEFAULT_SETTINGS.results);
+    }
+  });
+
+  it("new groups do not disturb pre-existing fields", () => {
+    const m = mergeSettings({ mode: "minimal", wheelScrollTabs: false, historyCap: 12 });
+    expect(m.mode).toBe("minimal");
+    expect(m.wheelScrollTabs).toBe(false);
+    expect(m.historyCap).toBe(12);
+    expect(m.editor).toEqual(DEFAULT_SETTINGS.editor);
+  });
+});

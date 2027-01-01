@@ -1804,14 +1804,62 @@ describe("paging", () => {
   });
 });
 
+// --- R1.8: app-level identity-editing default -------------------------------------
+
+describe("R1.8 grid default identity editing", () => {
+  beforeEach(() => {
+    // Global default ON; no per-table records — every table follows the default.
+    act(() => {
+      store.set({
+        settings: {
+          ...store.getState().settings,
+          gridIdentityEditing: {},
+          grid: { defaultIdentityEditing: true },
+        },
+      });
+    });
+  });
+
+  it("tables without a per-table record follow the global default", async () => {
+    const view = await renderLoaded();
+    fireEvent.doubleClick(cellAt(view, 0, 0));
+    expect(view.container.querySelector(".nv-grid-cell-input")).not.toBeNull();
+  });
+
+  it("an explicit false record still wins over the global default", async () => {
+    act(() => {
+      store.set({
+        settings: { ...store.getState().settings, gridIdentityEditing: { n1: false } },
+      });
+    });
+    const view = await renderLoaded();
+    fireEvent.doubleClick(cellAt(view, 0, 0));
+    expect(view.container.querySelector(".nv-grid-cell-input")).toBeNull();
+  });
+
+  it("the context menu reflects the inherited default (checked)", async () => {
+    const view = await renderLoaded();
+    fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
+    const item = buttonsByLabel(view, t.grid.allowIdentityEditing)[0];
+    expect(item?.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
 // --- M4 Stage D: identity toggle ----------------------------------------------------
 
 describe("identity toggle (M4 Stage D)", () => {
   beforeEach(() => {
     // The app store is module-level and shared across tests — clear any
-    // opt-in leaked by a previous test in this block.
+    // opt-in leaked by a previous test in this block (and the R1.8 global
+    // default, so absent keys mean read-only again).
     act(() => {
-      store.set({ settings: { ...store.getState().settings, gridIdentityEditing: {} } });
+      store.set({
+        settings: {
+          ...store.getState().settings,
+          gridIdentityEditing: {},
+          grid: { defaultIdentityEditing: false },
+        },
+      });
     });
   });
 
@@ -1873,7 +1921,7 @@ describe("identity toggle (M4 Stage D)", () => {
     expect(docState().edits.get(tokenOf(1))?.get(0)).toBeDefined();
   });
 
-  it("toggling off removes the entry and restores the silent no-op", async () => {
+  it("toggling off stores an explicit false and restores the silent no-op", async () => {
     const view = await renderLoaded();
     // Turn on…
     fireEvent.contextMenu(view.container.querySelector(".nv-result-grid") as HTMLElement);
@@ -1886,7 +1934,9 @@ describe("identity toggle (M4 Stage D)", () => {
     expect(item?.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(item);
 
-    expect(store.getState().settings.gridIdentityEditing["n1"]).toBeUndefined();
+    // R1.8: explicit false wins over the app-level default (absent would
+    // follow settings.grid.defaultIdentityEditing instead).
+    expect(store.getState().settings.gridIdentityEditing["n1"]).toBe(false);
     // Identity cells are gated again — double-click is a silent no-op.
     fireEvent.doubleClick(cellAt(view, 0, 0));
     expect(view.container.querySelector(".nv-grid-cell-input")).toBeNull();

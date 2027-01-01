@@ -21,8 +21,10 @@
  * - Read-only gating: meta.read_only_reason, computed columns and identity
  *   columns are not editable — EXCEPT identity cells when the per-table
  *   "Allow identity editing" toggle is on (table-tab context menu, persisted
- *   in settings.gridIdentityEditing). Edit attempts on a gated cell are a
- *   silent no-op (no custom wording), matching Navicat's feedback model.
+ *   in settings.gridIdentityEditing; an absent key follows the R1.8
+ *   app-level default settings.grid.defaultIdentityEditing). Edit attempts on
+ *   a gated cell are a silent no-op (no custom wording), matching Navicat's
+ *   feedback model.
  */
 
 import {
@@ -532,8 +534,11 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   const app = useApp();
   // Per-table identity opt-in (Stage D): absent/false keeps identity cells
   // read-only with a silent no-op; true lets changed values ride the UPDATE
-  // and server errors surface verbatim.
-  const identityAllowed = app.settings.gridIdentityEditing[nodeId] === true;
+  // and server errors surface verbatim. R1.8: an absent key follows the
+  // app-level default (Settings > Grid > default identity editing) instead
+  // of hard-coded read-only.
+  const identityAllowed =
+    app.settings.gridIdentityEditing[nodeId] ?? app.settings.grid.defaultIdentityEditing;
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT);
   // Table-tab context menu (Stage D): null = closed. Only offered when the
@@ -934,7 +939,8 @@ export default function CrudGrid({ connectionId, nodeId }: CrudGridProps) {
   );
 
   /** Flip the toggle for this table and close the menu. Persistence goes
-   *  through settings.gridIdentityEditing (SQLite-backed, per node id). */
+   *  through settings.gridIdentityEditing (SQLite-backed, per node id; an
+   *  explicit boolean wins over the R1.8 app-level default). */
   const onToggleIdentity = useCallback((): void => {
     void setGridIdentityEditing(nodeId, !identityAllowed);
     setCtxMenu(null);

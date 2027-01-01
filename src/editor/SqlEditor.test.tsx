@@ -17,6 +17,7 @@ interface FakeEditor {
   setValue(v: string): void;
   onDidChangeModelContent(fn: () => void): { dispose(): void };
   getModel(): { getPositionAt(offset: number): { lineNumber: number; column: number } };
+  updateOptions(opts: Record<string, unknown>): void;
   dispose(): void;
 }
 
@@ -95,6 +96,7 @@ function makeFake(): FakeEditor {
       contentListener = fn;
       return { dispose: () => undefined };
     }),
+    updateOptions: vi.fn(),
     dispose: vi.fn(),
   };
 }
@@ -402,5 +404,41 @@ describe("lazy import failure + retry (audit #118)", () => {
     fireEvent.click(view.getByRole("button", { name: t.editor.retry }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
+  });
+});
+
+describe("R1.8 editor defaults (word wrap / auto list completion)", () => {
+  it("passes wordWrap=false and autoListCompletion=false through at create", async () => {
+    await mount({ wordWrap: false, autoListCompletion: false });
+    const options = mockCreate.mock.calls[0][1] as Record<string, unknown>;
+    expect(options.wordWrap).toBe("off");
+    expect(options.quickSuggestions).toBe(false);
+  });
+
+  it("passes wordWrap=true and autoListCompletion=true through at create", async () => {
+    await mount({ wordWrap: true, autoListCompletion: true });
+    const options = mockCreate.mock.calls[0][1] as Record<string, unknown>;
+    expect(options.wordWrap).toBe("on");
+    expect(options.quickSuggestions).toBe(true);
+  });
+
+  it("omits both keys when no settings are provided (Monaco defaults win)", async () => {
+    await mount();
+    const options = mockCreate.mock.calls[0][1] as Record<string, unknown>;
+    expect(options).not.toHaveProperty("wordWrap");
+    expect(options).not.toHaveProperty("quickSuggestions");
+  });
+
+  it("re-applies both options live via updateOptions on change", async () => {
+    const view = await mount({ wordWrap: true, autoListCompletion: true });
+    view.rerender(<SqlEditor {...view.props} wordWrap={false} autoListCompletion={false} />);
+    expect(fake?.updateOptions).toHaveBeenCalledWith({ wordWrap: "off" });
+    expect(fake?.updateOptions).toHaveBeenCalledWith({ quickSuggestions: false });
+  });
+
+  it("undefined settings never trigger an updateOptions call", async () => {
+    const view = await mount();
+    view.rerender(<SqlEditor {...view.props} />);
+    expect(fake?.updateOptions).not.toHaveBeenCalled();
   });
 });

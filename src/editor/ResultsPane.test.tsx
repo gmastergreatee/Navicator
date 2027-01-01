@@ -42,10 +42,11 @@ vi.mock("./ResultGrid", () => ({
 
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { __resetLastOptions } from "./ExportDialog";
-import { getOutputMode } from "./outputMode";
+import { getOutputMode, type OutputMode } from "./outputMode";
 import { clearResults, resetRuns, runStateFor, runs } from "./runs";
 import type { RunState } from "./runs";
 import type { BatchOutcome, ConnectionSummary } from "../api";
+import { store } from "../state/store";
 import { en as t } from "../i18n/en";
 
 const CONNECTION: ConnectionSummary = {
@@ -758,5 +759,39 @@ describe("output modes (R1.4)", () => {
       fireEvent.click(view.container.querySelector(".nv-results-clear")!);
     });
     expect(view.container.querySelectorAll(".nv-msg-text")).toHaveLength(0);
+  });
+});
+
+describe("R1.8 default output mode fallback", () => {
+  function setDefaultMode(mode: OutputMode): void {
+    const s = store.getState().settings;
+    act(() => {
+      store.set({ settings: { ...s, results: { ...s.results, defaultOutputMode: mode } } });
+    });
+  }
+
+  beforeEach(() => {
+    setDefaultMode("grid");
+  });
+  afterEach(() => {
+    setDefaultMode("grid");
+  });
+
+  it("a connection with no saved mode follows the app-level default", () => {
+    setDefaultMode("text");
+    seed({ generation: 0 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    expect(modeBtn(view, "Text").getAttribute("aria-pressed")).toBe("true");
+    expect(modeBtn(view, "Grid").getAttribute("aria-pressed")).toBe("false");
+    expect(modeBtn(view, "File").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("an explicit per-connection choice wins over the app-level default", () => {
+    localStorage.setItem("navicator.outputMode.conn1", "grid");
+    setDefaultMode("text");
+    seed({ generation: 0 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    expect(modeBtn(view, "Grid").getAttribute("aria-pressed")).toBe("true");
+    expect(modeBtn(view, "Text").getAttribute("aria-pressed")).toBe("false");
   });
 });

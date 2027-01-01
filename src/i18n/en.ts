@@ -186,6 +186,22 @@ export const en = {
     wheelScrollInvert: "Invert the wheel-scroll direction",
     wheelScrollInvertHint:
       "Wheel-down scrolls the tab strip backwards (reveals tabs to the left) instead of forwards.",
+    // R1.8: SSMS Tools > Options parity — editor / grid / results defaults.
+    editor: "Editor",
+    wordWrap: "Word wrap",
+    wordWrapHint:
+      "Wraps long lines at the right edge of the query editor (SSMS \"Word wrap\").",
+    autoListCompletion: "Auto list completion",
+    autoListCompletionHint:
+      "Shows completion suggestions automatically while typing (SSMS \"Auto List Members\").",
+    grid: "Grid",
+    defaultIdentityEditing: "Allow identity editing by default",
+    defaultIdentityEditingHint:
+      "Tables without their own \"Allow identity editing\" opt-in follow this setting. Off keeps identity cells read-only (the Navicat-style default).",
+    results: "Results",
+    defaultOutputMode: "Default output mode",
+    defaultOutputModeHint:
+      "Connections that never chose an output mode explicitly use this (SSMS \"Results to\").",
     schema: "Schema",
     showSystemObjects: "Show system objects",
     showSystemObjectsHint:

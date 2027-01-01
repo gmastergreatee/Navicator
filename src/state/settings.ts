@@ -10,6 +10,7 @@ import type { Density } from "../theme/modes";
 import type { TokenOverrides } from "../theme/tokens";
 import type { VariantPref } from "../theme/resolve";
 import { DEFAULT_MODE_ID } from "../theme/modes";
+import type { OutputMode } from "../editor/outputMode";
 
 export const SETTINGS_KEY = "ui.settings";
 
@@ -58,6 +59,25 @@ export interface UiSettings {
    * read-only (the Navicat-style default with a silent no-op on edit
    * attempts). The table-tab context menu toggles this. */
   gridIdentityEditing: Record<string, boolean>;
+  /** R1.8 (SSMS Tools > Options parity): editor defaults. `wordWrap` wraps
+   *  long lines at the window edge (SSMS "Word wrap", default on — Monaco's
+   *  own default); `autoListCompletion` gates automatic suggestions while
+   *  typing (SSMS "Auto List Members", default on). */
+  editor: {
+    wordWrap: boolean;
+    autoListCompletion: boolean;
+  };
+  /** R1.8: grid defaults. `defaultIdentityEditing` is the global fallback for
+   *  identity-cell editing when a table has no per-table opt-in
+   *  (`gridIdentityEditing`). Default off — Navicat-style read-only. */
+  grid: {
+    defaultIdentityEditing: boolean;
+  };
+  /** R1.8: results defaults. `defaultOutputMode` is the output target
+   *  (R1.4 modes) for connections that never chose one explicitly. */
+  results: {
+    defaultOutputMode: OutputMode;
+  };
   /** M5 Stage F: serialized dock arrangement of the LAST-used layout —
    * restored exactly on startup (mode-based or custom, saved or unsaved).
    * null = never persisted; fall back to the active mode's arrangement. */
@@ -91,6 +111,9 @@ export const DEFAULT_SETTINGS: UiSettings = {
   historyEnabled: true,
   historyCap: 500,
   gridIdentityEditing: {},
+  editor: { wordWrap: true, autoListCompletion: true },
+  grid: { defaultIdentityEditing: false },
+  results: { defaultOutputMode: "grid" },
   dockSession: null,
   modeArrangements: {},
   diagramPositions: {},
@@ -191,6 +214,19 @@ export function mergeSettings(stored: unknown): UiSettings {
     }
   }
 
+  // R1.8: SSMS-parity defaults groups. Only real booleans/mode strings win;
+  // anything else falls back to the default, so a corrupt document degrades
+  // safely. The editor defaults match Monaco/SSMS out-of-the-box behaviour.
+  const editorRaw = (
+    typeof raw.editor === "object" && raw.editor !== null ? raw.editor : {}
+  ) as Record<string, unknown>;
+  const gridRaw = (
+    typeof raw.grid === "object" && raw.grid !== null ? raw.grid : {}
+  ) as Record<string, unknown>;
+  const resultsRaw = (
+    typeof raw.results === "object" && raw.results !== null ? raw.results : {}
+  ) as Record<string, unknown>;
+
   return {
     mode,
     dockSession,
@@ -237,6 +273,26 @@ export function mergeSettings(stored: unknown): UiSettings {
         ? Math.min(5000, Math.max(1, Math.round(raw.historyCap)))
         : d.historyCap,
     gridIdentityEditing,
+    editor: {
+      wordWrap:
+        typeof editorRaw.wordWrap === "boolean" ? editorRaw.wordWrap : d.editor.wordWrap,
+      autoListCompletion:
+        typeof editorRaw.autoListCompletion === "boolean"
+          ? editorRaw.autoListCompletion
+          : d.editor.autoListCompletion,
+    },
+    grid: {
+      defaultIdentityEditing:
+        typeof gridRaw.defaultIdentityEditing === "boolean"
+          ? gridRaw.defaultIdentityEditing
+          : d.grid.defaultIdentityEditing,
+    },
+    results: {
+      defaultOutputMode:
+        resultsRaw.defaultOutputMode === "text" || resultsRaw.defaultOutputMode === "file"
+          ? (resultsRaw.defaultOutputMode as OutputMode)
+          : d.results.defaultOutputMode,
+    },
   };
 }
 

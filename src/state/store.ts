@@ -16,6 +16,7 @@ import type {
   TreeNode,
 } from "../api";
 import { DEFAULT_SETTINGS, SETTINGS_KEY, mergeSettings, type UiSettings } from "./settings";
+import type { OutputMode } from "../editor/outputMode";
 import { DEFAULT_MODE_ID, allModes, findMode, type UiModeDef } from "../theme/modes";
 import type { TokenKey, TokenOverrides } from "../theme/tokens";
 import { getBuiltinTheme } from "../theme/builtin";
@@ -1012,14 +1013,47 @@ export async function setHistoryCap(cap: number): Promise<void> {
   }
 }
 
-/** Toggle identity-cell editing for one table (M4 Stage D). Keyed by node id;
- *  `false` removes the entry so absent means "read-only" (the default). */
+/** Toggle identity-cell editing for one table (M4 Stage D). Stores an
+ *  explicit boolean per node id; R1.8: an absent key means "follow the
+ *  app-level default" (settings.grid.defaultIdentityEditing), so the toggle
+ *  always writes true/false explicitly to win over that default. */
 export async function setGridIdentityEditing(nodeId: string, allow: boolean): Promise<void> {
   const s = store.getState();
   const next = { ...s.settings.gridIdentityEditing };
-  if (allow) next[nodeId] = true;
-  else delete next[nodeId];
+  next[nodeId] = allow;
   await persistSettings({ ...s.settings, gridIdentityEditing: next });
+}
+
+/** R1.8: persist one editor default (Settings panel). SqlEditor re-applies
+ *  the options live — no restart needed. */
+export async function setWordWrap(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, editor: { ...s.settings.editor, wordWrap: enabled } });
+}
+
+export async function setAutoListCompletion(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({
+    ...s.settings,
+    editor: { ...s.settings.editor, autoListCompletion: enabled },
+  });
+}
+
+/** R1.8: persist the global identity-editing default (Settings panel).
+ *  Tables without a per-table opt-in follow it (M4 Stage D record untouched). */
+export async function setGridDefaultIdentityEditing(enabled: boolean): Promise<void> {
+  const s = store.getState();
+  await persistSettings({
+    ...s.settings,
+    grid: { ...s.settings.grid, defaultIdentityEditing: enabled },
+  });
+}
+
+/** R1.8: persist the default output target for connections that never chose
+ *  one (R1.4 per-connection overrides in localStorage stay authoritative). */
+export async function setResultsDefaultOutputMode(mode: OutputMode): Promise<void> {
+  const s = store.getState();
+  await persistSettings({ ...s.settings, results: { ...s.settings.results, defaultOutputMode: mode } });
 }
 
 /** M6 Stage C: persist the user-dragged node positions of one diagram

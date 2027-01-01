@@ -521,3 +521,59 @@ describe("wheel-scroll tab toggles", () => {
     await waitFor(() => expect(store.getState().settings.wheelScrollInvert).toBe(true));
   });
 });
+
+describe("R1.8 defaults (editor / grid / results)", () => {
+  function checkboxFor(label: string): HTMLInputElement {
+    return screen.getByText(label).closest("label")?.querySelector("input") as HTMLInputElement;
+  }
+
+  it("word wrap toggle flips and persists editor.wordWrap", async () => {
+    mount();
+    const box = checkboxFor(t.settings.wordWrap);
+    expect(box.checked).toBe(true); // fresh-install default: ON
+    fireEvent.click(box);
+    await waitFor(() => expect(store.getState().settings.editor.wordWrap).toBe(false));
+    expect(settingsSetCalls()).toHaveLength(1);
+    // The sibling editor toggle is untouched.
+    expect(store.getState().settings.editor.autoListCompletion).toBe(true);
+  });
+
+  it("auto list completion toggle flips and persists editor.autoListCompletion", async () => {
+    mount();
+    const box = checkboxFor(t.settings.autoListCompletion);
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(store.getState().settings.editor.autoListCompletion).toBe(false));
+    expect(store.getState().settings.editor.wordWrap).toBe(true);
+  });
+
+  it("grid default identity toggle flips and persists grid.defaultIdentityEditing", async () => {
+    mount();
+    const box = checkboxFor(t.settings.defaultIdentityEditing);
+    expect(box.checked).toBe(false); // fresh-install default: OFF
+    fireEvent.click(box);
+    await waitFor(() => expect(store.getState().settings.grid.defaultIdentityEditing).toBe(true));
+    // The per-table opt-in record is untouched by the global default.
+    expect(store.getState().settings.gridIdentityEditing).toEqual({});
+  });
+
+  it("default output mode select persists results.defaultOutputMode", async () => {
+    mount();
+    const select = screen
+      .getByText(t.settings.defaultOutputMode)
+      .closest("label")
+      ?.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("grid");
+    fireEvent.change(select, { target: { value: "text" } });
+    await waitFor(() => expect(store.getState().settings.results.defaultOutputMode).toBe("text"));
+    expect(settingsSetCalls()).toHaveLength(1);
+  });
+
+  it("all four controls render with their hint texts", () => {
+    mount();
+    expect(screen.getByText(t.settings.wordWrapHint)).toBeTruthy();
+    expect(screen.getByText(t.settings.autoListCompletionHint)).toBeTruthy();
+    expect(screen.getByText(t.settings.defaultIdentityEditingHint)).toBeTruthy();
+    expect(screen.getByText(t.settings.defaultOutputModeHint)).toBeTruthy();
+  });
+});

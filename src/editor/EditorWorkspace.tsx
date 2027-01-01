@@ -658,6 +658,10 @@ export default function EditorWorkspace({
           key={active.id}
           value={active.sqlText}
           dark={dark}
+          // R1.8: editor defaults from Settings (word wrap / auto list
+          // completion); re-applied live by SqlEditor on every change.
+          wordWrap={app.settings.editor.wordWrap}
+          autoListCompletion={app.settings.editor.autoListCompletion}
           onChange={(v) => setText(active.id, v)}
           onReady={(instance) => {
             wireView(instance, active.id, panelId);

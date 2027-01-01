@@ -88,11 +88,24 @@ export interface SqlEditorProps {
   onChange(value: string): void;
   /** Resolved theme variant — drives the Monaco base theme (vs-dark/vs). */
   dark: boolean;
+  /** R1.8: wrap long lines at the window edge (SSMS "Word wrap"). Undefined
+   *  keeps Monaco's own default (on). */
+  wordWrap?: boolean;
+  /** R1.8: automatic list completion while typing (SSMS "Auto List Members").
+   *  Undefined keeps Monaco's own default (on). */
+  autoListCompletion?: boolean;
   /** Called once after the editor instance exists (Stage E providers). */
   onReady?(instance: editor.IStandaloneCodeEditor): void;
 }
 
-export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorProps) {
+export default function SqlEditor({
+  value,
+  onChange,
+  dark,
+  wordWrap,
+  autoListCompletion,
+  onReady,
+}: SqlEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
@@ -114,6 +127,14 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   const darkRef = useRef(dark);
   // eslint-disable-next-line react-hooks/refs
   darkRef.current = dark;
+  // R1.8: latest-setting mirrors — the create effect reads them at build time,
+  // the update effects below re-apply them live on every settings change.
+  const wordWrapRef = useRef(wordWrap);
+  // eslint-disable-next-line react-hooks/refs
+  wordWrapRef.current = wordWrap;
+  const autoCompletionRef = useRef(autoListCompletion);
+  // eslint-disable-next-line react-hooks/refs
+  autoCompletionRef.current = autoListCompletion;
   // Prop value can change between render and the async import resolving.
   const valueRef = useRef(value);
   // eslint-disable-next-line react-hooks/refs
@@ -183,6 +204,13 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
           columnSelection: true,
           scrollBeyondLastLine: false,
           readOnly: false,
+          // R1.8: editor defaults from Settings (undefined = Monaco default).
+          ...(wordWrapRef.current !== undefined
+            ? { wordWrap: wordWrapRef.current ? ("on" as const) : ("off" as const) }
+            : {}),
+          ...(autoCompletionRef.current !== undefined
+            ? { quickSuggestions: autoCompletionRef.current !== false }
+            : {}),
           ...buildEditorOptions(readVar),
         });
         instanceRef.current = instance;
@@ -254,6 +282,20 @@ export default function SqlEditor({ value, onChange, dark, onReady }: SqlEditorP
   useEffect(() => {
     if (instanceRef.current) resyncTheme();
   }, [dark]);
+
+  // R1.8: settings changes re-apply the editor defaults live — updateOptions
+  // keeps the instance (undo stack, cursor, view state) intact; the instance
+  // is null until the lazy import resolves, and the create options already
+  // reflect the latest settings then.
+  useEffect(() => {
+    if (wordWrap === undefined) return;
+    instanceRef.current?.updateOptions({ wordWrap: wordWrap ? "on" : "off" });
+  }, [wordWrap]);
+
+  useEffect(() => {
+    if (autoListCompletion === undefined) return;
+    instanceRef.current?.updateOptions({ quickSuggestions: autoListCompletion });
+  }, [autoListCompletion]);
 
   // External value change (tab switch/restore): adopt it unless identical,
   // so typing never loops back through the parent.

@@ -25,6 +25,7 @@ import {
   useRuns,
 } from "./runs";
 import { clearClientStats, clientStatsFor, useClientStats } from "./clientStatsStore";
+import { useApp } from "../state/store";
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -60,6 +61,7 @@ export default function ResultsPane({
 }) {
   useRuns(); // subscribe — re-render on every progress/outcome change
   useClientStats(); // subscribe — R1.6 client statistics land in Messages
+  const app = useApp();
   const st = runStateFor(connection.id);
   const tabs = resultTabsFor(st.outcomes);
   const [active, setActive] = useState<string>("messages");
@@ -75,7 +77,11 @@ export default function ResultsPane({
     defaultName: string;
   } | null>(null);
   // R1.4: SSMS-style output target (grid | text | file), per connection.
-  const [mode, setMode] = useState<OutputMode>(() => getOutputMode(connection.id));
+  // R1.8: a connection that never chose one explicitly follows the
+  // app-level default (Settings > Results > default output mode).
+  const [mode, setMode] = useState<OutputMode>(() =>
+    getOutputMode(connection.id, app.settings.results.defaultOutputMode),
+  );
   // Text-mode lines and file-mode export notes appended to Messages.
   const [textLines, setTextLines] = useState<string[]>([]);
   const [fileNotes, setFileNotes] = useState<string[]>([]);
