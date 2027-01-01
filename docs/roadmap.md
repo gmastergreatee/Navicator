@@ -118,3 +118,16 @@ records what becomes R once a second engine exists).
 Issue tracking: one issue per R-item; milestone parent issues labelled
 `tracking`. When offline, issues are logged in
 `docs/issue-ledger.md` and filed (with closing-commit notes) once online.
+
+## Batch progress
+
+| Batch | Items | Status |
+|---|---|---|
+| 01 | R1.1–R1.4, R2.1 | ✅ done 2026-12-31 (4932ecd, 68c8324) |
+| 02 | R1.5 (#6), R1.6 (#7), R1.7 (#8), R1.8 (#9), R2.2 (#12) | ✅ done 2027-01-01 (e44a8ee … d7356c1) |
+| 03 | R2.3 (#13), R2.4 (#14), R2.5 (#15), R2.6 (#16) | 🔜 next |
+| 04 | R2.7 (#17), R2.8 (#18), R2.9 (#19), R2.10 (#20) | planned |
+| 05 | R3.1 (#21), R3.2 (#22), R3.3 (#23), R3.4 (#24) | planned |
+
+Batch 02 closed 2027-01-01: R2.2 live execution stats overlay in the plan
+viewer (fb07b98 + CI fix d7356c1, issue #12 closed with evidence).
