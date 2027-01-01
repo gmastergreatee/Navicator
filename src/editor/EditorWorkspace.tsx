@@ -26,6 +26,7 @@ import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
 import { useClientStats } from "./clientStatsStore";
+import { bookmarkStore } from "./bookmarkStore";
 import { requestPlan } from "./planStore";
 import { dockActivate, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
@@ -328,6 +329,31 @@ export default function EditorWorkspace({
 
   // Fix #36: right-click menu on tabs (rename / close).
   const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  // R1.7: "Save Query Bookmark…" prompt — names the tab captured at open time.
+  const [bookmarkPromptId, setBookmarkPromptId] = useState<string | null>(null);
+  const [bookmarkName, setBookmarkName] = useState("");
+
+  // R1.7: the palette's "Save Query Bookmark…" dispatches this event — the
+  // prompt lives here because it names a live tab (same window-event pattern
+  // as the grid jump-to-row / filter entries).
+  useEffect(() => {
+    const onSave = (): void => {
+      if (activeId === null) return;
+      setBookmarkName("");
+      setBookmarkPromptId(activeId);
+    };
+    window.addEventListener("nv-save-bookmark", onSave);
+    return () => window.removeEventListener("nv-save-bookmark", onSave);
+  }, [activeId]);
+
+  /** Persist the prompted name against the captured tab; empty names no-op. */
+  const commitBookmark = (tabId: string): void => {
+    const tab = ws.tabs[tabId];
+    if (tab !== undefined && isEditorTab(tab)) {
+      void bookmarkStore.save(bookmarkName, tab.sqlText, tab.connectionId);
+    }
+    setBookmarkPromptId(null);
+  };
 
   // M3 Stage F registry hub: the menu bar, command palette and editor-scoped
   // shortcuts live OUTSIDE this component; they reach the active instance via
@@ -698,6 +724,20 @@ export default function EditorWorkspace({
           >
             {t.editor.renameTab}
           </button>
+          {isEditorTab(ws.tabs[tabMenu.tabId]) && (
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setTabMenu(null);
+                setBookmarkName("");
+                setBookmarkPromptId(tabMenu.tabId);
+              }}
+            >
+              {t.editor.saveBookmark}
+            </button>
+          )}
           <button
             type="button"
             className="nv-ctx-item"
@@ -719,6 +759,55 @@ export default function EditorWorkspace({
             {t.editor.closeAllTabs}
           </button>
         </ContextMenu>
+      )}
+
+      {/* R1.7: name prompt for "Save Query Bookmark…" — Enter saves, Esc cancels. */}
+      {bookmarkPromptId !== null && (
+        <div
+          className="nv-overlay nv-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.editor.saveBookmark}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setBookmarkPromptId(null);
+          }}
+        >
+          <div className="nv-modal-card nv-bookmark-card">
+            <h3>{t.editor.saveBookmark}</h3>
+            <input
+              type="text"
+              className="nv-bookmark-input"
+              autoFocus
+              value={bookmarkName}
+              placeholder={t.editor.bookmarkNamePlaceholder}
+              maxLength={120}
+              aria-label={t.editor.bookmarkNameLabel}
+              onChange={(e) => setBookmarkName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitBookmark(bookmarkPromptId);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setBookmarkPromptId(null);
+                }
+              }}
+            />
+            <div className="nv-bookmark-actions">
+              <button
+                type="button"
+                className="nv-btn primary"
+                disabled={bookmarkName.trim() === ""}
+                onClick={() => commitBookmark(bookmarkPromptId)}
+              >
+                {t.editor.bookmarkSave}
+              </button>
+              <button type="button" className="nv-btn" onClick={() => setBookmarkPromptId(null)}>
+                {t.editor.bookmarkCancel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

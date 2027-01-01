@@ -2340,6 +2340,26 @@ html[data-motion="off"] *::after {
   width: 980px;
 }
 
+/* R1.7: "Save Query Bookmark…" prompt — a narrow centered card (the base
+   .nv-modal-card chrome; only the width/padding differ). */
+.nv-bookmark-card {
+  width: 380px;
+  padding: 16px;
+  gap: 12px;
+}
+
+.nv-bookmark-card h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--nv-text);
+}
+
+.nv-bookmark-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 /* Welcome dialog (startup-only overlay): a narrower centered modal. The
    in-card welcome content keeps its staggered entrance; the panel's
    height:100% fill and radial backdrop are neutralised inside the card. */

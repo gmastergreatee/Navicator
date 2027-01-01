@@ -9,7 +9,7 @@
  */
 
 import type { editor } from "monaco-editor";
-import { store } from "../state/store";
+import { store, selectConnection } from "../state/store";
 import { dockActivate, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { en as t } from "../i18n/en";
@@ -29,8 +29,9 @@ import { saveDoc } from "./gridStore";
 import { requestClientStats } from "./clientStatsStore";
 import { requestPlan } from "./planStore";
 import { runScript } from "./runs";
-import { closeTab, isEditorTab, isGridTab, saveNow, workspace } from "./workspace";
+import { closeTab, isEditorTab, isGridTab, openDdlTab, saveNow, workspace } from "./workspace";
 import type { EditorTabState } from "./workspace";
+import type { Bookmark } from "./bookmarkStore";
 
 /** Database context for a connection (null = server default). */
 function databaseFor(connectionId: string): string | null {
@@ -199,6 +200,23 @@ export function clientStats(): void {
   if (tab === null || !isEditorTab(tab)) return;
   const database = databaseFor(tab.connectionId);
   void requestClientStats(tab.connectionId, tab.sqlText, database);
+}
+
+/**
+ * R1.7: restore a bookmark — select its connection, open the saved text in a
+ * new tab, then run it (SSMS restores by re-running; v1 reproduces the
+ * result that way). Waits for the new tab's editor to take the active-editor
+ * registry so the run targets the restored text, not the previous tab.
+ */
+export async function restoreBookmark(b: Bookmark): Promise<void> {
+  selectConnection(b.connectionId);
+  const tab = openDdlTab(b.connectionId, b.name, b.sqlText);
+  for (let i = 0; i < 60; i += 1) {
+    const reg = getActiveEditor();
+    if (reg !== null && reg.tabId === tab.id) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  runQuery();
 }
 
 // --- edit operations (menu + palette; Monaco's own Ctrl+/ and Ctrl+F cover

@@ -35,6 +35,7 @@ import { reloadWebview } from "./util/window";
 import { startHostReplication } from "./dock/replicate";
 import { startPanelWindowBridge } from "./dock/panelWindows";
 import { snippetSave } from "./api";
+import { bookmarkStore } from "./editor/bookmarkStore";
 import { seedTemplates } from "./components/templates";
 import AppShell from "./components/AppShell";
 import { Icon } from "./components/icons";
@@ -60,6 +61,8 @@ export default function App() {
     // R1.3: seed the built-in template catalog into the snippets store
     // (idempotent upserts on deterministic ids — best-effort, never throws).
     void seedTemplates(snippetSave);
+    // R1.7: load persisted query bookmarks (corrupt documents load as empty).
+    void bookmarkStore.load();
     // Fix E (E3/E4): keep every floated panel window's stores in sync with
     // this window, and translate their Dock/Close announcements into
     // dockBack/dockClose (idempotent — StrictMode double-mount safe; no-op

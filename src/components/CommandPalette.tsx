@@ -33,11 +33,13 @@ import {
   closeActiveTab,
   formatDocument,
   formatSelection,
+  restoreBookmark,
   runAll,
   runQuery,
   saveActiveTab,
   toggleCommentActive,
 } from "../editor/actions";
+import { useBookmarks } from "../editor/bookmarkStore";
 import { dockActivate, dockActivateType, dockEnsure } from "../dock/dockStore";
 import { PANEL_ID } from "../dock/layout";
 import { newTab } from "../editor/workspace";
@@ -58,6 +60,8 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
   const editorActive = useActiveEditor();
   // M4 Stage F: grid navigation entries appear only while a grid doc exists.
   const gridActive = Object.keys(useGridStore().docs).length > 0;
+  // R1.7: bookmark restore entries appear while any bookmark exists.
+  const bookmarks = useBookmarks();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   // I-4: MRU command keys (loaded once; refreshed on every run). Keys that no
@@ -204,7 +208,27 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           run: formatSelection,
         },
         { key: "cmd-format-document", section: "commands", label: t.palette.formatDocument, icon: "code", run: formatDocument },
+        // R1.7: the prompt lives in EditorWorkspace (it names a live tab).
+        {
+          key: "cmd-save-bookmark",
+          section: "commands",
+          label: t.palette.saveBookmark,
+          icon: "check",
+          run: () => window.dispatchEvent(new CustomEvent("nv-save-bookmark")),
+        },
       );
+    }
+
+    // R1.7: one restore entry per bookmark — selecting its connection,
+    // opening the saved text and running it (restoreBookmark).
+    for (const bm of bookmarks) {
+      list.push({
+        key: `cmd-bookmark-${bm.id}`,
+        section: "commands",
+        label: `${t.palette.bookmarkRestorePrefix}${bm.name}`,
+        icon: "command",
+        run: () => void restoreBookmark(bm),
+      });
     }
 
     if (gridActive) {
@@ -261,7 +285,7 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
 
     return list;
     // editorActive/gridActive: entries join/leave with the registries (Stage F).
-  }, [state, editorActive, gridActive]);
+  }, [state, editorActive, gridActive, bookmarks]);
 
   // I-4: recent items only when the search is empty; the main list then
   // excludes them so no entry appears twice.

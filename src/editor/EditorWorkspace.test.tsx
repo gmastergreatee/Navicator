@@ -88,6 +88,7 @@ import {
 } from "./shortcuts";
 import { resetRuns } from "./runs";
 import { resetClientStats } from "./clientStatsStore";
+import { bookmarkStore } from "./bookmarkStore";
 import { isEditorTab, openGridTab, resetWorkspace, selectTab, workspace } from "./workspace";
 import * as wsMod from "./workspace";
 import { resetGridStore } from "./gridStore";
@@ -262,11 +263,21 @@ interface FakeInvokeArgs {
   id?: string;
   offset?: number;
   limit?: number;
+  key?: string;
+  value?: unknown;
 }
+
+/** In-memory settings backing store for settings_get/settings_set (R1.7). */
+let settingsMap: Record<string, unknown> = {};
 
 function installInvoke(): void {
   invokeMock.mockImplementation(async (cmd: string, args: FakeInvokeArgs = {}) => {
     switch (cmd) {
+      case "settings_get":
+        return settingsMap[args.key ?? ""] ?? null;
+      case "settings_set":
+        settingsMap[args.key ?? ""] = args.value;
+        return undefined;
       case "editor_tabs_list":
         if (listError !== null) throw listError;
         return tabRows;
@@ -372,6 +383,8 @@ beforeEach(() => {
   statsResponse = null;
   pageResponse = null;
   gridOpenResponse = null;
+  settingsMap = {};
+  bookmarkStore.reset();
   handlers = [];
   listenMock.mockReset();
   listenMock.mockImplementation(
@@ -416,6 +429,15 @@ async function mount(panelId?: string) {
 
 function calls(cmd: string): FakeInvokeArgs[] {
   return invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as FakeInvokeArgs);
+}
+
+/** Click a tab-menu item by its label (R1.7 inserted an entry, so indices shift). */
+function clickMenuItem(container: HTMLElement, label: string): void {
+  const item = Array.from(container.querySelectorAll(".nv-ctx-item")).find(
+    (b) => b.textContent === label,
+  );
+  expect(item).not.toBeUndefined();
+  fireEvent.click(item!);
 }
 
 describe("rendering persisted tabs", () => {
@@ -672,6 +694,7 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     const items = Array.from(menu!.querySelectorAll(".nv-ctx-item"));
     expect(items.map((b) => b.textContent)).toEqual([
       t.editor.renameTab,
+      t.editor.saveBookmark,
       t.editor.closeTab,
       t.editor.closeAllTabs,
     ]);
@@ -683,8 +706,7 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
   it("fix #36: menu Close routes a clean tab through closeTab; backdrop dismisses", async () => {
     const view = await mount();
     fireEvent.contextMenu(tabsOf(view)[1]);
-    const menu = view.container.querySelector(".nv-ctx-menu")!;
-    fireEvent.click(Array.from(menu.querySelectorAll(".nv-ctx-item"))[1]);
+    clickMenuItem(view.container, t.editor.closeTab);
     await flush();
     expect(deletedIds).toEqual(["b"]);
     expect(tabsOf(view)).toHaveLength(1);
@@ -693,6 +715,78 @@ describe("tab bar: rename, drag-reorder, middle-click, context menu (#25/#31/#32
     expect(view.container.querySelector(".nv-ctx-menu")).not.toBeNull();
     fireEvent.click(view.container.querySelector(".nv-ctx-backdrop") as HTMLElement);
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
+  });
+});
+
+describe("R1.7 query bookmarks", () => {
+  beforeEach(() => {
+    tabRows = [row({ id: "a", name: "Query A", sql_text: "SELECT A" })];
+  });
+
+  function tabsOf(view: ReturnType<typeof render>): HTMLElement[] {
+    return Array.from(view.container.querySelectorAll(".nv-editor-tab"));
+  }
+
+  /** Open the tab menu and click the bookmark entry. */
+  function openBookmarkPrompt(view: ReturnType<typeof render>): HTMLInputElement {
+    fireEvent.contextMenu(tabsOf(view)[0]);
+    const menu = view.container.querySelector(".nv-ctx-menu")!;
+    const item = Array.from(menu.querySelectorAll(".nv-ctx-item")).find(
+      (b) => b.textContent === t.editor.saveBookmark,
+    );
+    expect(item).not.toBeUndefined();
+    fireEvent.click(item!);
+    return view.container.querySelector(".nv-bookmark-input") as HTMLInputElement;
+  }
+
+  it("saves the active tab's text and connection under the prompted name", async () => {
+    const view = await mount();
+    const input = openBookmarkPrompt(view);
+    fireEvent.change(input, { target: { value: "  My Bookmark  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(view.container.querySelector(".nv-bookmark-input")).toBeNull();
+    expect(bookmarkStore.getState()).toHaveLength(1);
+    expect(bookmarkStore.getState()[0]).toMatchObject({
+      name: "My Bookmark",
+      sqlText: "SELECT A",
+      connectionId: "conn1",
+    });
+    // Persisted through settings_set under the documented key.
+    expect(settingsMap["query.bookmarks"]).toHaveLength(1);
+  });
+
+  it("empty name: Save stays disabled and Enter commits nothing", async () => {
+    const view = await mount();
+    const input = openBookmarkPrompt(view);
+    const saveBtn = view.container.querySelector(".nv-bookmark-actions .nv-btn.primary") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(view.container.querySelector(".nv-bookmark-input")).toBeNull();
+    expect(bookmarkStore.getState()).toEqual([]);
+  });
+
+  it("Escape cancels the prompt without saving", async () => {
+    const view = await mount();
+    const input = openBookmarkPrompt(view);
+    fireEvent.change(input, { target: { value: "ignored" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.container.querySelector(".nv-bookmark-input")).toBeNull();
+    expect(bookmarkStore.getState()).toEqual([]);
+  });
+
+  it("the palette's save event opens the prompt for the active tab", async () => {
+    const view = await mount();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("nv-save-bookmark"));
+    });
+    const input = view.container.querySelector(".nv-bookmark-input") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: "ViaPalette" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(bookmarkStore.getState().map((b) => b.name)).toEqual(["ViaPalette"]);
   });
 });
 
@@ -705,8 +799,7 @@ describe("close all tabs (audit #93)", () => {
     tabRows = [row({ id: "a", name: "Query A", sql_text: "SELECT A" }), row({ id: "b", name: "Query B", sql_text: "SELECT B" })];
     const view = await mount();
     fireEvent.contextMenu(tabsOf(view)[0]);
-    const items = Array.from(view.container.querySelectorAll(".nv-ctx-item"));
-    fireEvent.click(items[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(confirmMock).not.toHaveBeenCalled();
     expect(deletedIds).toEqual(["a", "b"]);
@@ -721,7 +814,7 @@ describe("close all tabs (audit #93)", () => {
       workspace.patchTab("b", { dirty: true });
     });
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(String(confirmMock.mock.calls[0][0])).toContain("2 unsaved");
@@ -737,7 +830,7 @@ describe("close all tabs (audit #93)", () => {
     });
     confirmMock.mockResolvedValue(false);
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(tabsOf(view)).toHaveLength(2);
@@ -752,7 +845,7 @@ describe("close all tabs (audit #93)", () => {
     });
     confirmMock.mockResolvedValue(false);
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(String(confirmMock.mock.calls[0][0])).toBe(t.editor.closeAllConfirmOne);
@@ -768,7 +861,7 @@ describe("close all tabs (audit #93)", () => {
     });
     confirmMock.mockRejectedValueOnce(new Error("dialog boom"));
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(tabsOf(view)).toHaveLength(2);
     expect(deletedIds).toEqual([]);
@@ -784,7 +877,7 @@ describe("close all tabs (audit #93)", () => {
       .mockResolvedValue(undefined);
     try {
       fireEvent.contextMenu(tabsOf(view)[0]);
-      fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+      clickMenuItem(view.container, t.editor.closeAllTabs);
       await flush();
       // Both tabs were attempted — the failure did not stop the loop — and
       // the first failure is the one surfaced.
@@ -804,12 +897,12 @@ describe("close all tabs (audit #93)", () => {
     });
     confirmMock.mockRejectedValueOnce(new Error("dialog boom"));
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(view.container.textContent).toContain("dialog boom");
     // Second attempt: confirm resolves, everything closes, stale error gone.
     fireEvent.contextMenu(tabsOf(view)[0]);
-    fireEvent.click(Array.from(view.container.querySelectorAll(".nv-ctx-item"))[2]);
+    clickMenuItem(view.container, t.editor.closeAllTabs);
     await flush();
     expect(tabsOf(view)).toHaveLength(0);
     expect(view.container.textContent).not.toContain("dialog boom");

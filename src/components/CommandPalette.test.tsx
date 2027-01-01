@@ -17,6 +17,7 @@ const actionMocks = vi.hoisted(() => ({
   runQuery: vi.fn(),
   runAll: vi.fn(),
   saveActiveTab: vi.fn(),
+  restoreBookmark: vi.fn(),
   closeActiveTab: vi.fn(),
   toggleCommentActive: vi.fn(),
   formatSelection: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("../editor/actions", () => ({
   runQuery: (...a: unknown[]) => actionMocks.runQuery(...a),
   runAll: (...a: unknown[]) => actionMocks.runAll(...a),
   saveActiveTab: (...a: unknown[]) => actionMocks.saveActiveTab(...a),
+  restoreBookmark: (...a: unknown[]) => actionMocks.restoreBookmark(...a),
   closeActiveTab: (...a: unknown[]) => actionMocks.closeActiveTab(...a),
   toggleCommentActive: (...a: unknown[]) => actionMocks.toggleCommentActive(...a),
   formatSelection: (...a: unknown[]) => actionMocks.formatSelection(...a),
@@ -42,6 +44,7 @@ import { resetActiveEditor, setActiveEditor } from "../editor/activeEditor";
 import { gridStore, resetGridStore } from "../editor/gridStore";
 import type { GridDoc } from "../editor/gridStore";
 import { resetWorkspace, workspace } from "../editor/workspace";
+import { bookmarkStore } from "../editor/bookmarkStore";
 import { dockClose, dockStore } from "../dock/dockStore";
 import { PANEL_ID, type DockNode } from "../dock/layout";
 import { en as t } from "../i18n/en";
@@ -55,6 +58,7 @@ const EDITOR_LABELS = [
   t.palette.toggleComment,
   t.palette.formatSelection,
   t.palette.formatDocument,
+  t.palette.saveBookmark,
 ];
 
 const CONNECTION: ConnectionSummary = {
@@ -153,6 +157,7 @@ beforeEach(() => {
   resetActiveEditor();
   resetGridStore();
   resetWorkspace();
+  bookmarkStore.reset();
   resetStore();
 });
 
@@ -167,7 +172,7 @@ describe("registry gating of editor commands (M3 Stage F)", () => {
     }
   });
 
-  it("registering an editor adds all 7 commands with their exact labels", () => {
+  it("registering an editor adds all editor commands with their exact labels", () => {
     setActiveEditor(fakeInstance, "conn1", "tab1");
     const view = mount();
     for (const label of EDITOR_LABELS) {
@@ -185,6 +190,37 @@ describe("registry gating of editor commands (M3 Stage F)", () => {
     for (const label of EDITOR_LABELS) {
       expect(findByLabel(view, label)).toBeDefined();
     }
+  });
+});
+
+describe("R1.7 bookmark entries", () => {
+  const BM = { id: "bm-1", name: "My Query", sqlText: "SELECT 42", connectionId: "conn1", createdAt: 1 };
+
+  it("no restore entries while the store is empty", () => {
+    const view = mount();
+    for (const b of itemButtons(view)) {
+      expect(b.textContent).not.toContain(t.palette.bookmarkRestorePrefix);
+    }
+  });
+
+  it("one restore entry per bookmark; clicking runs restoreBookmark with it", () => {
+    bookmarkStore.replaceAll([BM]);
+    const view = mount();
+    const btn = findByLabel(view, `${t.palette.bookmarkRestorePrefix}My Query`);
+    fireEvent.click(btn);
+    expect(actionMocks.restoreBookmark).toHaveBeenCalledWith(BM);
+  });
+
+  it("the save entry dispatches the workspace prompt event (editor-gated)", () => {
+    const spy = vi.spyOn(window, "dispatchEvent");
+    const view = mount();
+    expect(itemButtons(view).map((b) => b.textContent)).not.toContain(t.palette.saveBookmark);
+    act(() => {
+      setActiveEditor(fakeInstance, "conn1", "tab1");
+    });
+    fireEvent.click(findByLabel(view, t.palette.saveBookmark));
+    expect(spy.mock.calls.some((c) => (c[0] as Event)?.type === "nv-save-bookmark")).toBe(true);
+    spy.mockRestore();
   });
 });
 
