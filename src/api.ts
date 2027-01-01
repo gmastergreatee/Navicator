@@ -504,6 +504,24 @@ export async function executionPlan(
   return invoke<PlanNode[]>("execution_plan", { connectionId, sql, database });
 }
 
+/** R2.2: one operator's live rows-in-flight from sys.dm_exec_query_profiles
+ *  (mirrors the Rust `LiveNodeStat` in src-tauri/src/live.rs — snake_case wire
+ *  names). `node_id` correlates with the estimated plan's `PlanNode.node_id`;
+ *  rows exist only while the query executes. */
+export interface LiveNodeStat {
+  node_id: number;
+  operator: string;
+  row_count: number;
+}
+
+/** R2.2: poll the live rows-in-flight of the connection's in-flight editor
+ *  batch. Stateless request/response; resolves to [] when no editor session
+ *  is open or its spid is unknown. Rejects with the backend's error string
+ *  (e.g. missing VIEW SERVER STATE) — callers hide the overlay. */
+export async function liveStats(connectionId: string): Promise<LiveNodeStat[]> {
+  return invoke<LiveNodeStat[]>("live_stats", { connectionId });
+}
+
 /** R1.6: one parsed SET STATISTICS IO line (Ctrl+Alt+Z "Client Statistics"). */
 export interface TableIo {
   table: string;

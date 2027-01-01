@@ -3,17 +3,23 @@
  * loading, stores the parsed forest on success, the error string on failure,
  * and a superseding request drops the stale completion on the floor
  * (generation guard — the same contract runScript enforces for runs).
+ *
+ * R2.2 adds pollLive: the live-stats tick stores its rows on success, lands
+ * the error string on failure, and a superseding tick drops the stale
+ * completion on the floor (the same generation guard, per connection).
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const executionPlanMock = vi.hoisted(() => vi.fn());
+const liveStatsMock = vi.hoisted(() => vi.fn());
 vi.mock("../api", () => ({
   executionPlan: (...a: unknown[]) => executionPlanMock(...a),
+  liveStats: (...a: unknown[]) => liveStatsMock(...a),
 }));
 
-import type { PlanNode } from "../api";
-import { planStateFor, requestPlan, resetPlans } from "./planStore";
+import type { LiveNodeStat, PlanNode } from "../api";
+import { planStateFor, pollLive, requestPlan, resetPlans } from "./planStore";
 
 function node(operator: string): PlanNode {
   return {
@@ -30,6 +36,7 @@ function node(operator: string): PlanNode {
 beforeEach(() => {
   resetPlans();
   executionPlanMock.mockReset();
+  liveStatsMock.mockReset();
 });
 
 describe("requestPlan", () => {
@@ -93,5 +100,61 @@ describe("requestPlan", () => {
     expect(planStateFor("c2").nodes).toHaveLength(1);
     expect(planStateFor("c3").nodes).toEqual([]);
     expect(planStateFor("c3").loading).toBe(false);
+  });
+});
+
+describe("pollLive", () => {
+  it("stores the live rows on success", async () => {
+    const stats: LiveNodeStat[] = [
+      { node_id: 0, operator: "Nested Loops", row_count: 42 },
+      { node_id: 1, operator: "Table Scan", row_count: 7 },
+    ];
+    liveStatsMock.mockResolvedValue(stats);
+    await pollLive("c1");
+    const st = planStateFor("c1");
+    expect(st.liveStats).toEqual(stats);
+    expect(st.liveError).toBeNull();
+    expect(liveStatsMock).toHaveBeenCalledWith("c1");
+  });
+
+  it("lands the backend error and clears the overlay", async () => {
+    liveStatsMock.mockResolvedValue([{ node_id: 0, operator: "X", row_count: 1 }]);
+    await pollLive("c1");
+    expect(planStateFor("c1").liveStats).toHaveLength(1);
+    liveStatsMock.mockRejectedValue(new Error("VIEW SERVER STATE permission denied"));
+    await pollLive("c1");
+    const st = planStateFor("c1");
+    expect(st.liveStats).toEqual([]);
+    expect(st.liveError).toBe("VIEW SERVER STATE permission denied");
+  });
+
+  it("a superseding tick drops the stale completion", async () => {
+    const resolvers: Array<(v: LiveNodeStat[]) => void> = [];
+    liveStatsMock.mockImplementation(
+      () =>
+        new Promise<LiveNodeStat[]>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const first = pollLive("c1");
+    const second = pollLive("c1");
+    // Resolve the STALE (first) tick last — it must not overwrite.
+    resolvers[1]!([{ node_id: 0, operator: "second-wins", row_count: 2 }]);
+    await second;
+    resolvers[0]!([{ node_id: 0, operator: "stale-loses", row_count: 9 }]);
+    await first;
+    const st = planStateFor("c1");
+    expect(st.liveStats).toHaveLength(1);
+    expect(st.liveStats[0]!.operator).toBe("second-wins");
+  });
+
+  it("connections never cross wires", async () => {
+    liveStatsMock.mockImplementation(async (id: string) => [
+      { node_id: 0, operator: `op-${id}`, row_count: 1 },
+    ]);
+    await Promise.all([pollLive("c1"), pollLive("c2")]);
+    expect(planStateFor("c1").liveStats[0]!.operator).toBe("op-c1");
+    expect(planStateFor("c2").liveStats[0]!.operator).toBe("op-c2");
+    expect(planStateFor("c3").liveStats).toEqual([]);
   });
 });

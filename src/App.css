@@ -4404,6 +4404,13 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   white-space: nowrap;
 }
 
+/* R2.2: the live rows-in-flight badge — accent chip, distinct from the
+   muted estimated-rows metric next to it. */
+.nv-plan-live {
+  color: var(--nv-accent);
+  font-weight: 600;
+}
+
 .nv-plan-details {
   flex: 0 0 220px;
   border: 1px solid var(--nv-border);

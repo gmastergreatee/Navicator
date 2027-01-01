@@ -4,20 +4,27 @@
  *
  * - flattenPlan: pre-order rows with depth; cost share is per-root (the
  *   root's own cost is 100%), missing/non-positive root costs yield null.
+ * - mergeLive (R2.2): live rows overlay plan rows by node id — numeric DMV
+ *   ids match string plan ids; a node without an id never overlays; stats
+ *   matching no node are ignored.
  * - Component: empty/loading/error states render their hints; the tree shows
  *   operator + cost% + row estimates; clicking a row opens the details strip
  *   (node id, logical op, parallelism, inputs) and a second click closes it;
- *   estimates the engine did not report stay hidden.
+ *   estimates the engine did not report stay hidden. Seeded live stats render
+ *   the live badge; a failing poll shows the live-error note.
  *
- * The plan store is seeded directly — no api call happens during render.
+ * The plan store is seeded directly — no api call happens during render,
+ * except the live poll while a run is in flight (the real api's invoke
+ * rejects in jsdom, which the error-note test exercises).
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import PlanViewerPanel, { flattenPlan } from "./PlanViewerPanel";
+import PlanViewerPanel, { flattenPlan, mergeLive } from "./PlanViewerPanel";
 import type { PlanNode } from "../api";
 import { en as t } from "../i18n/en";
 import { plans, resetPlans, type PlanState } from "../editor/planStore";
+import { resetRuns, runs } from "../editor/runs";
 
 function node(partial: Partial<PlanNode> & { operator: string }): PlanNode {
   return {
@@ -57,18 +64,29 @@ const FIXTURE: PlanNode[] = [
 function seed(state: Partial<PlanState>): void {
   plans.replaceAll({
     byConnection: {
-      c1: { loading: false, nodes: [], error: null, generation: 1, ...state },
+      c1: {
+        loading: false,
+        nodes: [],
+        error: null,
+        generation: 1,
+        liveStats: [],
+        liveError: null,
+        livePoll: 0,
+        ...state,
+      },
     },
   });
 }
 
 beforeEach(() => {
   resetPlans();
+  resetRuns();
 });
 
 afterEach(() => {
   cleanup();
   resetPlans();
+  resetRuns();
 });
 
 describe("flattenPlan", () => {
@@ -92,6 +110,29 @@ describe("flattenPlan", () => {
       node({ operator: "C", cost: 0 }),
     ]);
     expect(rows.map((r) => r.costPct)).toEqual([null, null, null]);
+  });
+});
+
+describe("mergeLive", () => {
+  it("matches numeric stat ids against string plan ids", () => {
+    const rows = flattenPlan(FIXTURE); // ids "0", "1", "2"
+    const merged = mergeLive(rows, [
+      { node_id: 0, operator: "Nested Loops", row_count: 5 },
+      { node_id: 2, operator: "Key Lookup", row_count: 9 },
+    ]);
+    expect(merged.map((r) => r.liveRows)).toEqual([5, null, 9]);
+  });
+
+  it("a node without an id never gets an overlay", () => {
+    const rows = flattenPlan([node({ operator: "Anon", node_id: null })]);
+    const merged = mergeLive(rows, [{ node_id: 0, operator: "Anon", row_count: 3 }]);
+    expect(merged[0]!.liveRows).toBeNull();
+  });
+
+  it("stats that match no node are ignored", () => {
+    const rows = flattenPlan(FIXTURE);
+    const merged = mergeLive(rows, [{ node_id: 99, operator: "Ghost", row_count: 1 }]);
+    expect(merged.every((r) => r.liveRows === null)).toBe(true);
   });
 });
 
@@ -154,5 +195,38 @@ describe("PlanViewerPanel", () => {
     // No "%" and no "rows" badge anywhere in the tree.
     expect(screen.queryByText(/%/)).toBeNull();
     expect(screen.queryByText(/rows/)).toBeNull();
+  });
+
+  it("overlays live rows on the matching operator only", () => {
+    seed({
+      nodes: FIXTURE,
+      liveStats: [{ node_id: 0, operator: "Nested Loops", row_count: 12345 }],
+    });
+    render(<PlanViewerPanel connId="c1" />);
+    expect(screen.getByText(t.plan.liveRows("12,345"))).toBeTruthy();
+    // Only the matched node carries the badge.
+    expect(screen.getAllByText(t.plan.liveRows("12,345"))).toHaveLength(1);
+  });
+
+  it("the details strip shows the live count of the selected operator", () => {
+    seed({
+      nodes: FIXTURE,
+      liveStats: [{ node_id: 2, operator: "Key Lookup", row_count: 77 }],
+    });
+    render(<PlanViewerPanel connId="c1" />);
+    fireEvent.click(screen.getAllByRole("treeitem")[2]!); // Key Lookup row
+    expect(screen.getByText(t.plan.liveRowsLabel)).toBeTruthy();
+    expect(screen.getByText("77")).toBeTruthy();
+  });
+
+  it("a failing live poll shows the live-error note", async () => {
+    seed({ nodes: FIXTURE });
+    runs.patch("c1", { running: true });
+    render(<PlanViewerPanel connId="c1" />);
+    // The first poll's invoke rejects in jsdom; let it settle.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByText(/Live stats unavailable/)).toBeTruthy();
   });
 });

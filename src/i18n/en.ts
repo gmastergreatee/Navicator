@@ -293,6 +293,11 @@ export const en = {
     inputsLabel: "Inputs",
     inputs: (n: number) => `${n} ${n === 1 ? "input" : "inputs"}`,
     notReported: "not reported",
+    // R2.2: live rows-in-flight overlay (sys.dm_exec_query_profiles).
+    liveNote: "Live rows-in-flight (dm_exec_query_profiles), refreshed while the query runs.",
+    liveErrorNote: (e: string) => `Live stats unavailable: ${e}`,
+    liveRows: (n: string) => `${n} live`,
+    liveRowsLabel: "Live rows",
   },
   queryLog: {
     title: "Query Log",

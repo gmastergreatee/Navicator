@@ -10,6 +10,7 @@ pub mod commands;
 pub mod driver;
 pub mod editor;
 pub mod geometry;
+pub mod live;
 pub mod plan;
 pub mod querylog;
 pub mod storage;
@@ -144,6 +145,10 @@ pub fn run() {
             app.manage(editor::EditorPool::new());
             app.manage(editor::ResultStore::new());
             app.manage(editor::RunRegistry::new());
+            // R2.2: the live-stats poll sessions (second connection per
+            // connection, keyed "{id}:live" — the editor session is busy
+            // mid-batch and cannot poll itself).
+            app.manage(live::LivePool::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -165,6 +170,7 @@ pub fn run() {
             commands::editor_run,
             commands::editor_cancel,
             commands::execution_plan,
+            commands::live_stats,
             commands::client_statistics,
             commands::query_page,
             commands::result_sort,

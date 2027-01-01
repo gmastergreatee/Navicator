@@ -21,6 +21,7 @@
 //!   through the owned [`BoundParam`] wrapper.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -180,9 +181,29 @@ impl Driver for MssqlDriver {
             return Err(e);
         }
 
+        // R2.2: capture the server spid once, while the connection is idle
+        // (no mutex contention yet). Best effort: a failure leaves 0 =
+        // unknown, and the live-stats overlay hides itself. @@SPID always
+        // reads — no permission involved.
+        let spid = match conn.simple_query("SELECT @@SPID").await {
+            Ok(stream) => match drain(stream, timeout_secs).await {
+                Ok(sets) => sets
+                    .first()
+                    .and_then(|s| s.rows.first())
+                    .and_then(|row| row.first())
+                    .and_then(|v| v.as_i64())
+                    .filter(|v| *v > 0)
+                    .map(|v| v as u32)
+                    .unwrap_or(0),
+                Err(_) => 0,
+            },
+            Err(_) => 0,
+        };
+
         Ok(Box::new(MssqlSession {
             conn: Mutex::new(Some(conn)),
             query_timeout_secs: timeout_secs,
+            spid: AtomicU32::new(spid),
         }))
     }
 }
@@ -375,6 +396,12 @@ pub struct MssqlSession {
     /// `TimedOut` tiberius error can be reported as [`DriverError::Timeout`]
     /// with the configured seconds (M0 timeout policy).
     query_timeout_secs: Option<u64>,
+    /// R2.2: the server-side spid, captured ONCE at connect time (the mutex
+    /// is free then). The live-stats poller correlates
+    /// `sys.dm_exec_query_profiles` rows by it without touching the busy
+    /// session later. 0 = unknown (capture failed) -> [`Session::server_spid`]
+    /// answers `None` and the overlay hides itself.
+    spid: AtomicU32,
 }
 
 // ---------------------------------------------------------------------------
@@ -768,6 +795,15 @@ impl Session for MssqlSession {
             tables,
             edges: group_diagram_edges(&fk_rows),
         })
+    }
+
+    /// R2.2: the spid captured at connect time. Atomic read — never blocks
+    /// on the session mutex (the whole point: the session is mid-batch).
+    fn server_spid(&self) -> Option<u32> {
+        match self.spid.load(Ordering::Relaxed) {
+            0 => None,
+            v => Some(v),
+        }
     }
 
     async fn close(&self) -> DriverResult<()> {
@@ -4914,6 +4950,75 @@ mod tests {
         );
     }
 
+    /// R2.2: the connect-time spid is the key `sys.dm_exec_query_profiles`
+    /// uses — polling the DMV from a SECOND session while a heavy query runs
+    /// on the first (the exact `live_stats` pattern: the busy session cannot
+    /// poll itself) observes live in-flight operator rows with growing
+    /// counts. Same env gating as the other live tests.
+    #[tokio::test]
+    async fn live_profiles_mid_run_round_trip() {
+        let Ok(host) = std::env::var("NAVIGATOR_LIVE_HOST") else {
+            return;
+        };
+        let _live = live_lock().lock().await;
+        let instance = std::env::var("NAVIGATOR_LIVE_INSTANCE").ok();
+        let cfg = mssql(
+            &host,
+            None,
+            instance.as_deref(),
+            None,
+            MssqlAuth::Windows,
+            crate::driver::types::MssqlTls::default(),
+            Transport::NamedPipe,
+            None,
+        );
+        let editor = std::sync::Arc::new(MssqlDriver.connect(&cfg).await.expect("editor connect"));
+        let poller = MssqlDriver.connect(&cfg).await.expect("poller connect");
+        let spid = editor.server_spid().expect("spid captured at connect");
+        assert!(spid > 0, "spid must be positive");
+
+        // Heavy recursive-join CTE — long enough to poll mid-run (the probe
+        // measured ~20 s at x < 30000; 15000 keeps it to a few seconds and
+        // still yields many 250 ms polls).
+        let heavy = {
+            let e = editor.clone();
+            tokio::spawn(async move {
+                e.query(&QueryRequest::sql(
+                    "WITH n AS (SELECT 1 AS x UNION ALL SELECT x + 1 FROM n WHERE x < 15000) \
+                     SELECT COUNT(*) AS c FROM n a JOIN n b ON a.x < b.x \
+                     OPTION (MAXRECURSION 32767)",
+                ))
+                .await
+            })
+        };
+
+        // Poll from the second session at the frontend's live cadence until
+        // rows appear or the run finishes (bounded: 80 x 250 ms = 20 s).
+        let mut saw_rows = false;
+        let mut best_count = 0u64;
+        for _ in 0..80 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            let sets = poller
+                .query(&QueryRequest::sql(crate::live::profiles_sql(spid)))
+                .await
+                .expect("profiles poll");
+            let stats = crate::live::parse_profiles(&sets).expect("parse profiles");
+            if !stats.is_empty() {
+                saw_rows = true;
+                for s in &stats {
+                    best_count = best_count.max(s.row_count);
+                }
+            }
+            if heavy.is_finished() {
+                break;
+            }
+        }
+        heavy.await.expect("heavy task").expect("heavy query");
+
+        assert!(saw_rows, "no dm_exec_query_profiles rows observed mid-run");
+        assert!(best_count > 0, "observed row counts stayed at zero");
+    }
+
     /// F1: the sp_executesql path reports DML Done counts; SELECTs report 0
     /// (their rows are counted separately) and `SET NOCOUNT ON` stays silent.
     /// Same env gating as the other live tests.
@@ -6022,6 +6127,7 @@ mod tests {
         let session = MssqlSession {
             conn: Mutex::new(None),
             query_timeout_secs: None,
+            spid: AtomicU32::new(0),
         };
         let opts = BrowseOptions::default();
         let err = session
@@ -6063,6 +6169,7 @@ mod tests {
         let session = MssqlSession {
             conn: Mutex::new(None),
             query_timeout_secs: None,
+            spid: AtomicU32::new(0),
         };
         let opts = BrowseOptions::default();
         let err = session
@@ -6091,6 +6198,7 @@ mod tests {
         let session = MssqlSession {
             conn: Mutex::new(None),
             query_timeout_secs: None,
+            spid: AtomicU32::new(0),
         };
         let opts = BrowseOptions::default();
         // Unknown kind -> Config error (fires before any query).
@@ -6153,6 +6261,7 @@ mod tests {
         let session = MssqlSession {
             conn: Mutex::new(None),
             query_timeout_secs: None,
+            spid: AtomicU32::new(0),
         };
         let err = session
             .completion_context(Some(""))
@@ -6347,6 +6456,7 @@ mod tests {
         let session = MssqlSession {
             conn: Mutex::new(None),
             query_timeout_secs: None,
+            spid: AtomicU32::new(0),
         };
         // Root node.
         let err = session

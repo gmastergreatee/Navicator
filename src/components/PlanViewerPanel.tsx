@@ -11,10 +11,11 @@
  * hidden, never guessed.
  */
 
-import { useState } from "react";
-import type { PlanNode } from "../api";
+import { useEffect, useState } from "react";
+import type { LiveNodeStat, PlanNode } from "../api";
 import { en as t } from "../i18n/en";
-import { planStateFor, usePlans } from "../editor/planStore";
+import { planStateFor, pollLive, plans, usePlans } from "../editor/planStore";
+import { runStateFor, useRuns } from "../editor/runs";
 
 /** One flattened operator row: pre-order position + the node itself. */
 export interface PlanRow {
@@ -23,6 +24,13 @@ export interface PlanRow {
   /** Share of the root's estimated cost, in percent; null when either cost
    *  is missing or the root costs nothing (division undefined). */
   costPct: number | null;
+}
+
+/** One plan row enriched with the live rows-in-flight count (R2.2). */
+export interface LivePlanRow extends PlanRow {
+  /** The live count for this operator at the last poll; null = no match,
+   *  so the overlay hides for this row. */
+  liveRows: number | null;
 }
 
 /** Pre-order flatten of the plan forest with per-root cost shares. Exported
@@ -41,15 +49,55 @@ export function flattenPlan(roots: PlanNode[]): PlanRow[] {
   return out;
 }
 
+/**
+ * R2.2: merge live stats onto flattened plan rows by node id. The DMV's
+ * node_id is numeric while the plan's is a string attribute — both sides are
+ * stringified, so "0" matches 0 and vice versa. A row with no matching stat
+ * gets null (no overlay); stats that match no node are ignored. Pure and
+ * exported for tests.
+ */
+export function mergeLive(rows: PlanRow[], stats: LiveNodeStat[]): LivePlanRow[] {
+  const byId = new Map<string, LiveNodeStat>();
+  for (const s of stats) byId.set(String(s.node_id), s);
+  return rows.map((row) => {
+    const key = row.node.node_id !== null ? String(row.node.node_id) : null;
+    const match = key !== null ? byId.get(key) : undefined;
+    return { ...row, liveRows: match ? match.row_count : null };
+  });
+}
+
 /** Locale number for a row estimate (996 → "996"; 1.5 stays "1.5"). */
 function rowsLabel(rows: number): string {
   return rows.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
 export default function PlanViewerPanel({ connId }: { connId: string }) {
-  usePlans(); // subscribe — re-render when the plan lands
+  usePlans(); // subscribe — re-render when the plan or live stats land
+  useRuns(); // subscribe — re-render when a run starts/ends
   const st = planStateFor(connId);
+  const running = runStateFor(connId).running;
   const [selected, setSelected] = useState<number | null>(null);
+
+  // R2.2: poll the live rows-in-flight while a run is in flight (the plan
+  // panel is mounted, so "open" is implicit); clear the overlay when the run
+  // ends. The clear only fires once polling has happened (livePoll > 0), so
+  // a seeded/foreign state is never clobbered on mount; the livePoll bump
+  // invalidates any poll still in flight — its stale completion drops on the
+  // floor instead of re-arming the overlay.
+  useEffect(() => {
+    if (!running) {
+      if (st.livePoll > 0) {
+        plans.patch(connId, { liveStats: [], liveError: null, livePoll: st.livePoll + 1 });
+      }
+      return;
+    }
+    void pollLive(connId); // first sample immediately
+    const timer = setInterval(() => {
+      void pollLive(connId);
+    }, 250);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connId, running]);
 
   if (st.loading) {
     return (
@@ -77,12 +125,18 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
     );
   }
 
-  const rows = flattenPlan(st.nodes);
+  const rows = mergeLive(flattenPlan(st.nodes), st.liveStats);
   const sel = selected !== null ? rows[selected] : undefined;
+  const showLive = running && (st.liveStats.length > 0 || st.liveError !== null);
 
   return (
     <div className="nv-plan">
       <p className="nv-hint">{t.plan.estimatedNote}</p>
+      {showLive && (
+        <p className="nv-hint nv-plan-live-note" role="status">
+          {st.liveError !== null ? t.plan.liveErrorNote(st.liveError) : t.plan.liveNote}
+        </p>
+      )}
       <div className="nv-plan-split">
         <div className="nv-plan-tree" role="tree" aria-label={t.plan.title}>
           {rows.map((row, i) => (
@@ -102,6 +156,11 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
               )}
               {row.node.rows !== null && (
                 <span className="nv-plan-metric">{t.plan.rows(rowsLabel(row.node.rows))}</span>
+              )}
+              {row.liveRows !== null && (
+                <span className="nv-plan-metric nv-plan-live">
+                  {t.plan.liveRows(rowsLabel(row.liveRows))}
+                </span>
               )}
             </button>
           ))}
@@ -131,6 +190,12 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
               <dd>
                 {sel.node.rows !== null ? rowsLabel(sel.node.rows) : t.plan.notReported}
               </dd>
+              {sel.liveRows !== null && (
+                <>
+                  <dt>{t.plan.liveRowsLabel}</dt>
+                  <dd>{rowsLabel(sel.liveRows)}</dd>
+                </>
+              )}
               <dt>{t.plan.parallel}</dt>
               <dd>
                 {sel.node.parallel === null

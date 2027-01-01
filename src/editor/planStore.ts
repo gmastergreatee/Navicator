@@ -9,8 +9,8 @@
  */
 
 import { useSyncExternalStore } from "react";
-import type { PlanNode } from "../api";
-import { executionPlan } from "../api";
+import type { LiveNodeStat, PlanNode } from "../api";
+import { executionPlan, liveStats } from "../api";
 
 export interface PlanState {
   loading: boolean;
@@ -19,6 +19,13 @@ export interface PlanState {
   error: string | null;
   /** Monotonic per connection; stale completions are ignored. */
   generation: number;
+  /** R2.2: live rows-in-flight of the most recent poll (empty until the
+   *  first successful poll while a run is in flight). */
+  liveStats: LiveNodeStat[];
+  /** R2.2: the most recent poll error — the overlay hides while non-null. */
+  liveError: string | null;
+  /** R2.2: monotonic per connection; stale poll completions are ignored. */
+  livePoll: number;
 }
 
 export interface PlansState {
@@ -28,7 +35,15 @@ export interface PlansState {
 const initialState: PlansState = { byConnection: {} };
 
 function blankPlan(): PlanState {
-  return { loading: false, nodes: [], error: null, generation: 0 };
+  return {
+    loading: false,
+    nodes: [],
+    error: null,
+    generation: 0,
+    liveStats: [],
+    liveError: null,
+    livePoll: 0,
+  };
 }
 
 type Listener = () => void;
@@ -104,4 +119,24 @@ export async function requestPlan(
 /** Test seam: reset all state. */
 export function resetPlans(): void {
   plans.replaceAll(structuredClone(initialState));
+}
+
+/**
+ * R2.2: poll the live rows-in-flight for one live-stats tick. The caller
+ * (PlanViewerPanel) owns the interval and only calls this while a run is in
+ * flight; a superseding tick drops the stale completion on the floor via the
+ * generation guard — same contract as requestPlan. Any error (permission,
+ * closed session) lands as `liveError` and the overlay hides.
+ */
+export async function pollLive(connectionId: string): Promise<void> {
+  const generation = planStateFor(connectionId).livePoll + 1;
+  plans.patch(connectionId, { livePoll: generation, liveError: null });
+  try {
+    const stats = await liveStats(connectionId);
+    if (planStateFor(connectionId).livePoll !== generation) return; // superseded
+    plans.patch(connectionId, { liveStats: stats, liveError: null });
+  } catch (e) {
+    if (planStateFor(connectionId).livePoll !== generation) return;
+    plans.patch(connectionId, { liveStats: [], liveError: e instanceof Error ? e.message : String(e) });
+  }
 }

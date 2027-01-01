@@ -19,6 +19,7 @@ use crate::editor::{
     RunOutcome, RunProgress, RunRegistry, chunk_rows, decode_input, eta_ms, field_to_value,
     preview, run_script, split_batches, write_csv,
 };
+use crate::live::{LiveNodeStat, LivePool, parse_profiles, profiles_sql};
 use crate::plan::PlanNode;
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
@@ -237,11 +238,14 @@ pub async fn connection_ping(
 pub async fn connection_close(
     pool: State<'_, SessionPool>,
     editor_pool: State<'_, EditorPool>,
+    live_pool: State<'_, LivePool>,
     results: State<'_, ResultStore>,
     id: String,
 ) -> Result<(), String> {
     pool.close(&id).await;
     editor_pool.close(&id).await;
+    // R2.2: the live-stats poll session lives under "{id}:live".
+    live_pool.close(&format!("{id}:live")).await;
     results.drop_connection(&id);
     Ok(())
 }
@@ -428,6 +432,46 @@ pub async fn execution_plan(
         return Err("the server returned no execution plan for this script".into());
     }
     Ok(roots)
+}
+
+/// R2.2: live rows-in-flight for the connection's in-flight editor batch.
+/// The editor session's mutex is held for the WHOLE batch, so it cannot poll
+/// itself — the DMV read goes through a SECOND connection ([`LivePool`],
+/// keyed `"{id}:live"`) and correlates by the editor session's connect-time
+/// spid ([`Session::server_spid`]). Empty when no editor session is open or
+/// its spid is unknown — the UI simply shows no overlay. Permission errors
+/// (dm_exec_query_profiles needs VIEW SERVER STATE / PERFORMANCE STATE)
+/// surface as the backend's error string; the frontend hides the overlay.
+#[tauri::command]
+pub async fn live_stats(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    editor_pool: State<'_, EditorPool>,
+    live_pool: State<'_, LivePool>,
+    connection_id: String,
+) -> Result<Vec<LiveNodeStat>, String> {
+    let editor = match editor_pool.get(&connection_id) {
+        Some(s) => s,
+        None => return Ok(Vec::new()), // no run in flight
+    };
+    let spid = match editor.server_spid() {
+        Some(s) => s,
+        None => return Ok(Vec::new()), // engine cannot correlate
+    };
+    let config = storage.connection_config(&connection_id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = drivers
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let poller = live_pool
+        .open(driver, &format!("{connection_id}:live"), &config)
+        .await
+        .map_err(crate::editor::err)?;
+    let sets = poller
+        .query(&QueryRequest::sql(profiles_sql(spid)))
+        .await
+        .map_err(crate::editor::err)?;
+    parse_profiles(&sets)
 }
 
 /// One SHOWPLAN session query with the configured timeout. The request is

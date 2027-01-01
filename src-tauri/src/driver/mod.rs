@@ -169,6 +169,13 @@ impl Session for LoggingSession {
             .await
     }
 
+    /// R2.2: pass the engine spid through — the pool hands out THIS wrapper,
+    /// so a dropped delegation here silently empties the live-stats overlay
+    /// (probe: 19 DMV rows visible from a second connection, overlay empty).
+    fn server_spid(&self) -> Option<u32> {
+        self.inner.server_spid()
+    }
+
     async fn close(&self) -> DriverResult<()> {
         self.inner.close().await
     }
@@ -349,6 +356,14 @@ pub trait Session: Send + Sync {
         Err(DriverError::Config(
             "ER diagrams are not supported by this engine".into(),
         ))
+    }
+    /// R2.2: the engine-side session id of this session (SQL Server spid),
+    /// for correlating `sys.dm_exec_query_profiles` rows with the session.
+    /// `None` = unknown (engines cache it at connect time; never a round
+    /// trip — the session may be mid-batch behind its own mutex). The live
+    /// stats overlay hides itself when this is `None`.
+    fn server_spid(&self) -> Option<u32> {
+        None
     }
     /// Close the session. Idempotent.
     async fn close(&self) -> DriverResult<()>;
@@ -988,6 +1003,92 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].connection_id, "c-wrap");
         assert_eq!(all[0].sql, "SELECT 2");
+    }
+
+    /// R2.2 regression: the pool wraps every session in `LoggingSession`, and
+    /// `live_stats` reads the spid through that wrapper. A wrapper that drops
+    /// the delegation makes the live overlay silently empty (probe: 19 DMV
+    /// rows visible from a second connection, `live_stats` returned none).
+    #[tokio::test]
+    async fn pooled_session_preserves_server_spid() {
+        struct SpidSession {
+            spid: Option<u32>,
+            closed: Arc<AtomicBool>,
+        }
+        #[async_trait]
+        impl Session for SpidSession {
+            async fn query(&self, _q: &QueryRequest) -> DriverResult<Vec<RowSet>> {
+                Ok(Vec::new())
+            }
+            async fn browse(&self, _parent: NodeId, _opts: &BrowseOptions) -> DriverResult<Vec<TreeNode>> {
+                Ok(Vec::new())
+            }
+            async fn ddl(&self, _node: NodeId) -> DriverResult<String> {
+                Ok(String::new())
+            }
+            async fn completion_context(&self, _database: Option<&str>) -> DriverResult<Vec<CompletionItem>> {
+                Ok(Vec::new())
+            }
+            fn server_spid(&self) -> Option<u32> {
+                self.spid
+            }
+            async fn close(&self) -> DriverResult<()> {
+                self.closed.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        struct SpidDriver {
+            spid: Option<u32>,
+        }
+        #[async_trait]
+        impl Driver for SpidDriver {
+            fn id(&self) -> &'static str {
+                "spid-fixture"
+            }
+            fn display_name(&self) -> &'static str {
+                "Spid fixture"
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities {
+                    sql_editor: true,
+                    catalog_browser: true,
+                    crud_grid: true,
+                    er_diagrams: true,
+                    transactions: true,
+                    bulk_import: true,
+                    batch_execution: true,
+                }
+            }
+            async fn connect(&self, _cfg: &ConnectionConfig) -> DriverResult<Box<dyn Session>> {
+                Ok(Box::new(SpidSession {
+                    spid: self.spid,
+                    closed: Arc::new(AtomicBool::new(false)),
+                }))
+            }
+        }
+        // The wrapper alone must delegate …
+        let bare: Arc<dyn Session> = Arc::new(SpidSession {
+            spid: Some(52),
+            closed: Arc::new(AtomicBool::new(false)),
+        });
+        assert_eq!(
+            LoggingSession::new(bare, "c-spid".into(), None).server_spid(),
+            Some(52),
+            "wrapper delegation"
+        );
+        // … and the pool's open path (the wrapper the app actually hands out)
+        // must preserve it — including the None (unknown) case.
+        let pool = SessionPool::new();
+        let known = pool
+            .open(&SpidDriver { spid: Some(63) }, "c-spid-known", &dummy_cfg())
+            .await
+            .expect("open");
+        assert_eq!(known.server_spid(), Some(63), "pooled delegation");
+        let unknown = pool
+            .open(&SpidDriver { spid: None }, "c-spid-unknown", &dummy_cfg())
+            .await
+            .expect("open");
+        assert_eq!(unknown.server_spid(), None, "pooled unknown stays None");
     }
 
     #[tokio::test]
