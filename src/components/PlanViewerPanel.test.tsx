@@ -20,10 +20,11 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import PlanViewerPanel, { flattenPlan, mergeLive } from "./PlanViewerPanel";
+import PlanViewerPanel, { flattenPlan, mergeLive, signedDelta } from "./PlanViewerPanel";
 import type { PlanNode } from "../api";
 import { en as t } from "../i18n/en";
 import { plans, resetPlans, type PlanState } from "../editor/planStore";
+import { resetBaselines } from "../editor/planBaselines";
 import { resetRuns, runs } from "../editor/runs";
 
 function node(partial: Partial<PlanNode> & { operator: string }): PlanNode {
@@ -81,12 +82,16 @@ function seed(state: Partial<PlanState>): void {
 beforeEach(() => {
   resetPlans();
   resetRuns();
+  resetBaselines();
+  localStorage.clear();
 });
 
 afterEach(() => {
   cleanup();
   resetPlans();
   resetRuns();
+  resetBaselines();
+  localStorage.clear();
 });
 
 describe("flattenPlan", () => {
@@ -228,5 +233,75 @@ describe("PlanViewerPanel", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(screen.getByText(/Live stats unavailable/)).toBeTruthy();
+  });
+});
+
+describe("PlanViewerPanel baselines (R2.3)", () => {
+  it("saving requires a name; an empty name shows the error", () => {
+    seed({ nodes: FIXTURE });
+    render(<PlanViewerPanel connId="c1" />);
+    fireEvent.click(screen.getByRole("button", { name: t.plan.saveBaseline }));
+    expect(screen.getByRole("alert").textContent).toBe(t.plan.needBaselineName);
+  });
+
+  it("saves a baseline, confirms, and offers it in the compare select", () => {
+    seed({ nodes: FIXTURE });
+    render(<PlanViewerPanel connId="c1" />);
+    const input = screen.getByPlaceholderText(t.plan.baselineNamePlaceholder);
+    fireEvent.change(input, { target: { value: "baseline-1" } });
+    fireEvent.click(screen.getByRole("button", { name: t.plan.saveBaseline }));
+    expect(screen.getByRole("status").textContent).toBe(t.plan.baselineSaved);
+    const select = screen.getByRole("combobox", { name: t.plan.compareBaseline }) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toContain("baseline-1");
+    // The saved baseline survives a re-render of the same connection.
+    cleanup();
+    render(<PlanViewerPanel connId="c1" />);
+    const select2 = screen.getByRole("combobox", { name: t.plan.compareBaseline }) as HTMLSelectElement;
+    expect([...select2.options].map((o) => o.textContent)).toContain("baseline-1");
+  });
+
+  it("selecting a baseline shows the comparison with regression flags", () => {
+    seed({ nodes: FIXTURE });
+    render(<PlanViewerPanel connId="c1" />);
+    fireEvent.change(screen.getByPlaceholderText(t.plan.baselineNamePlaceholder), {
+      target: { value: "base" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t.plan.saveBaseline }));
+    // Mutate the live plan: Nested Loops cost grows 0.0033649 → 0.01.
+    seed({
+      nodes: [
+        node({
+          operator: "Nested Loops",
+          cost: 0.01,
+          rows: 996,
+          children: [
+            node({ operator: "Clustered Index Scan", cost: 0.003185, rows: 996 }),
+            node({ operator: "Key Lookup", cost: 0.0001, rows: 1 }),
+          ],
+        }),
+      ],
+    });
+    const select = screen.getByRole("combobox", { name: t.plan.compareBaseline }) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: [...select.options][1]!.value } });
+    expect(screen.getByText(t.plan.diffTitle("base"))).toBeTruthy();
+    expect(screen.getAllByText(t.plan.regressedBadge).length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(t.plan.costDelta(signedDelta(0.01 - 0.0033649))),
+    ).toBeTruthy();
+  });
+
+  it("deleting the selected baseline clears the comparison", () => {
+    seed({ nodes: FIXTURE });
+    render(<PlanViewerPanel connId="c1" />);
+    fireEvent.change(screen.getByPlaceholderText(t.plan.baselineNamePlaceholder), {
+      target: { value: "tmp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t.plan.saveBaseline }));
+    const select = screen.getByRole("combobox", { name: t.plan.compareBaseline }) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: [...select.options][1]!.value } });
+    expect(screen.getByText(t.plan.diffTitle("tmp"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t.plan.deleteBaseline }));
+    expect(screen.queryByText(t.plan.diffTitle("tmp"))).toBeNull();
+    expect(screen.getByText(t.plan.noBaselines)).toBeTruthy();
   });
 });

@@ -15,6 +15,13 @@ import { useEffect, useState } from "react";
 import type { LiveNodeStat, PlanNode } from "../api";
 import { en as t } from "../i18n/en";
 import { planStateFor, pollLive, plans, usePlans } from "../editor/planStore";
+import {
+  deleteBaseline,
+  diffPlans,
+  loadBaselines,
+  saveBaseline,
+  type PlanBaseline,
+} from "../editor/planBaselines";
 import { runStateFor, useRuns } from "../editor/runs";
 
 /** One flattened operator row: pre-order position + the node itself. */
@@ -71,12 +78,37 @@ function rowsLabel(rows: number): string {
   return rows.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
+/** Signed delta for a baseline comparison (+0.005 / -0.002 / 0). */
+export function signedDelta(d: number): string {
+  const s = d.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  return d > 0 ? `+${s}` : s;
+}
+
 export default function PlanViewerPanel({ connId }: { connId: string }) {
   usePlans(); // subscribe — re-render when the plan or live stats land
   useRuns(); // subscribe — re-render when a run starts/ends
   const st = planStateFor(connId);
   const running = runStateFor(connId).running;
   const [selected, setSelected] = useState<number | null>(null);
+  // R2.3: plan baselines — saved plan snapshots per connection, compared
+  // against the current plan with regression flags.
+  const [baselineScope, setBaselineScope] = useState(connId);
+  const [baselineList, setBaselineList] = useState<PlanBaseline[]>(() => loadBaselines(connId));
+  const [baselineName, setBaselineName] = useState("");
+  const [baselineId, setBaselineId] = useState<string | null>(null);
+  const [baselineError, setBaselineError] = useState<string | null>(null);
+  const [baselineSaved, setBaselineSaved] = useState(false);
+
+  // Resync when the panel switches connection: render-time state reset (the
+  // react-hooks rule only flags setState inside effects).
+  if (baselineScope !== connId) {
+    setBaselineScope(connId);
+    setBaselineList(loadBaselines(connId));
+    setBaselineName("");
+    setBaselineId(null);
+    setBaselineError(null);
+    setBaselineSaved(false);
+  }
 
   // R2.2: poll the live rows-in-flight while a run is in flight (the plan
   // panel is mounted, so "open" is implicit); clear the overlay when the run
@@ -98,6 +130,27 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, running]);
+
+  const onSaveBaseline = (): void => {
+    const name = baselineName.trim();
+    if (name === "") {
+      setBaselineError(t.plan.needBaselineName);
+      return;
+    }
+    setBaselineList(saveBaseline(connId, name, st.nodes));
+    setBaselineName("");
+    setBaselineError(null);
+    setBaselineSaved(true);
+  };
+
+  const onDeleteBaseline = (): void => {
+    if (baselineId === null) return;
+    setBaselineList(deleteBaseline(connId, baselineId));
+    setBaselineId(null);
+  };
+
+  const baseline = baselineList.find((b) => b.id === baselineId) ?? null;
+  const diff = baseline !== null ? diffPlans(baseline.nodes, st.nodes) : null;
 
   if (st.loading) {
     return (
@@ -137,6 +190,54 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
           {st.liveError !== null ? t.plan.liveErrorNote(st.liveError) : t.plan.liveNote}
         </p>
       )}
+      <div className="nv-plan-toolbar">
+        <input
+          className="nv-plan-baseline-name"
+          type="text"
+          placeholder={t.plan.baselineNamePlaceholder}
+          aria-label={t.plan.baselineNamePlaceholder}
+          value={baselineName}
+          onChange={(e) => {
+            setBaselineName(e.target.value);
+            setBaselineSaved(false);
+          }}
+        />
+        <button type="button" className="nv-btn sm" onClick={onSaveBaseline}>
+          {t.plan.saveBaseline}
+        </button>
+        <select
+          className="nv-plan-baseline-select"
+          aria-label={t.plan.compareBaseline}
+          value={baselineId ?? ""}
+          onChange={(e) => {
+            setBaselineId(e.target.value === "" ? null : e.target.value);
+            setBaselineSaved(false);
+          }}
+        >
+          <option value="">{t.plan.compareBaseline}</option>
+          {baselineList.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+        {baseline !== null && (
+          <button type="button" className="nv-btn sm" onClick={onDeleteBaseline}>
+            {t.plan.deleteBaseline}
+          </button>
+        )}
+        {baselineList.length === 0 && <span className="nv-muted">{t.plan.noBaselines}</span>}
+        {baselineSaved && (
+          <span className="nv-muted" role="status">
+            {t.plan.baselineSaved}
+          </span>
+        )}
+        {baselineError !== null && (
+          <span className="nv-form-error" role="alert">
+            {baselineError}
+          </span>
+        )}
+      </div>
       <div className="nv-plan-split">
         <div className="nv-plan-tree" role="tree" aria-label={t.plan.title}>
           {rows.map((row, i) => (
@@ -210,6 +311,43 @@ export default function PlanViewerPanel({ connId }: { connId: string }) {
           </aside>
         )}
       </div>
+      {diff !== null && baseline !== null && (
+        <section className="nv-plan-diff" aria-label={t.plan.diffTitle(baseline.name)}>
+          <header className="nv-plan-diff-head">
+            <strong>{t.plan.diffTitle(baseline.name)}</strong>
+            {diff.regressed && (
+              <span className="nv-plan-diff-badge">{t.plan.regressedBadge}</span>
+            )}
+          </header>
+          {diff.matched.map((m, i) => (
+            <div key={i} className={`nv-plan-diff-row${m.regressed ? " regressed" : ""}`}>
+              <span className="nv-plan-op">{m.operator}</span>
+              {m.costDelta !== null && (
+                <span className="nv-plan-metric">
+                  {t.plan.costDelta(signedDelta(m.costDelta))}
+                </span>
+              )}
+              {m.rowsDelta !== null && (
+                <span className="nv-plan-metric">
+                  {t.plan.rowsDelta(signedDelta(m.rowsDelta))}
+                </span>
+              )}
+              {m.regressed && (
+                <span className="nv-plan-metric nv-plan-diff-badge">{t.plan.regressedBadge}</span>
+              )}
+            </div>
+          ))}
+          {diff.matched.length === 0 && diff.added.length === 0 && diff.removed.length === 0 && (
+            <p className="nv-muted">{t.plan.noDifferences}</p>
+          )}
+          {diff.removed.length > 0 && (
+            <p className="nv-muted">{t.plan.removedLabel} {diff.removed.join(", ")}</p>
+          )}
+          {diff.added.length > 0 && (
+            <p className="nv-muted">{t.plan.addedLabel} {diff.added.join(", ")}</p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

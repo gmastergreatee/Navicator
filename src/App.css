@@ -4446,3 +4446,69 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   margin: 0;
   word-break: break-word;
 }
+
+/* R2.3: plan baselines — save/compare toolbar + diff strip. */
+.nv-plan-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nv-plan-baseline-name {
+  min-width: 0;
+  width: 160px;
+  background: var(--nv-bg);
+  border: 1px solid var(--nv-border);
+  color: var(--nv-text);
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.nv-plan-baseline-select {
+  max-width: 180px;
+  background: var(--nv-bg);
+  border: 1px solid var(--nv-border);
+  color: var(--nv-text);
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.nv-plan-diff {
+  flex: 0 0 auto;
+  max-height: 35%;
+  overflow-y: auto;
+  border: 1px solid var(--nv-border);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.nv-plan-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid var(--nv-border);
+  padding-bottom: 4px;
+}
+
+.nv-plan-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nv-plan-diff-row.regressed {
+  color: var(--nv-warning);
+}
+
+.nv-plan-diff-badge {
+  border: 1px solid var(--nv-danger);
+  color: var(--nv-danger);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 11px;
+}
