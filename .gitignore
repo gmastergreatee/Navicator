@@ -16,6 +16,29 @@ dist-ssr
 .navicator-updater.key
 .navicator-updater.key.pub
 
+# Personal workflow scratch (kept local, not uploaded)
+build-out.txt
+cargo-out.txt
+clippy-out.txt
+f1-live-out.txt
+lint-out.txt
+probe-out.txt
+probe9-out.txt
+test-out.txt
+tsc-out.txt
+scripts/*-out.txt
+scripts/*.ps1
+scripts/probe-*
+scripts/*-dbg*
+scripts/ssms-debug*
+scripts/ssms-state*
+scripts/verify-*
+scripts/visual-crop*
+scripts/visual-drag.mjs
+scripts/visual-layout.mjs
+scripts/visual-resize.mjs
+scripts/visual-simplify.mjs
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

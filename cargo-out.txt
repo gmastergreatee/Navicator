@@ -1,7 +1,0 @@
-﻿cargo : error: could not find `Cargo.toml` in `D:\Testing\navicator` or any parent directory
-At line:1 char:57
-+ ... uild.rs).LastWriteTime = Get-Date; cargo build --release 2>&1 | Out-F ...
-+                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (error: could no...arent directory:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
- 
