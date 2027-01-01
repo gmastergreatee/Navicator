@@ -106,6 +106,7 @@ function spyActions(): MenuActions {
     openQueryLog: vi.fn(),
     openTemplateExplorer: vi.fn(),
     openPlanViewer: vi.fn(),
+    openQueryStore: vi.fn(),
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
@@ -375,33 +376,38 @@ describe("View menu", () => {
     expect(actions.gridFilter).toHaveBeenCalledTimes(1);
   });
 
-  it("M8: Query History / Snippets / Query Log / Template Explorer / Execution Plan are always enabled (no selection or grid gate)", () => {
+  it("M8: Query History / Snippets / Query Log / Template Explorer / Execution Plan / Query Store are always enabled (no selection or grid gate)", () => {
     const sections = buildMenu(baseState(), actions, en);
     const history = find(sections, "view.history");
     const snippets = find(sections, "view.snippets");
     const queryLog = find(sections, "view.queryLog");
     const templates = find(sections, "view.templates");
     const planViewer = find(sections, "view.planViewer");
+    const queryStore = find(sections, "view.queryStore");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
     expect(queryLog.label).toBe(en.menu.queryLog);
     expect(templates.label).toBe(en.menu.templateExplorer);
     expect(planViewer.label).toBe(en.menu.executionPlan);
+    expect(queryStore.label).toBe(en.menu.queryStore);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
     expect(queryLog.enabled).not.toBe(false);
     expect(templates.enabled).not.toBe(false);
     expect(planViewer.enabled).not.toBe(false);
+    expect(queryStore.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
     queryLog.run!();
     templates.run!();
     planViewer.run!();
+    queryStore.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
     expect(actions.openTemplateExplorer).toHaveBeenCalledTimes(1);
     expect(actions.openPlanViewer).toHaveBeenCalledTimes(1);
+    expect(actions.openQueryStore).toHaveBeenCalledTimes(1);
   });
 
   it("audit #142: panel checkmarks mirror the live dock registry", () => {
@@ -412,6 +418,7 @@ describe("View menu", () => {
         PANEL_ID.queryLog,
         PANEL_ID.templateExplorer,
         PANEL_ID.planViewer,
+        PANEL_ID.queryStore,
       ]) {
         if (dockStore.getState().layout.panels[id]) dockClose(id);
       }
@@ -450,6 +457,11 @@ describe("View menu", () => {
     dockEnsure(PANEL_ID.planViewer, "planViewer", en.menu.executionPlan);
     sections = buildMenu(baseState(), actions, en);
     expect(find(sections, "view.planViewer").checked).toBe(true);
+
+    // R2.4: the Query Store panel mirrors like any other opt-in panel.
+    dockEnsure(PANEL_ID.queryStore, "queryStore", en.menu.queryStore);
+    sections = buildMenu(baseState(), actions, en);
+    expect(find(sections, "view.queryStore").checked).toBe(true);
 
     closeAll();
   });

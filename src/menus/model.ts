@@ -105,6 +105,8 @@ export interface MenuActions {
   openTemplateExplorer: () => void;
   // R2.1 — Execution Plan viewer panel (estimated plans, planStore).
   openPlanViewer: () => void;
+  // R2.4 — Query Store panel (top queries, regressions, forced plans).
+  openQueryStore: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -272,6 +274,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.executionPlan,
           checked: panelOpen(PANEL_ID.planViewer),
           run: actions.openPlanViewer,
+        },
+        {
+          id: "view.queryStore",
+          label: t.menu.queryStore,
+          checked: panelOpen(PANEL_ID.queryStore),
+          run: actions.openQueryStore,
         },
         {
           id: "view.queryLog",

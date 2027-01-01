@@ -141,6 +141,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.queryLog);
         },
       },
+      {
+        // R2.4 — Query Store panel (top queries, regressions, forced plans).
+        key: "cmd-querystore",
+        section: "commands",
+        label: t.palette.queryStore,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.queryStore, "queryStore", t.menu.queryStore);
+          dockActivate(PANEL_ID.queryStore);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

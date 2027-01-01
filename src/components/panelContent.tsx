@@ -30,6 +30,7 @@ import SnippetsPanel from "./SnippetsPanel";
 import TemplateExplorer from "./TemplateExplorer";
 import QueryLogPanel from "./QueryLogPanel";
 import PlanViewerPanel from "./PlanViewerPanel";
+import QueryStorePanel from "./QueryStorePanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -116,6 +117,18 @@ export function renderPanelContent(panelId: string): ReactNode {
       // R2.1: estimated execution plan for the connection's last plan
       // request (planStore); empty state until a request lands.
       return selected ? <PlanViewerPanel connId={selected.id} /> : <div className="nv-dock-hint">{t.dock.empty}</div>;
+    case "queryStore":
+      // R2.4: Query Store panel — DB picker inside the panel (same default
+      // preference as the diagram: selected tree node's DB, then the
+      // connection default).
+      return selected ? (
+        <QueryStorePanel
+          connId={selected.id}
+          defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
+        />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
     default:
       return <div className="nv-dock-hint">{t.dock.empty}</div>;
   }

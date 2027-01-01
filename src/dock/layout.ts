@@ -117,6 +117,7 @@ export const BASE_PANEL_TYPES = [
   "queryLog",
   "templateExplorer",
   "planViewer",
+  "queryStore",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -163,6 +164,7 @@ export const PANEL_ID = {
   queryLog: "main:querylog",
   templateExplorer: "main:templates",
   planViewer: "main:planviewer",
+  queryStore: "main:querystore",
 } as const;
 
 /**
@@ -796,6 +798,7 @@ export function typeTitle(type: string): string {
     queryLog: "Query Log",
     templateExplorer: "Template Explorer",
     planViewer: "Execution Plan",
+    queryStore: "Query Store",
   };
   return type
     .split(",")

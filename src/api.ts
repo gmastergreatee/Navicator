@@ -941,6 +941,125 @@ export async function queryLogClear(): Promise<number> {
   return invoke<number>("query_log_clear");
 }
 
+// --- R2.4: Query Store ------------------------------------------------------
+
+/** Query Store state for one database (mirrors querystore.rs QsStatus). */
+export interface QsStatus {
+  enabled: boolean;
+  state: string;
+  capture_mode: string;
+  storage_used_mb: number;
+  storage_max_mb: number;
+  interval_minutes: number;
+}
+
+/** One aggregated top-resource-query row (mirrors QsQueryStat). */
+export interface QsQueryStat {
+  query_id: number;
+  query_text: string;
+  executions: number;
+  avg_duration_us: number;
+  total_duration_us: number;
+  avg_cpu_us: number;
+  avg_logical_reads: number;
+  last_execution: string | null;
+}
+
+/** Latest-interval-vs-baseline regression (mirrors QsRegression). */
+export interface QsRegression {
+  query_id: number;
+  query_text: string;
+  baseline_avg_us: number;
+  latest_avg_us: number;
+  ratio: number;
+  interval: string;
+}
+
+/** One plan row (mirrors QsPlan). */
+export interface QsPlan {
+  plan_id: number;
+  query_id: number;
+  query_text: string;
+  forced: boolean;
+  forcing_type: string;
+  force_failure_count: number;
+  force_failure_reason: string;
+  plan_hash: string;
+  executions: number;
+  avg_duration_us: number;
+}
+
+export async function queryStoreStatus(
+  connectionId: string,
+  database: string | null,
+): Promise<QsStatus> {
+  return invoke<QsStatus>("query_store_status", { connectionId, database });
+}
+
+export async function queryStoreSetEnabled(
+  connectionId: string,
+  database: string | null,
+  enabled: boolean,
+): Promise<QsStatus> {
+  return invoke<QsStatus>("query_store_set_enabled", { connectionId, database, enabled });
+}
+
+export async function queryStoreTopQueries(
+  connectionId: string,
+  database: string | null,
+  top?: number,
+): Promise<QsQueryStat[]> {
+  return invoke<QsQueryStat[]>("query_store_top_queries", {
+    connectionId,
+    database,
+    top: top ?? null,
+  });
+}
+
+export async function queryStoreRegressions(
+  connectionId: string,
+  database: string | null,
+  threshold?: number,
+): Promise<QsRegression[]> {
+  return invoke<QsRegression[]>("query_store_regressions", {
+    connectionId,
+    database,
+    threshold: threshold ?? null,
+  });
+}
+
+export async function queryStorePlans(
+  connectionId: string,
+  database: string | null,
+  queryId?: number | null,
+  forcedOnly?: boolean,
+): Promise<QsPlan[]> {
+  return invoke<QsPlan[]>("query_store_plans", {
+    connectionId,
+    database,
+    queryId: queryId ?? null,
+    forcedOnly: forcedOnly ?? null,
+  });
+}
+
+export async function queryStoreForcePlan(
+  connectionId: string,
+  database: string | null,
+  queryId: number,
+  planId: number,
+): Promise<void> {
+  return invoke<void>("query_store_force_plan", { connectionId, database, queryId, planId });
+}
+
+export async function queryStoreUnforcePlan(
+  connectionId: string,
+  database: string | null,
+  queryId: number,
+  planId: number,
+): Promise<void> {
+  return invoke<void>("query_store_unforce_plan", { connectionId, database, queryId, planId });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

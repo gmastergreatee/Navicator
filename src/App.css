@@ -4512,3 +4512,153 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   padding: 0 4px;
   font-size: 11px;
 }
+
+/* ---------------------------------------------------------------------------
+ * R2.4 — Query Store panel (issue #14).
+ * ------------------------------------------------------------------------- */
+
+.nv-qs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nv-qs-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.nv-qs-db {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.nv-qs-db select {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.nv-qs-btn {
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.nv-qs-btn:hover {
+  background: var(--nv-accent-soft);
+}
+
+.nv-qs-danger {
+  border-color: var(--nv-danger);
+  color: var(--nv-danger);
+}
+
+.nv-qs-banner {
+  flex: none;
+  border: 1px solid var(--nv-border);
+  background: var(--nv-bg-sunken);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.nv-qs-error {
+  flex: none;
+  color: var(--nv-danger);
+  font-size: 12px;
+}
+
+.nv-qs-loading {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+}
+
+.nv-qs-tabs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+  border-bottom: 1px solid var(--nv-border);
+  padding-bottom: 4px;
+}
+
+.nv-qs-tab {
+  background: none;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  color: var(--nv-text-muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 3px 10px;
+}
+
+.nv-qs-tab:hover {
+  color: var(--nv-text);
+}
+
+.nv-qs-tab-on {
+  color: var(--nv-text);
+  border-bottom-color: var(--nv-accent-line);
+}
+
+.nv-qs-forcedonly {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-qs-table {
+  border-collapse: collapse;
+  font-family: var(--nv-font-editor);
+  font-size: 10.5px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  max-width: 100%;
+}
+
+.nv-qs-table th,
+.nv-qs-table td {
+  border: 1px solid var(--nv-border);
+  padding: 2px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-qs-table th {
+  color: var(--nv-text-muted);
+  background: var(--nv-bg-sunken);
+  position: sticky;
+  top: 0;
+}
+
+.nv-qs-empty {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  padding: 8px;
+}

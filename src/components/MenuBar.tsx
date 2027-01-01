@@ -253,6 +253,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
         dockActivate(PANEL_ID.planViewer);
       },
+      // R2.4 — Query Store panel (top queries, regressions, forced plans).
+      openQueryStore: () => {
+        dockEnsure(PANEL_ID.queryStore, "queryStore", t.menu.queryStore);
+        dockActivate(PANEL_ID.queryStore);
+      },
     }),
     [selectedId],
   );

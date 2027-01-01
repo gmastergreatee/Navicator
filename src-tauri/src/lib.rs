@@ -12,6 +12,7 @@ pub mod editor;
 pub mod geometry;
 pub mod live;
 pub mod plan;
+pub mod querystore;
 pub mod querylog;
 pub mod storage;
 
@@ -171,6 +172,13 @@ pub fn run() {
             commands::editor_cancel,
             commands::execution_plan,
             commands::live_stats,
+            commands::query_store_status,
+            commands::query_store_set_enabled,
+            commands::query_store_top_queries,
+            commands::query_store_regressions,
+            commands::query_store_plans,
+            commands::query_store_force_plan,
+            commands::query_store_unforce_plan,
             commands::client_statistics,
             commands::query_page,
             commands::result_sort,

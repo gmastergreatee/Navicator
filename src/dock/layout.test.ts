@@ -79,7 +79,7 @@ describe("defaultLayout", () => {
       // M6 Stage B: the diagram panel joins BASE_PANEL_TYPES but NOT the
       // built-in arrangements — it is retyped in place on demand. M8 Stage B/C:
       // history/snippets/queryLog are opt-in via ensurePanel — same, not in
-      // defaults. R2.1: planViewer is opt-in the same way.
+      // defaults. R2.1: planViewer is opt-in the same way. R2.4: queryStore too.
       const expectedPresent: Record<string, boolean> = {
         connections: true,
         tree: true,
@@ -91,6 +91,7 @@ describe("defaultLayout", () => {
         queryLog: false,
         templateExplorer: false,
         planViewer: false,
+        queryStore: false,
       };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);

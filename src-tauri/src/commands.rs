@@ -21,6 +21,11 @@ use crate::editor::{
 };
 use crate::live::{LiveNodeStat, LivePool, parse_profiles, profiles_sql};
 use crate::plan::PlanNode;
+use crate::querystore::{
+    QsPlan, QsQueryStat, QsRegression, QsStatus, parse_qs_interval_stats, parse_qs_plans,
+    parse_qs_query_stats, parse_qs_status, qs_force_sql, qs_interval_stats_sql,
+    qs_plans_sql, qs_set_enabled_sql, qs_status_sql, qs_top_queries_sql, regressions,
+};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -570,6 +575,188 @@ async fn stats_query(
         None => query.await.map_err(crate::editor::err)?,
     };
     Ok(drain(&shared))
+}
+
+// ---------------------------------------------------------------------------
+// R2.4: Query Store (issue #14) — status/enable, top resource queries,
+// regressions, plans, force/unforce. The catalog views are MSSQL-only and
+// exist only while Query Store is on for the database; [`crate::querystore`]
+// owns the SQL shapes and parsers. All reads/writes run on the connection's
+// editor session (same USE-preamble + timeout discipline as execution_plan).
+// ---------------------------------------------------------------------------
+
+/// Open the editor session for a Query Store read and USE the requested
+/// database. Returns the session plus the configured query timeout.
+async fn qs_open(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+) -> Result<(std::sync::Arc<dyn Session>, Option<u64>), String> {
+    let config = storage.connection_config(&connection_id).map_err(err)?;
+    config.validate().map_err(|errs| errs.join("; "))?;
+    let driver = drivers
+        .get(config.engine())
+        .ok_or_else(|| format!("unknown engine '{}'", config.engine()))?;
+    let session = pool
+        .open(driver, &connection_id, &config)
+        .await
+        .map_err(crate::editor::err)?;
+    let timeout = match &config {
+        ConnectionConfig::Mssql {
+            query_timeout_secs, ..
+        } => *query_timeout_secs,
+    };
+    if let Some(db) = database.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        qs_run(&*session, &format!("USE {};", quote_ident(db)), timeout).await?;
+    }
+    Ok((session, timeout))
+}
+
+/// One Query Store batch with the configured timeout (plain-batch path,
+/// same contract as [`plan_query`]).
+async fn qs_run(
+    session: &dyn Session,
+    sql: &str,
+    timeout_secs: Option<u64>,
+) -> Result<Vec<RowSet>, String> {
+    let req = QueryRequest::plain(sql);
+    let query = session.query(&req);
+    let sets = match timeout_secs {
+        Some(secs) => tokio::time::timeout(std::time::Duration::from_secs(secs), query)
+            .await
+            .map_err(|_| format!("query timed out after {secs}s"))?
+            .map_err(crate::editor::err)?,
+        None => query.await.map_err(crate::editor::err)?,
+    };
+    Ok(sets)
+}
+
+/// Query Store status for one database (banner + enable/disable state).
+#[tauri::command]
+pub async fn query_store_status(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+) -> Result<QsStatus, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &qs_status_sql(), timeout).await?;
+    parse_qs_status(&sets)
+}
+
+/// Enable (or disable — OFF discards the collected data) Query Store for the
+/// database, then report the new status.
+#[tauri::command]
+pub async fn query_store_set_enabled(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    enabled: bool,
+) -> Result<QsStatus, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database.clone()).await?;
+    let db = database
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "query store needs a database to enable".to_owned())?;
+    qs_run(&*session, &qs_set_enabled_sql(db, enabled), timeout).await?;
+    let sets = qs_run(&*session, &qs_status_sql(), timeout).await?;
+    parse_qs_status(&sets)
+}
+
+/// Top resource queries (worst total duration first). `top` clamps to 1..=500.
+#[tauri::command]
+pub async fn query_store_top_queries(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    top: Option<i64>,
+) -> Result<Vec<QsQueryStat>, String> {
+    let top = top.unwrap_or(25).clamp(1, 500) as usize;
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &qs_top_queries_sql(top), timeout).await?;
+    parse_qs_query_stats(&sets)
+}
+
+/// Queries whose latest interval average is at least `threshold` times their
+/// baseline (average of all earlier intervals). Detection is computed in the
+/// backend (pure, unit-tested) — the SQL only ships per-interval aggregates.
+#[tauri::command]
+pub async fn query_store_regressions(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    threshold: Option<f64>,
+) -> Result<Vec<QsRegression>, String> {
+    let threshold = threshold.unwrap_or(1.5);
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &qs_interval_stats_sql(), timeout).await?;
+    let intervals = parse_qs_interval_stats(&sets)?;
+    Ok(regressions(&intervals, threshold))
+}
+
+/// Plan rows: one query's plans (`query_id`), only the forced ones
+/// (`forced_only`), or everything.
+#[tauri::command]
+pub async fn query_store_plans(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    query_id: Option<i64>,
+    forced_only: Option<bool>,
+) -> Result<Vec<QsPlan>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(
+        &*session,
+        &qs_plans_sql(query_id, forced_only.unwrap_or(false)),
+        timeout,
+    )
+    .await?;
+    parse_qs_plans(&sets)
+}
+
+/// Force one plan (sp_query_store_force_plan — query_id first, 2025
+/// signature). The frontend refreshes the plan list afterwards.
+#[tauri::command]
+pub async fn query_store_force_plan(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    query_id: i64,
+    plan_id: i64,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    qs_run(&*session, &qs_force_sql(query_id, plan_id, false), timeout).await?;
+    Ok(())
+}
+
+/// Unforce a previously forced plan.
+#[tauri::command]
+pub async fn query_store_unforce_plan(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    query_id: i64,
+    plan_id: i64,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    qs_run(&*session, &qs_force_sql(query_id, plan_id, true), timeout).await?;
+    Ok(())
 }
 
 /// Record one editor run's batches into query history (M8 Stage A). Best

@@ -227,13 +227,19 @@ describe("R1.7 bookmark entries", () => {
 describe("dock-panel commands (audit #131)", () => {
   it("each command creates its panel with the catalog title", () => {
     const view = mount();
-    for (const label of [t.palette.queryHistory, t.palette.snippets, t.palette.queryLog]) {
+    for (const label of [
+      t.palette.queryHistory,
+      t.palette.snippets,
+      t.palette.queryLog,
+      t.palette.queryStore,
+    ]) {
       fireEvent.click(findByLabel(view, label));
     }
     const panels = dockStore.getState().layout.panels;
     expect(panels[PANEL_ID.history]?.title).toBe(t.menu.queryHistory);
     expect(panels[PANEL_ID.snippets]?.title).toBe(t.menu.snippets);
     expect(panels[PANEL_ID.queryLog]?.title).toBe(t.menu.queryLog);
+    expect(panels[PANEL_ID.queryStore]?.title).toBe(t.menu.queryStore);
   });
 });
 
