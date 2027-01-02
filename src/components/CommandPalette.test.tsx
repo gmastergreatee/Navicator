@@ -231,9 +231,11 @@ describe("dock-panel commands (audit #131)", () => {
       t.palette.queryHistory,
       t.palette.snippets,
       t.palette.queryLog,
+      t.palette.executionPlan,
       t.palette.queryStore,
       t.palette.indexes,
       t.palette.stats,
+      t.palette.tuning,
     ]) {
       fireEvent.click(findByLabel(view, label));
     }
@@ -241,9 +243,11 @@ describe("dock-panel commands (audit #131)", () => {
     expect(panels[PANEL_ID.history]?.title).toBe(t.menu.queryHistory);
     expect(panels[PANEL_ID.snippets]?.title).toBe(t.menu.snippets);
     expect(panels[PANEL_ID.queryLog]?.title).toBe(t.menu.queryLog);
+    expect(panels[PANEL_ID.planViewer]?.title).toBe(t.menu.executionPlan);
     expect(panels[PANEL_ID.queryStore]?.title).toBe(t.menu.queryStore);
     expect(panels[PANEL_ID.indexes]?.title).toBe(t.menu.indexes);
     expect(panels[PANEL_ID.stats]?.title).toBe(t.menu.stats);
+    expect(panels[PANEL_ID.tuning]?.title).toBe(t.menu.tuning);
   });
 });
 

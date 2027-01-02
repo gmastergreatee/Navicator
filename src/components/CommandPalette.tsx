@@ -142,6 +142,18 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
         },
       },
       {
+        // R2.1 — Execution Plan viewer (estimated plans, planStore). The View
+        // menu had this entry but the palette did not (milestone audit).
+        key: "cmd-planviewer",
+        section: "commands",
+        label: t.palette.executionPlan,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.planViewer, "planViewer", t.menu.executionPlan);
+          dockActivate(PANEL_ID.planViewer);
+        },
+      },
+      {
         // R2.4 — Query Store panel (top queries, regressions, forced plans).
         key: "cmd-querystore",
         section: "commands",

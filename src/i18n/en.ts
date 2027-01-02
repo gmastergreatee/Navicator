@@ -151,6 +151,9 @@ export const en = {
     snippets: "Open snippets",
     queryLog: "Open query log",
     templateExplorer: "Open templates",
+    // R2.1 parity with the View menu: the plan viewer had a menu entry but no
+    // palette entry (milestone audit).
+    executionPlan: "Open execution plan",
     queryStore: "Open query store",
     indexes: "Open indexes",
     stats: "Open statistics",
