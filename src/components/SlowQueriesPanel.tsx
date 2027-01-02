@@ -27,13 +27,13 @@ import { PANEL_ID } from "../dock/layout";
 // Pure helpers (exported for tests)
 // ---------------------------------------------------------------------------
 
-/** Case-insensitive substring filter across the statement text and the hash.
- *  Empty query keeps all rows. */
+/** Case-insensitive substring filter across the statement text and the hash
+ *  (hex string). Empty query keeps all rows. */
 export function filterRows(rows: SlowQueryRow[], query: string): SlowQueryRow[] {
   const q = query.trim().toLowerCase();
   if (q === "") return rows;
   return rows.filter(
-    (r) => r.sql_text.toLowerCase().includes(q) || String(r.query_hash).includes(q),
+    (r) => r.sql_text.toLowerCase().includes(q) || r.query_hash.toLowerCase().includes(q),
   );
 }
 
@@ -153,7 +153,7 @@ export default function SlowQueriesPanel({ connId }: SlowQueriesPanelProps) {
           <tbody>
             {visible.map((r) => (
               <tr key={r.query_hash}>
-                <td>{String(r.query_hash)}</td>
+                <td>{`0x${r.query_hash}`}</td>
                 <td>{fmt(r.execution_count)}</td>
                 <td>{fmt(r.total_elapsed_ms)}</td>
                 <td>{fmt(r.min_elapsed_ms)}</td>

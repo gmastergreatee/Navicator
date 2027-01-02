@@ -1068,18 +1068,20 @@ pub async fn slow_queries_list(
     parse_slow_queries(&sets)
 }
 
-/// The cached plan XML for one query hash, parsed into the plan forest the
-/// plan viewer renders (several plans may share a hash — they all come back).
+/// The cached plan XML for one query hash (lowercase hex, optional `0x`
+/// prefix — the string wire keeps all 8 bytes, issue #71), parsed into the
+/// plan forest the plan viewer renders (several plans may share a hash — they
+/// all come back). A malformed hash surfaces as an error.
 #[tauri::command]
 pub async fn slow_queries_plan(
     storage: State<'_, Storage>,
     drivers: State<'_, DriverRegistry>,
     pool: State<'_, EditorPool>,
     connection_id: String,
-    query_hash: i64,
+    query_hash: String,
 ) -> Result<Vec<PlanNode>, String> {
     let (session, timeout) = qs_open(storage, drivers, pool, connection_id, None).await?;
-    let sql = slow_queries_plan_sql(query_hash);
+    let sql = slow_queries_plan_sql(&query_hash)?;
     let sets = qs_run(&*session, &sql, timeout).await?;
     crate::plan::plan_roots_from_rowsets(&sets)
 }

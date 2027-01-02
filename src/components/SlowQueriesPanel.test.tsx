@@ -38,7 +38,7 @@ vi.mock("../dock/dockStore", () => ({
 
 function row(overrides: Partial<SlowQueryRow> = {}): SlowQueryRow {
   return {
-    query_hash: 1125899906842623, // 0x0000000000ABCDEF
+    query_hash: "0000000000abcdef", // 16-char lowercase hex (varbinary(8))
     execution_count: 3,
     total_elapsed_ms: 148,
     min_elapsed_ms: 49,
@@ -82,10 +82,10 @@ describe("filterRows", () => {
   });
 
   it("matches case-insensitively across statement text and hash", () => {
-    const rows = [row(), row({ query_hash: 42, sql_text: "WAITFOR DELAY '00:00:02'" })];
+    const rows = [row(), row({ query_hash: "0000000042abcdef", sql_text: "WAITFOR DELAY '00:00:02'" })];
     expect(filterRows(rows, "attendance").length).toBe(1);
     expect(filterRows(rows, "waitfor").length).toBe(1);
-    expect(filterRows(rows, "1125899906842623").length).toBe(1);
+    expect(filterRows(rows, "42abcdef").length).toBe(1);
     expect(filterRows(rows, "nosuchtext").length).toBe(0);
   });
 });
@@ -111,6 +111,8 @@ describe("SlowQueriesPanel component", () => {
     expect(screen.getByText("148")).toBeTruthy();
     expect(screen.getByText("2,580")).toBeTruthy();
     expect(screen.getByText("SELECT COUNT(*) FROM Attendance WHERE PersonId < 200000")).toBeTruthy();
+    // The hash renders as a fixed-width hex string with the 0x prefix.
+    expect(screen.getByText("0x0000000000abcdef")).toBeTruthy();
   });
 
   it("truncates a long statement in the cell", async () => {
@@ -124,7 +126,7 @@ describe("SlowQueriesPanel component", () => {
   it("filter narrows the loaded rows client-side", async () => {
     slowQueriesList.mockResolvedValue([
       row(),
-      row({ query_hash: 42, sql_text: "WAITFOR DELAY '00:00:02'" }),
+      row({ query_hash: "0000000042abcdef", sql_text: "WAITFOR DELAY '00:00:02'" }),
     ]);
     render(<SlowQueriesPanel connId="c1" />);
     await waitFor(() => expect(slowQueriesList).toHaveBeenCalledTimes(1));
@@ -144,7 +146,7 @@ describe("SlowQueriesPanel component", () => {
     render(<SlowQueriesPanel connId="c1" />);
     await waitFor(() => expect(slowQueriesList).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByText(t.slowQueries.plan));
-    await waitFor(() => expect(slowQueriesPlan).toHaveBeenCalledWith("c1", 1125899906842623));
+    await waitFor(() => expect(slowQueriesPlan).toHaveBeenCalledWith("c1", "0000000000abcdef"));
     // The cached plan landed in the connection's plan slot…
     expect(plans.getState().byConnection.c1?.nodes).toEqual([node()]);
     // …and the plan viewer was surfaced.

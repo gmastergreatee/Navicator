@@ -1337,9 +1337,11 @@ export async function sessionsKill(connectionId: string, sessionId: number): Pro
 /** One cached statement (mirrors src-tauri `SlowQueryRow`): aggregate metrics
  *  over all cached executions in milliseconds (the DMV reports microseconds;
  *  the backend converts) plus the batch's SQL text. The DMV carries no
- *  database attribution, so rows are server-scoped. */
+ *  database attribution, so rows are server-scoped. `query_hash` is the
+ *  varbinary(8) identity as a lowercase 16-char hex string — an integer would
+ *  lose its low bits crossing the JS float64 boundary (issue #71). */
 export interface SlowQueryRow {
-  query_hash: number;
+  query_hash: string;
   execution_count: number;
   total_elapsed_ms: number;
   min_elapsed_ms: number;
@@ -1359,11 +1361,12 @@ export async function slowQueriesList(
   return invoke<SlowQueryRow[]>("slow_queries_list", { connectionId, topN });
 }
 
-/** The cached plan XML for one query hash, parsed into the plan forest the
- *  plan viewer renders (several plans may share a hash — they all come back). */
+/** The cached plan XML for one query hash (lowercase hex string, optional
+ *  `0x` prefix), parsed into the plan forest the plan viewer renders (several
+ *  plans may share a hash — they all come back). */
 export async function slowQueriesPlan(
   connectionId: string,
-  queryHash: number,
+  queryHash: string,
 ): Promise<PlanNode[]> {
   return invoke<PlanNode[]>("slow_queries_plan", { connectionId, queryHash });
 }

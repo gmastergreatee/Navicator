@@ -12,6 +12,10 @@
 //! - Elapsed/cpu columns are MICROSECONDS (bigint); the wire carries ms.
 //! - `query_hash` is varbinary(8) — the driver delivers binary cells as
 //!   lowercase hex strings (no `0x` prefix); the parser accepts both.
+//! - The hash travels on the wire as a lowercase hex STRING, never an integer:
+//!   half of all hashes have the high bit set and an i64 rendered as a JS
+//!   number (float64) loses its low bits above 2^53 (issue #71 — the displayed
+//!   hash diverged from the DMV's and the drill-down matched no plan).
 //! - `sys.dm_exec_query_plan(plan_handle)` returns ShowPlan XML — the same
 //!   document [`crate::plan::parse_plan_xml`] already parses, so the
 //!   drill-down reuses [`crate::plan::plan_roots_from_rowsets`].
@@ -28,10 +32,12 @@ use crate::driver::RowSet;
 /// One cached statement: identity (hash) plus aggregate metrics over all its
 /// cached executions, and the SQL text of the batch it came from. Elapsed and
 /// CPU figures areMilliseconds (the DMV reports microseconds; the parser
-/// converts so the UI never does µs math).
+/// converts so the UI never does µs math). `query_hash` is the varbinary(8)
+/// identity as a lowercase 16-char hex string — an integer would lose its low
+/// bits crossing the JS float64 boundary (issue #71).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SlowQueryRow {
-    pub query_hash: i64,
+    pub query_hash: String,
     pub execution_count: i64,
     pub total_elapsed_ms: i64,
     pub min_elapsed_ms: i64,
@@ -67,18 +73,20 @@ pub fn slow_queries_list_sql(top_n: i64) -> String {
 }
 
 /// The cached plan XML(s) for one query hash — the drill-down into the plan
-/// viewer. The hash goes in as a fixed-width hex literal (varbinary(8));
-/// when several plans share a hash they all come back, ordered like the list
-/// (most total elapsed first).
-pub fn slow_queries_plan_sql(query_hash: i64) -> String {
-    let hex = format!("{:016x}", query_hash as u64);
-    format!(
+/// viewer. The hash arrives as hex (optionally `0x`-prefixed, any case) and is
+/// normalized to a fixed-width lowercase varbinary(8) literal; when several
+/// plans share a hash they all come back, ordered like the list (most total
+/// elapsed first). Returns `Err` for a malformed hash so a bad drill-down
+/// surfaces instead of silently matching nothing.
+pub fn slow_queries_plan_sql(query_hash: &str) -> Result<String, String> {
+    let hex = normalize_hash(query_hash)?;
+    Ok(format!(
         "SELECT qp.query_plan \
          FROM sys.dm_exec_query_stats qs \
          CROSS APPLY sys.dm_exec_query_plan(qs.plan_handle) qp \
          WHERE qs.query_hash = 0x{hex} \
          ORDER BY qs.total_elapsed_time DESC;"
-    )
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -93,15 +101,33 @@ fn col(set: &RowSet, name: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("slow queries result is missing column '{name}'"))
 }
 
-/// varbinary(8) arrives as the driver's lowercase hex string; tolerate an
-/// optional `0x` prefix (SQLCMD style) and anything malformed → 0 (the hash
-/// is an identity, never worth failing a whole list over).
-fn parse_hash(value: Option<&serde_json::Value>) -> i64 {
+/// Normalize a varbinary(8) hash to a fixed-width lowercase hex string.
+/// Accepts an optional `0x`/`0X` prefix and any case; rejects anything that is
+/// not 1..=16 hex digits (empty, non-hex, or too long).
+fn normalize_hash(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    let body = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    if body.is_empty() || body.len() > 16 || !body.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "'{value}' is not a varbinary(8) hash (expected 16 hex digits)"
+        ));
+    }
+    Ok(format!(
+        "{:016x}",
+        u64::from_str_radix(body, 16).map_err(|e| e.to_string())?
+    ))
+}
+
+/// The list parser is tolerant: a hash is an identity, never worth failing the
+/// whole list over — anything malformed degrades to the zero hash.
+fn parse_hash(value: Option<&serde_json::Value>) -> String {
     let Some(serde_json::Value::String(s)) = value else {
-        return 0;
+        return "0000000000000000".to_owned();
     };
-    let trimmed = s.trim().trim_start_matches("0x").trim_start_matches("0X");
-    u64::from_str_radix(trimmed, 16).map(|v| v as i64).unwrap_or(0)
+    normalize_hash(s).unwrap_or_else(|_| "0000000000000000".to_owned())
 }
 
 pub fn parse_slow_queries(sets: &[RowSet]) -> Result<Vec<SlowQueryRow>, String> {
@@ -212,9 +238,27 @@ mod tests {
 
     #[test]
     fn plan_sql_selects_the_cached_plan_xml_for_one_hash() {
-        let sql = slow_queries_plan_sql(0xE590CF703C2774B3u64 as i64);
+        let sql = slow_queries_plan_sql("e590cf703c2774b3").expect("plain hex");
         assert!(sql.contains("sys.dm_exec_query_plan(qs.plan_handle)"), "{sql}");
         assert!(sql.contains("WHERE qs.query_hash = 0xe590cf703c2774b3"), "{sql}");
+    }
+
+    #[test]
+    fn plan_sql_accepts_prefix_and_case_and_rejects_garbage() {
+        // 0X prefix + upper case normalize to the same fixed-width literal.
+        let sql = slow_queries_plan_sql("0XE590CF703C2774B3").expect("prefixed");
+        assert!(sql.contains("WHERE qs.query_hash = 0xe590cf703c2774b3"), "{sql}");
+        // Surrounding whitespace is trimmed.
+        let sql = slow_queries_plan_sql("  e590cf703c2774b3  ").expect("padded");
+        assert!(sql.contains("WHERE qs.query_hash = 0xe590cf703c2774b3"), "{sql}");
+        // Malformed hashes surface as errors instead of silently matching
+        // nothing (the drill-down must never send a corrupted literal).
+        assert!(slow_queries_plan_sql("zz").is_err(), "non-hex rejected");
+        assert!(slow_queries_plan_sql("").is_err(), "empty rejected");
+        assert!(
+            slow_queries_plan_sql("e590cf703c2774b30").is_err(),
+            "17 hex digits rejected"
+        );
     }
 
     // --- Parsers -----------------------------------------------------------
@@ -225,7 +269,7 @@ mod tests {
         let out = parse_slow_queries(&[s]).expect("parse");
         assert_eq!(out.len(), 1);
         let r = &out[0];
-        assert_eq!(r.query_hash, 0xE590CF703C2774B3u64 as i64);
+        assert_eq!(r.query_hash, "e590cf703c2774b3");
         assert_eq!(r.execution_count, 3);
         assert_eq!(r.total_elapsed_ms, 148, "148153 µs → 148 ms");
         assert_eq!(r.min_elapsed_ms, 49, "49384 µs → 49 ms (truncates)");
@@ -250,14 +294,33 @@ mod tests {
             serde_json::Value::Null,
         ]]);
         let out = parse_slow_queries(&[s]).expect("parse");
-        assert_eq!(out[0].query_hash, 0, "NULL hash → 0");
+        assert_eq!(out[0].query_hash, "0000000000000000", "NULL hash → zero hash");
         assert_eq!(out[0].sql_text, "", "NULL text → empty string");
         assert_eq!(out[0].total_elapsed_ms, 5);
 
-        // 0x-prefixed hex (SQLCMD style) parses too.
+        // 0x-prefixed hex (SQLCMD style) parses too, normalized to lowercase.
         let s2 = set(vec![row("0XE590CF703C2774B3", 1, 1000, "SELECT 1")]);
         let out2 = parse_slow_queries(&[s2]).expect("parse");
-        assert_eq!(out2[0].query_hash, 0xE590CF703C2774B3u64 as i64);
+        assert_eq!(out2[0].query_hash, "e590cf703c2774b3");
+
+        // Malformed hashes degrade to the zero hash, never fail the list.
+        let s3 = set(vec![row("not-a-hash", 1, 1000, "SELECT 2")]);
+        let out3 = parse_slow_queries(&[s3]).expect("parse");
+        assert_eq!(out3[0].query_hash, "0000000000000000", "non-hex → zero hash");
+    }
+
+    #[test]
+    fn parse_keeps_high_bit_hashes_exact_all_8_bytes() {
+        // Issue #71 regression: the live seed hash 0x802A818352575F51 has the
+        // high bit set — as an i64 through JS float64 it lost its low bits
+        // (shown -9211407686810771000 vs the exact 0x802a818352575f51). The
+        // hex-string wire must preserve all 8 bytes verbatim.
+        let s = set(vec![row("802a818352575f51", 1, 3_000_000, "SELECT * INTO #r210seed FROM Attendance")]);
+        let out = parse_slow_queries(&[s]).expect("parse");
+        assert_eq!(out[0].query_hash, "802a818352575f51");
+        // And the drill-down literal built from it matches byte-for-byte.
+        let sql = slow_queries_plan_sql(&out[0].query_hash).expect("hash");
+        assert!(sql.contains("WHERE qs.query_hash = 0x802a818352575f51"), "{sql}");
     }
 
     #[test]
