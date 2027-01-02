@@ -5093,6 +5093,32 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   background: var(--nv-accent-soft);
 }
 
+/* ---------------------------------------------------------------------------
+ * R3.2 — Object Explorer Details panel (issue #22). Reuses the R2.5/R2.6
+ * nv-st chrome (bar, table, empty/error/loading); adds the target label and
+ * the clickable sort-header button.
+ * ------------------------------------------------------------------------- */
+
+.nv-od-target {
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-od-sort {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
 .nv-tuning-ddl {
   flex: none;
   border: 1px solid var(--nv-border);

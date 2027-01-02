@@ -36,6 +36,7 @@ import StatsPanel from "./StatsPanel";
 import TuningPanel from "./TuningPanel";
 import SessionMonitorPanel from "./SessionMonitorPanel";
 import SlowQueriesPanel from "./SlowQueriesPanel";
+import ObjectDetailsPanel from "./ObjectDetailsPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -182,6 +183,15 @@ export function renderPanelContent(panelId: string): ReactNode {
       // the DMV carries no database attribution).
       return selected ? (
         <SlowQueriesPanel connId={selected.id} />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
+    case "objectDetails":
+      // R3.2: Object Explorer Details (F7) — tabular view of the selected
+      // tree node's contents (server root → databases, database → schemas,
+      // …). No database picker: the selection drives the parent.
+      return selected ? (
+        <ObjectDetailsPanel connId={selected.id} />
       ) : (
         <div className="nv-dock-hint">{t.dock.empty}</div>
       );

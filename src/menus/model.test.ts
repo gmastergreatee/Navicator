@@ -113,6 +113,7 @@ function spyActions(): MenuActions {
     openTuning: vi.fn(),
     openSessions: vi.fn(),
     openSlowQueries: vi.fn(),
+    openObjectDetails: vi.fn(),
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
@@ -395,6 +396,7 @@ describe("View menu", () => {
     const tuning = find(sections, "view.tuning");
     const sessions = find(sections, "view.sessions");
     const slowQueries = find(sections, "view.slowQueries");
+    const objectDetails = find(sections, "view.objectDetails");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
     expect(queryLog.label).toBe(en.menu.queryLog);
@@ -406,6 +408,7 @@ describe("View menu", () => {
     expect(tuning.label).toBe(en.menu.tuning);
     expect(sessions.label).toBe(en.menu.sessions);
     expect(slowQueries.label).toBe(en.menu.slowQueries);
+    expect(objectDetails.label).toBe(en.menu.objectDetails);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
     expect(queryLog.enabled).not.toBe(false);
@@ -417,6 +420,7 @@ describe("View menu", () => {
     expect(tuning.enabled).not.toBe(false);
     expect(sessions.enabled).not.toBe(false);
     expect(slowQueries.enabled).not.toBe(false);
+    expect(objectDetails.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
     queryLog.run!();
@@ -428,6 +432,7 @@ describe("View menu", () => {
     tuning.run!();
     sessions.run!();
     slowQueries.run!();
+    objectDetails.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
@@ -439,6 +444,7 @@ describe("View menu", () => {
     expect(actions.openTuning).toHaveBeenCalledTimes(1);
     expect(actions.openSessions).toHaveBeenCalledTimes(1);
     expect(actions.openSlowQueries).toHaveBeenCalledTimes(1);
+    expect(actions.openObjectDetails).toHaveBeenCalledTimes(1);
   });
 
   it("audit #142: panel checkmarks mirror the live dock registry", () => {

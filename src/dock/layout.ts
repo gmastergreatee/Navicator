@@ -124,6 +124,7 @@ export const BASE_PANEL_TYPES = [
   "tuning",
   "sessions",
   "slowQueries",
+  "objectDetails",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -176,6 +177,7 @@ export const PANEL_ID = {
   tuning: "main:tuning",
   sessions: "main:sessions",
   slowQueries: "main:slowqueries",
+  objectDetails: "main:objectdetails",
 } as const;
 
 /**
@@ -815,6 +817,7 @@ export function typeTitle(type: string): string {
     tuning: "Tuning Advisor",
     sessions: "Active Sessions",
     slowQueries: "Slow Queries",
+    objectDetails: "Object Details",
   };
   return type
     .split(",")

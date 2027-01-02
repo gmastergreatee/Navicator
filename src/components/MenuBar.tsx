@@ -283,6 +283,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.slowQueries, "slowQueries", t.menu.slowQueries);
         dockActivate(PANEL_ID.slowQueries);
       },
+      // R3.2 — Object Explorer Details (SSMS F7: tabular view of the tree node).
+      openObjectDetails: () => {
+        dockEnsure(PANEL_ID.objectDetails, "objectDetails", t.menu.objectDetails);
+        dockActivate(PANEL_ID.objectDetails);
+      },
     }),
     [selectedId],
   );

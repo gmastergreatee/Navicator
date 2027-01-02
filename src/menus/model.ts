@@ -117,6 +117,8 @@ export interface MenuActions {
   openSessions: () => void;
   // R2.10 — Slow queries panel (top-N plan-cache statements + plan drill-down).
   openSlowQueries: () => void;
+  // R3.2 — Object Explorer Details panel (tabular view of the selected tree node).
+  openObjectDetails: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -320,6 +322,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.slowQueries,
           checked: panelOpen(PANEL_ID.slowQueries),
           run: actions.openSlowQueries,
+        },
+        {
+          id: "view.objectDetails",
+          label: t.menu.objectDetails,
+          checked: panelOpen(PANEL_ID.objectDetails),
+          run: actions.openObjectDetails,
         },
         {
           id: "view.queryLog",

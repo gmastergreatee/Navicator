@@ -19,7 +19,7 @@ import { Icon, kindIcon } from "./icons";
 /** Kinds the backend `object_ddl` dispatch supports. */
 const DDL_KINDS = new Set<string>(["table", "view", "procedure", "function"]);
 
-function kindLabel(kind: string): string {
+export function kindLabel(kind: string): string {
   switch (kind) {
     case "database":
       return t.node.kindDatabase;
@@ -47,7 +47,7 @@ function kindLabel(kind: string): string {
 
 /** Render one meta value. null/undefined → em dash; booleans → yes/no;
  *  arrays → comma-joined strings; objects → JSON. */
-function formatValue(v: unknown): string {
+export function formatValue(v: unknown): string {
   if (v === null || v === undefined) return t.node.unknown;
   if (typeof v === "boolean") return v ? t.node.yes : t.node.no;
   if (Array.isArray(v)) {

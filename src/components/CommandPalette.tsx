@@ -219,6 +219,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.slowQueries);
         },
       },
+      {
+        // R3.2 — Object Explorer Details (SSMS F7: tabular view of the tree node).
+        key: "cmd-objectdetails",
+        section: "commands",
+        label: t.palette.objectDetails,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.objectDetails, "objectDetails", t.menu.objectDetails);
+          dockActivate(PANEL_ID.objectDetails);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;
