@@ -515,6 +515,9 @@ export const en = {
     outputGrid: "Grid",
     outputText: "Text",
     outputFile: "File",
+    // R2.9: per-connection SET STATISTICS IO/TIME capture toggle.
+    captureStats: "Capture stats",
+    captureStatsHint: "Wrap executed batches in SET STATISTICS IO/TIME and show the counters in Messages",
     textOutputTruncated: "Text output truncated (10,000-row cap).",
     textOutputFailed: (err: string) => `Text output failed: ${err}`,
     fileExportedTo: (path: string, rows: string) => `Exported ${rows} to ${path}`,

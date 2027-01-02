@@ -315,6 +315,10 @@ pub async fn object_ddl(
 /// statement-at-caret runs. Only the batch whose recorded span contains it
 /// executes; if none does (cursor on a GO separator or blank area) ALL batches
 /// run — the documented v1 fallback. The `USE` preamble is unaffected.
+///
+/// `capture_statistics` (R2.9): when true every executed batch runs wrapped in
+/// `SET STATISTICS IO/TIME ON … OFF` (per-batch flags) and the captured counter
+/// lines are parsed onto each outcome's `stats`; the outcome SQL stays verbatim.
 // Tauri injects the `AppHandle` plus one `State` per managed resource, so the
 // argument count is dictated by the command signature, not by us.
 #[allow(clippy::too_many_arguments)]
@@ -330,6 +334,7 @@ pub async fn editor_run(
     sql: String,
     database: Option<String>,
     statement_line: Option<u32>,
+    capture_statistics: bool,
 ) -> Result<RunOutcome, String> {
     // Config (with password re-injected) is fetched under the storage lock,
     // then the guard is dropped before any await (same discipline as
@@ -365,6 +370,7 @@ pub async fn editor_run(
         connection_id: &connection_id,
         database: database.as_deref(),
         statement_line,
+        capture_statistics,
         query_timeout_secs: timeout,
         on_progress: &on_progress,
     };
@@ -2007,6 +2013,7 @@ mod tests {
                     row_count: 2,
                     result_ids: Vec::new(),
                     message: None,
+                    stats: None,
                 })
                 .collect(),
             connection_discarded: false,

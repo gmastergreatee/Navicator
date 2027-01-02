@@ -21,6 +21,7 @@
 //! - Progress is emitted before each batch starts; the frontend learns the
 //!   run_id from the first event and can cancel mid-run.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
@@ -67,6 +68,9 @@ pub struct BatchOutcome {
     pub result_ids: Vec<Uuid>,
     /// Captured tiberius messages for this batch (joined), if any.
     pub message: Option<String>,
+    /// R2.9: parsed SET STATISTICS IO/TIME output for this batch when the run
+    /// was launched with capture enabled; `None` otherwise.
+    pub stats: Option<crate::clientstats::ClientStats>,
 }
 
 /// Final result of one run.
@@ -156,6 +160,11 @@ pub struct RunContext<'a> {
     /// contains it (cursor parked on a GO separator or blank area), ALL batches
     /// run — the documented v1 fallback. The `USE` preamble is unaffected.
     pub statement_line: Option<u32>,
+    /// R2.9: when true every executed batch runs wrapped in
+    /// [`crate::clientstats::wrap_statistics`] (per-batch flags; the trailing
+    /// OFF restores the session) and the captured counter lines are parsed onto
+    /// the outcome's `stats`. The outcome SQL stays verbatim.
+    pub capture_statistics: bool,
     /// Per-batch time bound; `None` = rely on the engine default.
     pub query_timeout_secs: Option<u64>,
     /// Progress emitter (the command layer wraps it in `app.emit`). `Send +
@@ -178,6 +187,9 @@ pub async fn run_script(
     outcome
 }
 
+// Positional builder for BatchOutcome — eight fields, all meaningful; a struct
+// parameter would only shuffle the same values around the call sites.
+#[allow(clippy::too_many_arguments)]
 fn build_outcome(
     index: usize,
     sql: &str,
@@ -186,6 +198,7 @@ fn build_outcome(
     duration_ms: u64,
     row_count: u64,
     message: Option<String>,
+    stats: Option<crate::clientstats::ClientStats>,
 ) -> BatchOutcome {
     BatchOutcome {
         index,
@@ -196,6 +209,7 @@ fn build_outcome(
         row_count,
         result_ids: Vec::new(),
         message,
+        stats,
     }
 }
 
@@ -207,6 +221,7 @@ fn cancelled_outcome(index: usize, sql: &str, error: &str) -> BatchOutcome {
         Some(error.to_owned()),
         0,
         0,
+        None,
         None,
     )
 }
@@ -428,7 +443,14 @@ async fn run_script_inner(
             continue;
         }
 
-        match execute_batch(session, ctx, sql_text, &mut cancel).await {
+        // R2.9: with capture on, the WIRE text gets the per-batch STATISTICS
+        // markers; the outcome keeps the verbatim batch SQL.
+        let wire_sql: Cow<str> = if ctx.capture_statistics {
+            Cow::Owned(crate::clientstats::wrap_statistics(sql_text))
+        } else {
+            Cow::Borrowed(sql_text)
+        };
+        match execute_batch(session, ctx, &wire_sql, &mut cancel).await {
             SlotResult::Ok {
                 sets,
                 rows_affected,
@@ -447,6 +469,11 @@ async fn run_script_inner(
                     let noun = if rows_affected == 1 { "row" } else { "rows" };
                     messages.push(format!("({rows_affected} {noun} affected)"));
                 }
+                // R2.9: parse the captured statistics lines BEFORE they are
+                // joined into the outcome message (parse borrows them).
+                let stats = ctx
+                    .capture_statistics
+                    .then(|| crate::clientstats::parse(&messages));
                 outcomes.push(build_outcome(
                     slot,
                     sql_text,
@@ -455,6 +482,7 @@ async fn run_script_inner(
                     duration_ms,
                     row_count,
                     join_messages(messages),
+                    stats,
                 ));
             }
             SlotResult::Error {
@@ -463,6 +491,10 @@ async fn run_script_inner(
                 messages,
             } => {
                 // Non-timeout errors: mark Error and CONTINUE (SSMS parity).
+                // The portion of the batch that ran still produced statistics.
+                let stats = ctx
+                    .capture_statistics
+                    .then(|| crate::clientstats::parse(&messages));
                 outcomes.push(build_outcome(
                     slot,
                     sql_text,
@@ -471,6 +503,7 @@ async fn run_script_inner(
                     duration_ms,
                     0,
                     join_messages(messages),
+                    stats,
                 ));
             }
             SlotResult::TimedOut {
@@ -486,6 +519,7 @@ async fn run_script_inner(
                     duration_ms,
                     0,
                     join_messages(messages),
+                    None,
                 ));
                 connection_discarded = true;
                 ctx.pool.close(ctx.connection_id).await;
@@ -502,6 +536,7 @@ async fn run_script_inner(
                     duration_ms,
                     0,
                     join_messages(messages),
+                    None,
                 ));
                 connection_discarded = true;
                 ctx.pool.close(ctx.connection_id).await;
@@ -563,6 +598,9 @@ mod tests {
         },
         /// Emit tiberius-style chatter events, then succeed with these sets.
         Chatter(Vec<RowSet>),
+        /// Emit the given lines as tiberius INFO messages (R2.9 statistics
+        /// lines), then succeed with these sets.
+        Stats(Vec<String>, Vec<RowSet>),
     }
 
     /// Stub session: pops one plan step per query, records every call.
@@ -630,6 +668,13 @@ mod tests {
                     // Dropped: ERROR and TRACE are outside the capture set.
                     tracing::event!(target: "tiberius", Level::ERROR, "{}", "error excluded");
                     tracing::event!(target: "tiberius", Level::TRACE, "{}", "trace excluded");
+                    Ok((sets, 0))
+                }
+                Some(Step::Stats(lines, sets)) => {
+                    use tracing::Level;
+                    for line in &lines {
+                        tracing::event!(target: "tiberius", Level::INFO, "{}", line);
+                    }
                     Ok((sets, 0))
                 }
             }
@@ -785,6 +830,7 @@ mod tests {
                 connection_id: CONN,
                 database,
                 statement_line: None,
+                capture_statistics: false,
                 query_timeout_secs: timeout,
                 on_progress: &*self.emit,
             }
@@ -808,6 +854,13 @@ mod tests {
         ) -> DriverResult<RunOutcome> {
             let mut ctx = self.ctx(database, None);
             ctx.statement_line = Some(line);
+            run_script(&self.session, &ctx, sql).await
+        }
+
+        /// R2.9 capture run: every batch wrapped, stats parsed onto outcomes.
+        async fn run_capture(&self, sql: &str, database: Option<&str>) -> DriverResult<RunOutcome> {
+            let mut ctx = self.ctx(database, None);
+            ctx.capture_statistics = true;
             run_script(&self.session, &ctx, sql).await
         }
 
@@ -847,6 +900,57 @@ mod tests {
         }
         assert_eq!(h.calls(), expected.map(String::from));
         assert!(!out.connection_discarded);
+    }
+
+    // ------------------------------------------------------------------
+    // (R2.9) capture_statistics: wire text wrapped per batch; parsed stats
+    // land on the outcome; the outcome SQL stays verbatim.
+    // ------------------------------------------------------------------
+    #[tokio::test]
+    async fn capture_statistics_wraps_each_batch_and_parses_its_stats() {
+        let h = Harness::recording(vec![
+            Step::Stats(
+                vec![
+                    "Table 'dbo.t'. Scan count 1, logical reads 3, physical reads 0, read-ahead reads 0, lob logical reads 0, lob physical reads 0, lob read-ahead reads 0.".to_string(),
+                    "SQL Server Execution Times:".to_string(),
+                ],
+                vec![rowset(&["1"])],
+            ),
+            Step::Stats(
+                vec!["Table 'dbo.u'. Scan count 2, logical reads 5, physical reads 1.".to_string()],
+                Vec::new(),
+            ),
+        ]);
+        let out = h.run_capture("SELECT 1\nGO\nSELECT 2\n", None).await.unwrap();
+
+        // The session saw the wrapped (marker) text for both slots.
+        assert_eq!(
+            h.calls(),
+            vec![
+                "SET STATISTICS IO ON; SET STATISTICS TIME ON; SELECT 1\n; SET STATISTICS IO OFF; SET STATISTICS TIME OFF",
+                "SET STATISTICS IO ON; SET STATISTICS TIME ON; SELECT 2\n; SET STATISTICS IO OFF; SET STATISTICS TIME OFF",
+            ]
+        );
+        // Outcomes keep the verbatim batch SQL.
+        assert_eq!(out.outcomes[0].sql, "SELECT 1\n");
+        assert_eq!(out.outcomes[1].sql, "SELECT 2\n");
+        let s0 = out.outcomes[0].stats.as_ref().expect("batch 0 stats");
+        assert_eq!(s0.io.len(), 1);
+        assert_eq!(s0.io[0].table, "dbo.t");
+        assert_eq!(s0.io[0].logical_reads, 3);
+        assert_eq!(s0.times.len(), 1);
+        let s1 = out.outcomes[1].stats.as_ref().expect("batch 1 stats");
+        assert_eq!(s1.io.len(), 1);
+        assert_eq!(s1.io[0].table, "dbo.u");
+        assert_eq!(s1.io[0].logical_reads, 5);
+    }
+
+    #[tokio::test]
+    async fn capture_off_sends_plain_sql_and_leaves_stats_null() {
+        let h = Harness::recording(vec![Step::Ok(vec![rowset(&["1"])])]);
+        let out = h.run("SELECT 1\n", None, None).await.unwrap();
+        assert_eq!(h.calls(), vec!["SELECT 1\n"]);
+        assert!(out.outcomes[0].stats.is_none());
     }
 
     // ------------------------------------------------------------------

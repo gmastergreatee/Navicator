@@ -112,12 +112,17 @@ function errText(e: unknown): string {
  * `statementLine` (M3 Stage F): a 1-based editor line for statement-at-caret
  * runs — the backend executes only the batch whose recorded span contains it;
  * null runs every batch.
+ *
+ * `captureStatistics` (R2.9): when true the backend wraps every executed batch
+ * in SET STATISTICS IO/TIME and parses the captured counters onto each
+ * outcome's `stats`; the default false keeps runs plain.
  */
 export async function runScript(
   connectionId: string,
   sql: string,
   database: string | null,
   statementLine: number | null = null,
+  captureStatistics = false,
 ): Promise<void> {
   const current = runStateFor(connectionId);
   if (current.running) return;
@@ -154,7 +159,7 @@ export async function runScript(
   }
 
   try {
-    const outcome = await editorRun(connectionId, sql, database, statementLine);
+    const outcome = await editorRun(connectionId, sql, database, statementLine, captureStatistics);
     if (runStateFor(connectionId).generation !== generation) return; // superseded
     runs.patch(connectionId, {
       running: false,
@@ -293,6 +298,19 @@ export function buildMessages(outcomes: BatchOutcome[]): MessageLine[] {
       lines.push({ kind: "error", text: outcome.error ?? "Error" });
     } else {
       lines.push({ kind: "cancelled", text: "Cancelled" });
+    }
+    // R2.9: parsed statistics render after the status line — locale-stable
+    // formatting on top of the raw server lines the backend already echoed.
+    if (outcome.stats !== null) {
+      for (const io of outcome.stats.io) {
+        lines.push({
+          kind: "info",
+          text: `${io.table}: scan ${io.scan_count}, logical reads ${io.logical_reads}, physical reads ${io.physical_reads}`,
+        });
+      }
+      for (const time of outcome.stats.times) {
+        lines.push({ kind: "info", text: time });
+      }
     }
   }
   return lines;

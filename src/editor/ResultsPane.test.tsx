@@ -105,6 +105,7 @@ function outcome(index: number, patch: Partial<BatchOutcome> = {}): BatchOutcome
     row_count: 0,
     result_ids: [],
     message: null,
+    stats: null,
     ...patch,
   };
 }
@@ -127,6 +128,7 @@ beforeEach(() => {
   queryPageMock.mockReset();
   saveMock.mockReset();
   localStorage.removeItem("navicator.outputMode.conn1");
+  localStorage.removeItem("navicator.captureStatistics.conn1"); // R2.9
 });
 
 afterEach(() => {
@@ -793,5 +795,40 @@ describe("R1.8 default output mode fallback", () => {
     const view = render(<ResultsPane connection={CONNECTION} />);
     expect(modeBtn(view, "Grid").getAttribute("aria-pressed")).toBe("true");
     expect(modeBtn(view, "Text").getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("capture statistics toggle (R2.9)", () => {
+  /** The pane-header capture button. */
+  function captureBtn(view: ReturnType<typeof render>): HTMLButtonElement {
+    const btn = view.container.querySelector(".nv-capture-toggle") as HTMLButtonElement | null;
+    if (!btn) throw new Error("no capture toggle button");
+    return btn;
+  }
+
+  it("defaults off and persists the toggle state per connection", () => {
+    seed({ generation: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+
+    const btn = captureBtn(view);
+    expect(btn.textContent).toBe(t.editor.captureStats);
+    expect(btn.title).toBe(t.editor.captureStatsHint);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("navicator.captureStatistics.conn1")).toBeNull();
+
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("navicator.captureStatistics.conn1")).toBe("1");
+
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("navicator.captureStatistics.conn1")).toBe("0");
+  });
+
+  it("restores a persisted on state on mount", () => {
+    localStorage.setItem("navicator.captureStatistics.conn1", "1");
+    seed({ generation: 1 });
+    const view = render(<ResultsPane connection={CONNECTION} />);
+    expect(captureBtn(view).getAttribute("aria-pressed")).toBe("true");
   });
 });

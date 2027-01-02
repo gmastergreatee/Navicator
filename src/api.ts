@@ -315,6 +315,9 @@ export interface BatchOutcome {
   row_count: number;
   result_ids: string[];
   message: string | null;
+  /** R2.9: parsed SET STATISTICS IO/TIME for this batch when the run was
+   *  launched with capture on; null otherwise. */
+  stats: ClientStats | null;
 }
 
 export interface RunOutcome {
@@ -463,14 +466,25 @@ export interface SaveEditorTabRequest {
  *
  *  `statementLine` (M3 Stage F, optional): a 1-based editor line for
  *  statement-at-caret runs — only the batch whose recorded span contains it
- *  executes; null/omitted runs every batch. */
+ *  executes; null/omitted runs every batch.
+ *
+ *  `captureStatistics` (R2.9): when true every executed batch runs wrapped in
+ *  SET STATISTICS IO/TIME and the captured counters land on each outcome's
+ *  `stats` (Messages renders them). */
 export async function editorRun(
   connectionId: string,
   sql: string,
   database: string | null,
   statementLine: number | null = null,
+  captureStatistics = false,
 ): Promise<RunOutcome> {
-  return invoke<RunOutcome>("editor_run", { connectionId, sql, database, statementLine });
+  return invoke<RunOutcome>("editor_run", {
+    connectionId,
+    sql,
+    database,
+    statementLine,
+    captureStatistics,
+  });
 }
 
 /** Signal one in-flight run to cancel. Unknown/finished ids reject — treat a

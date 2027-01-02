@@ -1184,6 +1184,7 @@ describe("run controls (M3 Stage D)", () => {
         sql: "SELECT 1",
         database: null,
         statementLine: null, // Stage F: run-all path never narrows by line
+        captureStatistics: false, // R2.9: capture toggle defaults off
       }),
     );
     // An outcome-less run leaves the results pane hidden.
@@ -1260,6 +1261,7 @@ describe("run controls (M3 Stage D)", () => {
           row_count: 0,
           result_ids: [],
           message: null,
+          stats: null,
         },
       ],
       connection_discarded: true,
@@ -1273,8 +1275,8 @@ describe("run controls (M3 Stage D)", () => {
   it("shows per-statement result tabs and synthesized messages", async () => {
     runResponse = {
       outcomes: [
-        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 64, row_count: 1, result_ids: ["r1"], message: null },
-        { index: 1, sql: "SELECT 2", status: "ok", error: null, duration_ms: 30, row_count: 1, result_ids: ["r2"], message: null },
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 64, row_count: 1, result_ids: ["r1"], message: null, stats: null },
+        { index: 1, sql: "SELECT 2", status: "ok", error: null, duration_ms: 30, row_count: 1, result_ids: ["r2"], message: null, stats: null },
       ],
       connection_discarded: false,
     };
@@ -1325,7 +1327,7 @@ describe("run controls (M3 Stage D)", () => {
     localStorage.clear();
     runResponse = {
       outcomes: [
-        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null, stats: null },
       ],
       connection_discarded: false,
     };
@@ -1365,7 +1367,7 @@ describe("run controls (M3 Stage D)", () => {
     localStorage.clear();
     runResponse = {
       outcomes: [
-        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null, stats: null },
       ],
       connection_discarded: false,
     };
@@ -1401,7 +1403,7 @@ describe("run controls (M3 Stage D)", () => {
     localStorage.setItem("nv.editor.resultsH", "300");
     runResponse = {
       outcomes: [
-        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null },
+        { index: 0, sql: "SELECT 1", status: "ok", error: null, duration_ms: 5, row_count: 1, result_ids: ["r1"], message: null, stats: null },
       ],
       connection_discarded: false,
     };
@@ -1515,6 +1517,7 @@ describe("active-editor registry hub (M3 Stage F)", () => {
         sql: "SELECT 1\nGO\nSELECT 2",
         database: null,
         statementLine: 4,
+        captureStatistics: false, // R2.9: toggle defaults off
       }),
     );
   });
@@ -1540,6 +1543,7 @@ describe("active-editor registry hub (M3 Stage F)", () => {
         sql: "beta",
         database: null,
         statementLine: null, // the selection path never narrows by line
+        captureStatistics: false, // R2.9: toggle defaults off
       }),
     );
   });
@@ -1565,6 +1569,7 @@ describe("active-editor registry hub (M3 Stage F)", () => {
         sql: "beta",
         database: null,
         statementLine: null,
+        captureStatistics: false, // R2.9: toggle defaults off
       }),
     );
   });
@@ -1584,6 +1589,7 @@ describe("active-editor registry hub (M3 Stage F)", () => {
         sql: "SELECT 1\nGO\nSELECT 2",
         database: null,
         statementLine: null,
+        captureStatistics: false, // R2.9: toggle defaults off
       }),
     );
   });
@@ -1787,6 +1793,7 @@ describe("grid tab hosting (M4 Stage C)", () => {
           row_count: 1,
           result_ids: ["r1"],
           message: null,
+          stats: null,
         },
       ],
       connection_discarded: false,

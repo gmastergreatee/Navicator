@@ -16,6 +16,7 @@ import { pluralCount } from "../i18n/plural";
 import ExportDialog from "./ExportDialog";
 import ResultGrid from "./ResultGrid";
 import { getOutputMode, setOutputMode, type OutputMode } from "./outputMode";
+import { getCaptureStatistics, setCaptureStatistics } from "./captureToggle";
 import { formatResultText, TEXT_ROW_CAP } from "./textOutput";
 import {
   buildMessages,
@@ -89,6 +90,14 @@ export default function ResultsPane({
   const switchMode = (next: OutputMode): void => {
     setMode(next);
     setOutputMode(connection.id, next);
+  };
+  // R2.9: capture SET STATISTICS IO/TIME on the next run (per connection,
+  // persisted like the output mode).
+  const [capture, setCapture] = useState(() => getCaptureStatistics(connection.id));
+  const toggleCapture = (): void => {
+    const next = !capture;
+    setCapture(next);
+    setCaptureStatistics(connection.id, next);
   };
 
   // R1.4: on every completed run (or output-mode change over a finished run),
@@ -299,6 +308,16 @@ export default function ResultsPane({
             </button>
           ))}
         </div>
+        {/* R2.9: capture SET STATISTICS IO/TIME for executed batches. */}
+        <button
+          type="button"
+          className={`nv-capture-toggle${capture ? " active" : ""}`}
+          aria-pressed={capture}
+          title={t.editor.captureStatsHint}
+          onClick={toggleCapture}
+        >
+          {t.editor.captureStats}
+        </button>
       </div>
 
       <div className="nv-results-body">

@@ -1504,6 +1504,29 @@ html[data-motion="off"] *::after {
   box-shadow: inset 0 -2px 0 var(--nv-accent);
 }
 
+/* R2.9: capture SET STATISTICS IO/TIME toggle (same visual language as the
+   output-mode buttons; the active state marks the accent underline). */
+.nv-capture-toggle {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: var(--nv-radius);
+  border: 1px solid var(--nv-border-strong);
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.nv-capture-toggle:hover {
+  background: var(--nv-border);
+}
+
+.nv-capture-toggle.active {
+  color: var(--nv-text);
+  box-shadow: inset 0 -2px 0 var(--nv-accent);
+}
+
 /* R1.4: text-mode rows render monospace-aligned (the container is already
    the editor font; just keep exact spacing). */
 .nv-msg-text {

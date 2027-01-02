@@ -17,6 +17,12 @@ import type { editor } from "monaco-editor";
 const runScriptMock = vi.hoisted(() => vi.fn());
 vi.mock("./runs", () => ({ runScript: (...a: unknown[]) => runScriptMock(...a) }));
 
+// R2.9: the persisted capture toggle — default off, overridable per test.
+const getCaptureMock = vi.hoisted(() => vi.fn());
+vi.mock("./captureToggle", () => ({
+  getCaptureStatistics: (...a: unknown[]) => getCaptureMock(...a),
+}));
+
 const saveNowMock = vi.hoisted(() => vi.fn());
 const closeTabMock = vi.hoisted(() => vi.fn());
 const saveDocMock = vi.hoisted(() => vi.fn());
@@ -190,6 +196,7 @@ function resetStore(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getCaptureMock.mockReturnValue(false); // R2.9: capture off unless a test opts in
   resetActiveEditor();
   resetStore();
   workspaceTabs.current = {};
@@ -233,9 +240,10 @@ describe("runQuery — selection path", () => {
     runQuery();
 
     expect(runScriptMock).toHaveBeenCalledTimes(1);
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta", "mydb"]);
-    // Exactly 3 positional args: the selection path never sends statementLine.
-    expect(runScriptMock.mock.calls[0]).toHaveLength(3);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta", "mydb", null, false]);
+    // Exactly 5 positional args: selection path sends no statementLine, and
+    // the capture flag comes from the persisted toggle (off by default here).
+    expect(runScriptMock.mock.calls[0]).toHaveLength(5);
   });
 
   it("drops collapsed cursors and joins fragments with the model EOL in order", () => {
@@ -248,7 +256,7 @@ describe("runQuery — selection path", () => {
     runQuery();
 
     // Order preserved (no sorting here): line 2 fragment, then line 3 fragment.
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta\r\ngamma", "mydb"]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "beta\r\ngamma", "mydb", null, false]);
   });
 
   it("a null selections list falls through to the caret path", () => {
@@ -261,7 +269,7 @@ describe("runQuery — selection path", () => {
 
     runQuery();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 4]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 4, false]);
   });
 
   it("passes null database for a connection missing from the store", () => {
@@ -270,7 +278,7 @@ describe("runQuery — selection path", () => {
 
     runQuery();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["ghost", "SELECT 2", null, 1]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["ghost", "SELECT 2", null, 1, false]);
   });
 });
 
@@ -285,7 +293,7 @@ describe("runQuery — caret path (statement-at-caret)", () => {
 
     runQuery();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb", 3]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb", 3, false]);
   });
 
   it("collapsed-only selections still count as no selection (caret path)", () => {
@@ -298,7 +306,7 @@ describe("runQuery — caret path (statement-at-caret)", () => {
 
     runQuery();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 2]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 2, false]);
   });
 
   it("sends statementLine null when the position is unavailable", () => {
@@ -307,7 +315,7 @@ describe("runQuery — caret path (statement-at-caret)", () => {
 
     runQuery();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", null]);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", null, false]);
   });
 
   it("does nothing without a model even with selections or a position", () => {
@@ -335,14 +343,39 @@ describe("runAll", () => {
 
     runAll();
 
-    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb"]);
-    expect(runScriptMock.mock.calls[0]).toHaveLength(3);
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1\nGO\nSELECT 2", "mydb", null, false]);
+    expect(runScriptMock.mock.calls[0]).toHaveLength(5);
   });
 
   it("does nothing without a model", () => {
     setActiveEditor(fakeInstance({ model: null }), "c1", "t1");
     runAll();
     expect(runScriptMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("capture toggle (R2.9)", () => {
+  it("forwards the persisted flag as the last runScript argument", () => {
+    getCaptureMock.mockReturnValue(true);
+    const instance = fakeInstance({
+      model: modelOf("SELECT 1"),
+      selections: [],
+      position: { lineNumber: 1, column: 1 },
+    });
+    setActiveEditor(instance, "c1", "t1");
+
+    runQuery();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", 1, true]);
+  });
+
+  it("runAll forwards the flag too", () => {
+    getCaptureMock.mockReturnValue(true);
+    setActiveEditor(fakeInstance({ model: modelOf("SELECT 1") }), "c1", "t1");
+
+    runAll();
+
+    expect(runScriptMock.mock.calls[0]).toEqual(["c1", "SELECT 1", "mydb", null, true]);
   });
 });
 

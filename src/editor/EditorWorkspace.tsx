@@ -25,6 +25,7 @@ import CrudGrid from "./CrudGrid";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
+import { getCaptureStatistics } from "./captureToggle";
 import { useClientStats } from "./clientStatsStore";
 import { bookmarkStore } from "./bookmarkStore";
 import { requestPlan } from "./planStore";
@@ -631,7 +632,13 @@ export default function EditorWorkspace({
               disabled={!canRun}
               onClick={() => {
                 if (active === null || !isEditorTab(active)) return;
-                void runScript(connection.id, active.sqlText, connection.config.database ?? null);
+                void runScript(
+                  connection.id,
+                  active.sqlText,
+                  connection.config.database ?? null,
+                  null,
+                  getCaptureStatistics(connection.id),
+                );
               }}
             >
               <Icon name="play" />

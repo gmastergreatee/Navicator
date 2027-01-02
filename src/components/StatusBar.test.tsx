@@ -66,6 +66,7 @@ function outcome(overrides: Partial<BatchOutcome> = {}): BatchOutcome {
     row_count: 1,
     result_ids: [],
     message: null,
+    stats: null,
     ...overrides,
   };
 }

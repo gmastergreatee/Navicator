@@ -76,6 +76,7 @@ function outcome(patch: Partial<BatchOutcome> = {}): BatchOutcome {
     row_count: 1,
     result_ids: [],
     message: null,
+    stats: null,
     ...patch,
   };
 }
@@ -296,6 +297,21 @@ describe("buildMessages", () => {
     expect(lines[1].text).toBe("Table count restarted.");
   });
 
+  it("appends parsed statistics after the status line (R2.9)", () => {
+    const lines = buildMessages([
+      outcome({
+        stats: {
+          messages: [],
+          io: [{ table: "dbo.t", scan_count: 1, logical_reads: 3, physical_reads: 0 }],
+          times: ["SQL Server Execution Times:"],
+        },
+      }),
+    ]);
+    expect(lines.map((l) => l.kind)).toEqual(["sql", "ok", "info", "info"]);
+    expect(lines[2].text).toBe("dbo.t: scan 1, logical reads 3, physical reads 0");
+    expect(lines[3].text).toBe("SQL Server Execution Times:");
+  });
+
   it("falls back to 'Error' when an error outcome carries no text", () => {
     const lines = buildMessages([outcome({ status: "error", error: null })]);
     // sql echo, then the fallback status line.
@@ -311,7 +327,7 @@ describe("runScript statementLine (M3 Stage F)", () => {
     );
     const done = runScript("c1", "SELECT 1\nGO\nSELECT 2", null, 4);
     await flush();
-    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1\nGO\nSELECT 2", null, 4);
+    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1\nGO\nSELECT 2", null, 4, false);
     resolve(runOutcome([]));
     await done;
   });
@@ -323,7 +339,7 @@ describe("runScript statementLine (M3 Stage F)", () => {
     );
     const done = runScript("c1", "SELECT 1", null);
     await flush();
-    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1", null, null);
+    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1", null, null, false);
     resolve(runOutcome([]));
     await done;
   });
@@ -343,9 +359,23 @@ describe("runScript statementLine (M3 Stage F)", () => {
     );
     const second = runScript("c1", "SELECT 1", null); // no statementLine
     await flush();
-    expect(editorRunMock).toHaveBeenLastCalledWith("c1", "SELECT 1", null, null);
+    expect(editorRunMock).toHaveBeenLastCalledWith("c1", "SELECT 1", null, null, false);
     resolve2(runOutcome([]));
     await second;
+  });
+});
+
+describe("runScript captureStatistics (R2.9)", () => {
+  it("passes the capture flag through to the backend", async () => {
+    let resolve!: (o: RunOutcome) => void;
+    editorRunMock.mockImplementation(
+      () => new Promise<RunOutcome>((res) => { resolve = res; }),
+    );
+    const done = runScript("c1", "SELECT 1", null, null, true);
+    await flush();
+    expect(editorRunMock).toHaveBeenCalledWith("c1", "SELECT 1", null, null, true);
+    resolve(runOutcome([]));
+    await done;
   });
 });
 

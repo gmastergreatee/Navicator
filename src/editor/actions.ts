@@ -26,6 +26,7 @@ import {
 } from "./editCommands";
 import { formatInstance } from "./formatScope";
 import { saveDoc } from "./gridStore";
+import { getCaptureStatistics } from "./captureToggle";
 import { requestClientStats } from "./clientStatsStore";
 import { requestPlan } from "./planStore";
 import { runScript } from "./runs";
@@ -75,7 +76,13 @@ export function runQuery(): void {
       .filter((s) => s.startLineNumber !== s.endLineNumber || s.startColumn !== s.endColumn)
       .map((s) => model.getValueInRange(s))
       .join(model.getEOL());
-    void runScript(active.connectionId, sql, databaseFor(active.connectionId));
+    void runScript(
+      active.connectionId,
+      sql,
+      databaseFor(active.connectionId),
+      null,
+      getCaptureStatistics(active.connectionId),
+    );
     return;
   }
 
@@ -86,6 +93,7 @@ export function runQuery(): void {
     model.getValue(),
     databaseFor(active.connectionId),
     statementLine,
+    getCaptureStatistics(active.connectionId),
   );
 }
 
@@ -95,7 +103,13 @@ export function runAll(): void {
   if (active === null) return;
   const model = active.instance.getModel();
   if (model === null) return;
-  void runScript(active.connectionId, model.getValue(), databaseFor(active.connectionId));
+  void runScript(
+    active.connectionId,
+    model.getValue(),
+    databaseFor(active.connectionId),
+    null,
+    getCaptureStatistics(active.connectionId),
+  );
 }
 
 /**
