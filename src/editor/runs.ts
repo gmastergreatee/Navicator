@@ -101,6 +101,15 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * Cancels clicked while a run has not yet reported its run id (before the
+ * first progress event — e.g. a cold editor session still opening). The
+ * progress listener applies them the moment the id arrives; run completion
+ * drops them. Issue #80: without this, a cancel clicked right after Run was
+ * silently dropped and the query ran to completion.
+ */
+const pendingCancels = new Set<string>();
+
 // --- actions -----------------------------------------------------------------
 
 /**
@@ -126,6 +135,7 @@ export async function runScript(
 ): Promise<void> {
   const current = runStateFor(connectionId);
   if (current.running) return;
+  pendingCancels.delete(connectionId); // a stale queued cancel must not hit the new run
   const generation = current.generation + 1;
   runs.patch(connectionId, {
     running: true,
@@ -152,6 +162,11 @@ export async function runScript(
           elapsedMs: p.elapsed_ms,
         },
       });
+      // Issue #80: a cancel clicked before this first event was queued —
+      // apply it now that the run id is known.
+      if (pendingCancels.delete(connectionId)) {
+        void Promise.resolve(editorCancel(p.run_id)).catch(() => {});
+      }
     });
   } catch {
     // Event channel unavailable — the run still works; only the live
@@ -161,6 +176,7 @@ export async function runScript(
   try {
     const outcome = await editorRun(connectionId, sql, database, statementLine, captureStatistics);
     if (runStateFor(connectionId).generation !== generation) return; // superseded
+    pendingCancels.delete(connectionId); // run finished before any progress event
     runs.patch(connectionId, {
       running: false,
       outcomes: outcome.outcomes,
@@ -169,16 +185,25 @@ export async function runScript(
     });
   } catch (e) {
     if (runStateFor(connectionId).generation !== generation) return;
+    pendingCancels.delete(connectionId);
     runs.patch(connectionId, { running: false, error: errText(e), progress: null });
   } finally {
     if (unlisten !== null) unlisten();
   }
 }
 
-/** Signal the in-flight run to cancel. A rejection means "already done". */
+/**
+ * Signal the in-flight run to cancel. A rejection means "already done".
+ * Before the first progress event the run id is unknown (#80): the intent is
+ * queued and the progress listener applies it as soon as the id arrives.
+ */
 export async function cancelRun(connectionId: string): Promise<void> {
   const st = runStateFor(connectionId);
-  if (!st.running || st.runId === null) return;
+  if (!st.running) return;
+  if (st.runId === null) {
+    pendingCancels.add(connectionId);
+    return;
+  }
   try {
     await editorCancel(st.runId);
   } catch {
@@ -199,6 +224,7 @@ export function clearResults(connectionId: string): void {
 
 /** Test seam: reset all state. */
 export function resetRuns(): void {
+  pendingCancels.clear();
   runs.replaceAll(structuredClone(initialState));
 }
 

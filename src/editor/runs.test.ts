@@ -245,10 +245,51 @@ describe("cancelRun", () => {
     expect(editorCancelMock).not.toHaveBeenCalled();
     const pending = startPending();
     await flush();
-    await cancelRun("c1"); // running but runId still null
+    await cancelRun("c1"); // running but runId still null — queued, not sent
     expect(editorCancelMock).not.toHaveBeenCalled();
     pending.resolve(runOutcome([]));
     await pending.done;
+    expect(editorCancelMock).not.toHaveBeenCalled(); // dropped at completion
+  });
+
+  it("queues a cancel clicked before the first progress event and applies it when the id arrives", async () => {
+    const pending = startPending();
+    await flush();
+    await cancelRun("c1"); // issue #80: pre-runId window
+    expect(editorCancelMock).not.toHaveBeenCalled();
+    handlers[0]({
+      payload: { connection_id: "c1", run_id: "run-9", batch_index: 0, batch_count: 1, elapsed_ms: 2 },
+    });
+    await flush();
+    expect(editorCancelMock).toHaveBeenCalledWith("run-9");
+    pending.resolve(runOutcome([]));
+    await pending.done;
+  });
+
+  it("drops a queued cancel when the run finishes before any progress event", async () => {
+    const pending = startPending();
+    await flush();
+    await cancelRun("c1");
+    pending.resolve(runOutcome([outcome()]));
+    await pending.done;
+    expect(editorCancelMock).not.toHaveBeenCalled();
+  });
+
+  it("a queued cancel does not leak into a later run on the same connection", async () => {
+    const first = startPending();
+    await flush();
+    await cancelRun("c1");
+    first.resolve(runOutcome([]));
+    await first.done;
+    const second = startPending();
+    await flush();
+    handlers[0]({
+      payload: { connection_id: "c1", run_id: "run-10", batch_index: 0, batch_count: 1, elapsed_ms: 1 },
+    });
+    await flush();
+    expect(editorCancelMock).not.toHaveBeenCalled();
+    second.resolve(runOutcome([]));
+    await second.done;
   });
 });
 
