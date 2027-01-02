@@ -413,3 +413,15 @@ per connection), running `SELECT * FROM Attendance` wraps the batch in
 `SET STATISTICS IO/TIME`: the Messages pane shows the raw server output, the
 execution times, and the parsed summary line — `Attendance: scan 1, logical
 reads 6091, physical reads 0` — alongside the grid result.
+
+## R2.10 slow queries from the plan cache
+
+<img src="screenshots/r2-10-slow-queries.png" alt="Slow Queries panel" width="720">
+
+**Slow Queries (R2.10)** — the server-scoped plan-cache view ranks the top-N
+statements by total elapsed time (`sys.dm_exec_query_stats` CROSS APPLY
+`dm_exec_sql_text`): hash, executions, total/min/max elapsed and CPU in ms,
+logical reads, rows, and the statement. The per-row Plan button fetches the
+cached plan (`dm_exec_query_plan`) and opens the plan viewer. The hash column
+shows the varbinary(8) identity as `0x…` hex — all 8 bytes survive the wire
+(#71: the i64 rendering lost its low bits through the JS float64 boundary).
