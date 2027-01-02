@@ -3,10 +3,14 @@
 All notable changes to Navicator are documented here. The project adheres to
 semantic versioning.
 
-## [Unreleased]
+## [1.1.1] — 2027-01-02
 
-Post-v1 hardening: the SSMS migration exercise (F1–F5 parity fixes) and the
-super-speed performance pass (`docs/post-v1/performance.md`).
+The v1.1 "professional grade" roadmap batches 01–04 (issues #2–#20): SSMS
+editor/execution parity (R1.1–R1.8), the one-stop query-optimization suite
+(R2.1–R2.10), the SSMS migration exercise (F1–F5 parity fixes) and the
+super-speed performance pass (`docs/post-v1/performance.md`), plus two audit
+fix rounds (#62–#67, #70–#72). No breaking changes; all 1.1.0 features
+unchanged.
 
 ### Added
 
@@ -28,6 +32,38 @@ super-speed performance pass (`docs/post-v1/performance.md`).
   `<app data>/results/<timestamp>-set<N>.csv` (unique names on same-second
   collisions) and logs the paths. Switching modes replaces the previous
   output; Clear results wipes both buffers.
+- **Plan hotkeys (R1.5)** — Ctrl+M (include actual execution plan) and Ctrl+L
+  (include estimated plan) delegate to the execution-plan viewer.
+- **Client statistics (R1.6)** — Ctrl+Alt+Z streams SET STATISTICS IO/TIME
+  counters for the last batch into the Messages pane.
+- **Query bookmarks (R1.7)** — named save/restore of query text + connection
+  from the tab menu and command palette; restore reopens and runs the query.
+- **Tools > Options defaults (R1.8)** — editor word wrap / auto list
+  completion, grid identity column and results output mode, persisted per
+  connection.
+- **Execution plan viewer (R2.1)** — dock panel rendering SHOWPLAN_XML as a
+  normalized operator tree with cost/row estimates; actual plans from runs.
+- **Live execution statistics (R2.2)** — rows-in-flight overlay during
+  execution in the plan viewer.
+- **Plan baselines & comparison (R2.3)** — save a plan, diff two plans, flag
+  regressions.
+- **Query Store panel (R2.4)** — top resource queries, regressions, forced
+  plans, enable/disable behind a confirm.
+- **Index management (R2.5)** — per-table index list with usage stats;
+  create/edit/rebuild/reorganize/drop with fillfactor.
+- **Statistics management (R2.6)** — list/create/update/drop statistics per
+  table column.
+- **Database tuning advisor (R2.7)** — missing-index DMV suggestions with an
+  apply-suggestion workflow.
+- **Active session monitor (R2.8)** — sp_whoisactive-style list (session,
+  blocking chain, wait type, status), client-side filters mirroring the
+  backend helpers, blocked-only toggle, KILL behind a confirm.
+- **SET STATISTICS IO/TIME capture (R2.9)** — per-connection toolbar toggle
+  (persisted) captures statistics for executed batches; the Messages tab
+  renders structured io/time lines per outcome.
+- **Slow-query panel (R2.10)** — top-N plan-cache statements by total elapsed
+  (server-scoped, top-N clamped 1–500), one row per distinct statement,
+  drill-down into the statement's cached plan in the plan viewer.
 
 ### Fixed
 
@@ -43,6 +79,23 @@ super-speed performance pass (`docs/post-v1/performance.md`).
 - **Workspace** — the registry/favorites follow editor focus (F2/F3); the
   leftover "sidebar" concept is gone (connections list is a plain dock
   panel) and welcome hints say "Connections panel".
+- **Query Store on Express (#62)** — the four catalog queries are serialized
+  to avoid named-pipe exhaustion.
+- **Tuning/Stats tables (#63)** — rows no longer stretch into empty bands.
+- **Tuning advisor (#66)** — the Statement column is relabeled Object (it
+  holds a qualified name, not SQL text); row keys include the INCLUDE list so
+  distinct suggestions never collide.
+- **Session monitor (#70)** — `sys.dm_exec_sessions` column is
+  `is_user_process`, not `is_user_connection`.
+- **Slow queries (#71)** — `query_hash` travels as a lowercase 16-char hex
+  string end-to-end; the previous i64 wire lost high-bit hashes through JS
+  float64.
+- **Slow queries (#72)** — the list dedupes by `query_hash` (one row per
+  statement — its heaviest cached plan — before the TOP (N) rank); frontend
+  rows are keyed `hash:index` so duplicate hashes never collide as React
+  keys.
+- **Slow queries filter** — a copied `0x…`-prefixed hash matches the
+  displayed format (leading `0x` stripped before comparing).
 
 ### Performance
 
@@ -68,6 +121,9 @@ super-speed performance pass (`docs/post-v1/performance.md`).
 
 - Post-v1 performance pass and SSMS migration exercise write-ups with
   verification evidence; squarish-style visual audit screenshots.
+- Roadmap batch progress table (batches 01–04 done) and the verification
+  screenshot gallery (`docs/gallery.md`) wired for R2.1–R2.10 and the
+  audit fixes.
 
 ## [1.1.0] — 2026-12-28
 
