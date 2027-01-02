@@ -502,3 +502,23 @@ indicator.
 clears the stale filter and lists its 17 columns (Name / Kind / Computed /
 Definition / Default / Identity … / Type); the tree follows the selection
 (`TestDb ▸ dbo ▸ AttendanceTiming` breadcrumb, row highlighted).
+
+## R3.3 tree search & favorites
+
+The tree search box (SSMS "Find in Object Explorer") filters every object in
+the selected subtree at once and can pin objects to a per-connection Favorites
+list that survives restarts.
+
+<img src="screenshots/r3-3-search.png" alt="Tree search for Atten across the TestDb subtree" width="720">
+
+**Tree search (R3.3)** — typing `Atten` in the search box lists every matching
+object across the whole subtree with its qualified name (`dbo.Attendance`,
+`dbo.AttendanceLog`, `dbo.AttendanceTiming`, …); clicking a result reveals and
+selects it in the tree, and the star on each row pins it to Favorites.
+
+<img src="screenshots/r3-3-favorites.png" alt="Tree with a pinned Favorites section" width="720">
+
+**Favorites** — pinning a search hit adds a `FAVORITES` section to the tree
+(here `Attendance`, starred); it is stored per connection, so it reloads on the
+next launch, and unpinning removes it. The search box and results behave the
+same whether or not Favorites are present.
