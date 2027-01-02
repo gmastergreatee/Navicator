@@ -143,6 +143,29 @@ describe("SlowQueriesPanel component", () => {
     expect(screen.getByText("WAITFOR DELAY '00:00:02'")).toBeTruthy();
   });
 
+  it("issue #72: repeated hashes render one row per plan without key collisions", async () => {
+    // The backend dedupes by hash, but the parser can still hand the panel
+    // two rows with the same hash (e.g. malformed hashes degrading to the
+    // zero hash). Both must render, React must not warn about duplicate
+    // keys, and filtering must keep the right row.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    slowQueriesList.mockResolvedValue([
+      row({ total_elapsed_ms: 500, sql_text: "SELECT A" }),
+      row({ total_elapsed_ms: 100, sql_text: "SELECT B" }), // same hash
+    ]);
+    render(<SlowQueriesPanel connId="c1" />);
+    await waitFor(() => expect(document.querySelectorAll(".nv-st-table tbody tr").length).toBe(2));
+    expect(
+      errors.mock.calls.some((call) => String(call[0]).includes("same key")),
+      "no duplicate-key warning",
+    ).toBe(false);
+    const input = screen.getByLabelText(t.slowQueries.filter);
+    fireEvent.change(input, { target: { value: "select b" } });
+    await waitFor(() => expect(document.querySelectorAll(".nv-st-table tbody tr").length).toBe(1));
+    expect(screen.getByText("SELECT B")).toBeTruthy();
+    expect(screen.queryByText("SELECT A")).toBeNull();
+  });
+
   it("shows the empty state when the plan cache is empty", async () => {
     slowQueriesList.mockResolvedValue([]);
     render(<SlowQueriesPanel connId="c1" />);

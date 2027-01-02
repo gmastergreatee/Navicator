@@ -153,8 +153,11 @@ export default function SlowQueriesPanel({ connId }: SlowQueriesPanelProps) {
             </tr>
           </thead>
           <tbody>
-            {visible.map((r) => (
-              <tr key={r.query_hash}>
+            {visible.map((r, i) => (
+              // The backend dedupes by hash (issue #72), but the parser
+              // degrades malformed hashes to the zero hash — the index keeps
+              // keys unique even if two such rows ever land in one list.
+              <tr key={`${r.query_hash}:${i}`}>
                 <td>{`0x${r.query_hash}`}</td>
                 <td>{fmt(r.execution_count)}</td>
                 <td>{fmt(r.total_elapsed_ms)}</td>

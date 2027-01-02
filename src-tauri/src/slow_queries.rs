@@ -29,8 +29,9 @@ use crate::driver::RowSet;
 // Wire types
 // ---------------------------------------------------------------------------
 
-/// One cached statement: identity (hash) plus aggregate metrics over all its
-/// cached executions, and the SQL text of the batch it came from. Elapsed and
+/// One cached statement: identity (hash) plus the metrics of its heaviest
+/// cached plan (the list dedupes by hash — issue #72), and the SQL text of
+/// the batch it came from. Elapsed and
 /// CPU figures areMilliseconds (the DMV reports microseconds; the parser
 /// converts so the UI never does µs math). `query_hash` is the varbinary(8)
 /// identity as a lowercase 16-char hex string — an integer would lose its low
@@ -58,17 +59,28 @@ pub const SLOW_QUERIES_MAX_TOP: i64 = 500;
 // SQL builders (pure)
 // ---------------------------------------------------------------------------
 
-/// Top-N cached statements by total elapsed time, with their SQL text. The
-/// top-N is embedded as a bare integer after clamping to 1..=500.
+/// Top-N cached STATEMENTS by total elapsed time, with their SQL text. The
+/// DMV holds one row per cached PLAN and several plans can share a hash, so
+/// the rows are deduped first (`ROW_NUMBER() OVER (PARTITION BY query_hash
+/// ORDER BY total_elapsed_time DESC)`, keeping `plan_rank = 1` — each
+/// statement's heaviest plan); the top-N is then embedded as a bare integer
+/// after clamping to 1..=500. Dedupe keeps the frontend's per-hash React
+/// keys unique (issue #72).
 pub fn slow_queries_list_sql(top_n: i64) -> String {
     let n = top_n.clamp(1, SLOW_QUERIES_MAX_TOP);
     format!(
-        "SELECT TOP ({n}) qs.query_hash, qs.execution_count, qs.total_elapsed_time, \
-                qs.min_elapsed_time, qs.max_elapsed_time, qs.total_worker_time, \
-                qs.total_logical_reads, qs.total_rows, st.text AS sql_text \
-         FROM sys.dm_exec_query_stats qs \
-         CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st \
-         ORDER BY qs.total_elapsed_time DESC;"
+        "SELECT TOP ({n}) query_hash, execution_count, total_elapsed_time, \
+                min_elapsed_time, max_elapsed_time, total_worker_time, \
+                total_logical_reads, total_rows, sql_text \
+         FROM (SELECT qs.query_hash, qs.execution_count, qs.total_elapsed_time, \
+                      qs.min_elapsed_time, qs.max_elapsed_time, qs.total_worker_time, \
+                      qs.total_logical_reads, qs.total_rows, st.text AS sql_text, \
+                      ROW_NUMBER() OVER (PARTITION BY qs.query_hash \
+                                         ORDER BY qs.total_elapsed_time DESC) AS plan_rank \
+                FROM sys.dm_exec_query_stats qs \
+                CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st) ranked \
+         WHERE plan_rank = 1 \
+         ORDER BY total_elapsed_time DESC;"
     )
 }
 
@@ -219,8 +231,13 @@ mod tests {
         let sql = slow_queries_list_sql(100);
         assert!(sql.contains("sys.dm_exec_query_stats"), "{sql}");
         assert!(sql.contains("sys.dm_exec_sql_text(qs.sql_handle)"), "{sql}");
-        assert!(sql.contains("ORDER BY qs.total_elapsed_time DESC"), "{sql}");
+        assert!(sql.contains("ORDER BY total_elapsed_time DESC"), "{sql}");
         assert!(sql.contains("TOP (100)"), "{sql}");
+        // Issue #72: one row per statement — dedupe by hash keeping the
+        // heaviest cached plan, then rank the distinct statements.
+        assert!(sql.contains("PARTITION BY qs.query_hash"), "{sql}");
+        assert!(sql.contains("ORDER BY qs.total_elapsed_time DESC) AS plan_rank"), "{sql}");
+        assert!(sql.contains("WHERE plan_rank = 1"), "{sql}");
     }
 
     #[test]
