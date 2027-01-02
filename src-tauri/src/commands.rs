@@ -35,6 +35,7 @@ use crate::stats::{
     stats_list_sql, stats_update_sql,
 };
 use crate::tuning::{TuningApplyReq, TuningSuggestion, parse_tuning_list, tuning_apply_sql, tuning_list_sql};
+use crate::sessions::{SessionRow, parse_sessions_list, sessions_kill_sql, sessions_list_sql};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -994,6 +995,42 @@ pub async fn tuning_apply(
 ) -> Result<(), String> {
     let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
     let sql = tuning_apply_sql(&req)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// R2.8: Active session monitor (issue #18) — sp_whoisactive-style list from
+// sys.dm_exec_sessions LEFT JOIN sys.dm_exec_requests (sleeping sessions
+// included), plus the KILL workflow. Server-wide: no database scoping.
+// ---------------------------------------------------------------------------
+
+/// Every user session on the server with its request metrics (blocker, wait,
+/// CPU/IO) — the sp_whoisactive list. Needs VIEW SERVER STATE on the login.
+#[tauri::command]
+pub async fn sessions_list(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+) -> Result<Vec<SessionRow>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, None).await?;
+    let sets = qs_run(&*session, &sessions_list_sql(), timeout).await?;
+    parse_sessions_list(&sets)
+}
+
+/// KILL one session (server message — e.g. "cannot kill process id itself" —
+/// surfaces as-is from the server).
+#[tauri::command]
+pub async fn sessions_kill(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    session_id: i64,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, None).await?;
+    let sql = sessions_kill_sql(session_id)?;
     qs_run(&*session, &sql, timeout).await?;
     Ok(())
 }

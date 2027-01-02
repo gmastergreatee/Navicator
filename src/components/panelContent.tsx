@@ -34,6 +34,7 @@ import QueryStorePanel from "./QueryStorePanel";
 import IndexesPanel from "./IndexesPanel";
 import StatsPanel from "./StatsPanel";
 import TuningPanel from "./TuningPanel";
+import SessionMonitorPanel from "./SessionMonitorPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -163,6 +164,14 @@ export function renderPanelContent(panelId: string): ReactNode {
           connId={selected.id}
           defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
         />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
+    case "sessions":
+      // R2.8: active session monitor — server-wide sp_whoisactive-style list
+      // (no database picker: the DMVs are server-scoped).
+      return selected ? (
+        <SessionMonitorPanel connId={selected.id} />
       ) : (
         <div className="nv-dock-hint">{t.dock.empty}</div>
       );

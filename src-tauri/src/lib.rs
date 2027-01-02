@@ -15,6 +15,7 @@ pub mod live;
 pub mod plan;
 pub mod querystore;
 pub mod querylog;
+pub mod sessions;
 pub mod stats;
 pub mod storage;
 pub mod tuning;
@@ -194,6 +195,8 @@ pub fn run() {
             commands::stats_drop,
             commands::tuning_list,
             commands::tuning_apply,
+            commands::sessions_list,
+            commands::sessions_kill,
             commands::client_statistics,
             commands::query_page,
             commands::result_sort,

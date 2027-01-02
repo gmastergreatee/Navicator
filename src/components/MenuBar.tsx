@@ -273,6 +273,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.tuning, "tuning", t.menu.tuning);
         dockActivate(PANEL_ID.tuning);
       },
+      // R2.8 — Active session monitor (sp_whoisactive-style list + kill).
+      openSessions: () => {
+        dockEnsure(PANEL_ID.sessions, "sessions", t.menu.sessions);
+        dockActivate(PANEL_ID.sessions);
+      },
     }),
     [selectedId],
   );

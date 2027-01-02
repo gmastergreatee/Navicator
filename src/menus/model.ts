@@ -113,6 +113,8 @@ export interface MenuActions {
   openStats: () => void;
   // R2.7 — Database tuning advisor (missing-index suggestions + apply).
   openTuning: () => void;
+  // R2.8 — Active session monitor (sp_whoisactive-style list + kill).
+  openSessions: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -304,6 +306,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.tuning,
           checked: panelOpen(PANEL_ID.tuning),
           run: actions.openTuning,
+        },
+        {
+          id: "view.sessions",
+          label: t.menu.sessions,
+          checked: panelOpen(PANEL_ID.sessions),
+          run: actions.openSessions,
         },
         {
           id: "view.queryLog",

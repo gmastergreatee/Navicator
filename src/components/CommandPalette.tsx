@@ -197,6 +197,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.tuning);
         },
       },
+      {
+        // R2.8 — Active session monitor (sp_whoisactive-style list + kill).
+        key: "cmd-sessions",
+        section: "commands",
+        label: t.palette.sessions,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.sessions, "sessions", t.menu.sessions);
+          dockActivate(PANEL_ID.sessions);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

@@ -110,6 +110,7 @@ function spyActions(): MenuActions {
     openIndexes: vi.fn(),
     openStats: vi.fn(),
     openTuning: vi.fn(),
+    openSessions: vi.fn(),
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
@@ -390,6 +391,7 @@ describe("View menu", () => {
     const indexes = find(sections, "view.indexes");
     const stats = find(sections, "view.stats");
     const tuning = find(sections, "view.tuning");
+    const sessions = find(sections, "view.sessions");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
     expect(queryLog.label).toBe(en.menu.queryLog);
@@ -399,6 +401,7 @@ describe("View menu", () => {
     expect(indexes.label).toBe(en.menu.indexes);
     expect(stats.label).toBe(en.menu.stats);
     expect(tuning.label).toBe(en.menu.tuning);
+    expect(sessions.label).toBe(en.menu.sessions);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
     expect(queryLog.enabled).not.toBe(false);
@@ -408,6 +411,7 @@ describe("View menu", () => {
     expect(indexes.enabled).not.toBe(false);
     expect(stats.enabled).not.toBe(false);
     expect(tuning.enabled).not.toBe(false);
+    expect(sessions.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
     queryLog.run!();
@@ -417,6 +421,7 @@ describe("View menu", () => {
     indexes.run!();
     stats.run!();
     tuning.run!();
+    sessions.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
@@ -426,6 +431,7 @@ describe("View menu", () => {
     expect(actions.openIndexes).toHaveBeenCalledTimes(1);
     expect(actions.openStats).toHaveBeenCalledTimes(1);
     expect(actions.openTuning).toHaveBeenCalledTimes(1);
+    expect(actions.openSessions).toHaveBeenCalledTimes(1);
   });
 
   it("audit #142: panel checkmarks mirror the live dock registry", () => {

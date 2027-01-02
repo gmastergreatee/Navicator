@@ -1284,6 +1284,40 @@ export async function tuningApply(
   return invoke<void>("tuning_apply", { connectionId, database, req });
 }
 
+// --- R2.8: Active session monitor (issue #18) --------------------------------
+
+/** One active session (mirrors src-tauri `SessionRow`): identity columns from
+ *  the sessions DMV plus request metrics (null when the session is sleeping —
+ *  no request row). */
+export interface SessionRow {
+  session_id: number;
+  login_name: string;
+  host_name: string;
+  program_name: string;
+  /** Database name resolved by the server (DB_NAME(database_id)). */
+  database: string;
+  status: string;
+  /** Blocker session id; null = not blocked. */
+  blocker: number | null;
+  wait_type: string | null;
+  wait_time_ms: number | null;
+  cpu_ms: number | null;
+  logical_reads: number | null;
+  physical_reads: number | null;
+  writes: number | null;
+}
+
+/** Every user session on the server with its request metrics (blocker, wait,
+ *  CPU/IO) — the sp_whoisactive list. Needs VIEW SERVER STATE on the login. */
+export async function sessionsList(connectionId: string): Promise<SessionRow[]> {
+  return invoke<SessionRow[]>("sessions_list", { connectionId });
+}
+
+/** KILL one session; server errors (e.g. self-kill) surface as-is. */
+export async function sessionsKill(connectionId: string, sessionId: number): Promise<void> {
+  return invoke<void>("sessions_kill", { connectionId, sessionId });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus
