@@ -59,6 +59,12 @@ pub fn run() {
                 if window.label() != "main" {
                     return;
                 }
+                // Issue #74: a minimized window reports a tiny outer_size;
+                // persisting it would restore an unusable sliver on next
+                // launch. Skip the save entirely while minimized.
+                if window.is_minimized().unwrap_or(false) {
+                    return;
+                }
                 let force = matches!(event, WindowEvent::Destroyed);
                 if !force {
                     // Audit #4: a poisoned lock (a thread panicked while
@@ -111,6 +117,9 @@ pub fn run() {
             // apps behind Navicator stay visible (user decision 2026-12-23).
             if let Some(win) = app.get_webview_window("main") {
                 let scale = win.scale_factor().unwrap_or(1.0);
+                // Issue #74: keep the window usable — never smaller than the
+                // minimum the geometry sanitizer enforces.
+                let _ = win.set_min_size(Some(tauri::LogicalSize::new(geometry::MIN_WIN_W, geometry::MIN_WIN_H)));
                 let cur = win.outer_position().ok();
                 // Monitor nearest the window's current position (fallback:
                 // first available) — its full rect stands in for the work

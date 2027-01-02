@@ -32,6 +32,12 @@ pub struct SavedGeometry {
 pub const MARGIN: f64 = 16.0;
 /// Minimum pixels of a restored window kept on-screen (anti-loss clamp).
 pub const MIN_VISIBLE: f64 = 100.0;
+/// Minimum usable restored window size (logical pixels). A window minimized
+/// when the app was closed persists a tiny `outer_size` (e.g. 176x37); sizes
+/// below this are treated as invalid and fall back to the default size while
+/// keeping the saved position. Issue #74.
+pub const MIN_WIN_W: f64 = 320.0;
+pub const MIN_WIN_H: f64 = 200.0;
 
 /// Top-right default: right edge flush with the monitor's right edge minus the
 /// margin, top edge at the monitor's top plus the margin. If the window is
@@ -53,8 +59,8 @@ pub fn top_right_default(monitor: Rect, win_w: f64, win_h: f64) -> (f64, f64) {
 /// Validate a saved geometry against the primary monitor's work area.
 ///
 /// Rules:
-/// - non-finite or non-positive width/height -> default size (position kept
-///   and clamped);
+/// - non-finite, non-positive, or sub-minimum ([`MIN_WIN_W`]/[`MIN_WIN_H`])
+///   width/height -> default size (position kept and clamped);
 /// - the saved rectangle must keep at least [`MIN_VISIBLE`] pixels inside the
 ///   monitor on every edge (a window saved on a now-unplugged monitor is
 ///   pulled back on-screen rather than lost);
@@ -67,8 +73,10 @@ pub fn sanitize(saved: Option<SavedGeometry>, monitor: Rect, def_w: f64, def_h: 
         Some(g) if g.x.is_finite() && g.y.is_finite() => {
             // Position is trusted (clamped below); only invalid sizes fall back
             // to the default size while keeping the saved position.
-            let ww = if g.w.is_finite() && g.w > 0.0 { g.w } else { def_w };
-            let hh = if g.h.is_finite() && g.h > 0.0 { g.h } else { def_h };
+            // Issue #74: a window minimized at close time persists a tiny
+            // outer_size — treat sizes below MIN_WIN_* as invalid too.
+            let ww = if g.w.is_finite() && g.w >= MIN_WIN_W { g.w } else { def_w };
+            let hh = if g.h.is_finite() && g.h >= MIN_WIN_H { g.h } else { def_h };
             (g.x, g.y, ww, hh)
         }
         _ => (def_x, def_y, def_w, def_h),
@@ -177,25 +185,42 @@ mod tests {
 
     #[test]
     fn sanitize_degenerate_monitor_anchors_to_origin_without_panicking() {
-        // Zero-size monitor rect: monitor.w + w < 2*MIN_VISIBLE inverts the
-        // clamp range on both axes; f64::clamp would panic. Both axes anchor
-        // to the monitor origin instead.
-        let mon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-        let g = SavedGeometry { x: 500.0, y: 400.0, w: 100.0, h: 100.0 };
+        // Negative-size monitor rect (failed monitor query) inverts the clamp
+        // range on both axes (monitor.w + w < 2*MIN_VISIBLE); f64::clamp would
+        // panic. Both axes anchor to the monitor origin instead.
+        let mon = Rect { x: 0.0, y: 0.0, w: -500.0, h: -500.0 };
+        let g = SavedGeometry { x: 500.0, y: 400.0, w: 400.0, h: 300.0 };
         let (x, y, w, h) = sanitize(Some(g), mon, 1280.0, 800.0);
-        assert_eq!((w, h), (100.0, 100.0), "size is preserved");
+        assert_eq!((w, h), (400.0, 300.0), "size is preserved");
         assert_eq!((x, y), (mon.x, mon.y), "anchored to the monitor origin");
     }
 
     #[test]
     fn sanitize_single_degenerate_axis_anchors_only_that_axis() {
-        // Zero-width monitor inverts x only; the healthy y axis passes
-        // through the ordinary clamp untouched.
-        let mon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 1000.0 };
-        let g = SavedGeometry { x: 500.0, y: 400.0, w: 100.0, h: 100.0 };
+        // Negative width inverts x only; the healthy y axis passes through
+        // the ordinary clamp untouched.
+        let mon = Rect { x: 0.0, y: 0.0, w: -500.0, h: 1000.0 };
+        let g = SavedGeometry { x: 500.0, y: 400.0, w: 400.0, h: 300.0 };
         let (x, y, _, _) = sanitize(Some(g), mon, 1280.0, 800.0);
         assert_eq!(x, mon.x, "inverted axis anchors to origin");
         assert_eq!(y, 400.0, "normal axis passes through untouched");
+    }
+
+    #[test]
+    fn sanitize_tiny_saved_size_falls_back_to_default() {
+        // Issue #74: a window minimized when the app was closed persists a
+        // tiny outer_size (e.g. 176x37); the restored window must be usable.
+        let g = SavedGeometry { x: 300.0, y: 100.0, w: 176.0, h: 37.0 };
+        let (x, y, w, h) = sanitize(Some(g), MON, 1280.0, 800.0);
+        assert_eq!((w, h), (1280.0, 800.0), "tiny size falls back to default");
+        assert_eq!((x, y), (300.0, 100.0), "position is kept");
+    }
+
+    #[test]
+    fn sanitize_size_at_minimum_passes_through() {
+        let g = SavedGeometry { x: 300.0, y: 100.0, w: MIN_WIN_W, h: MIN_WIN_H };
+        let (x, y, w, h) = sanitize(Some(g), MON, 1280.0, 800.0);
+        assert_eq!((x, y, w, h), (300.0, 100.0, MIN_WIN_W, MIN_WIN_H));
     }
 
     #[test]
