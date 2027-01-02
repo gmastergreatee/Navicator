@@ -476,3 +476,29 @@ verbatim on the next start.
 window restores at the default size at the saved position (OS rect 1312×818 at
 300,100); `geometry::sanitize` rejects sub-minimum saved sizes, the geometry
 handler skips persisting while minimized, and setup enforces a 320×200 minimum.
+
+## R3.2 Object Explorer Details (F7)
+
+The F7-style panel lists the selected tree node's children as a sortable,
+filterable table (server root → databases, database → schemas, schema →
+objects, table/view → columns), opened from the View menu or the command
+palette. Double-clicking a row navigates the tree to that node.
+
+<img src="screenshots/r3-2-details-root.png" alt="Object Details panel at the server root listing databases" width="720">
+
+**Server root** — with no node selected the panel lists the online databases
+(`TestDb`, `TestDb2`, `TestDb3`) with Name / Kind / Qualified name columns, a
+client-side filter box, and Refresh.
+
+<img src="screenshots/r3-2-details-filtered.png" alt="Object Details filtered to Attendance tables inside dbo" width="720">
+
+**Filtered children** — inside `dbo` (193 objects) the filter `Attendance`
+narrows to the four Attendance tables; the Name header shows the active sort
+indicator.
+
+<img src="screenshots/r3-2-details-table-children.png" alt="Object Details showing AttendanceTiming columns after double-click navigation" width="720">
+
+**Navigation resets the filter (#77)** — double-clicking `AttendanceTiming`
+clears the stale filter and lists its 17 columns (Name / Kind / Computed /
+Definition / Default / Identity … / Type); the tree follows the selection
+(`TestDb ▸ dbo ▸ AttendanceTiming` breadcrumb, row highlighted).
