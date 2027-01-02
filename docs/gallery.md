@@ -425,3 +425,54 @@ logical reads, rows, and the statement. The per-row Plan button fetches the
 cached plan (`dm_exec_query_plan`) and opens the plan viewer. The hash column
 shows the varbinary(8) identity as `0x…` hex — all 8 bytes survive the wire
 (#71: the i64 rendering lost its low bits through the JS float64 boundary).
+
+## Batch-04 GUI hunt on the 1.1.1 build
+
+The consolidated hunt (`scripts/r2-hunt.mjs`) drives real CDP/OS input against
+the shipped 1.1.1 build: 37 of 38 checks pass; the single failure is an
+Express plan-cache eviction race on the first drill-down attempt (the cached
+plan was gone within ~1 s — the viewer's empty state, now #75, is what the
+user sees; the same-row retry renders the tree).
+
+<img src="screenshots/hunt-sessions.png" alt="Active Sessions panel after the hunt: filter, blocked-only toggle, Kill column" width="720">
+
+**Active Sessions under hunt input** — the text filter narrows to one sid,
+whitespace restores all rows, Blocked-only shows the seeded chain
+(85 blocked by 84 on `LCK_M_S`), a nonsense filter shows the empty state.
+Confirm CANCEL keeps the session (DMV-verified), ACCEPT kills it.
+
+<img src="screenshots/hunt-slowqueries-0xfilter.png" alt="Slow Queries panel with a 0x-prefixed hash filter chip" width="720">
+
+**Slow Queries hash filter** — typing the DMV's hex form `0x802A818352575F51`
+into the filter keeps exactly the seeded row (cc37a23: leading `0x` stripped
+before matching).
+
+<img src="screenshots/hunt-plan-drilldown.png" alt="Execution Plan panel opened by the slow-queries Plan button" width="720">
+
+**Plan drill-down** — the row's Plan button opens the Execution Plan panel
+with the operator tree (`Table Insert` → `Table Scan`, 383,805 rows) and the
+baseline toolbar.
+
+<img src="screenshots/hunt-capture-io.png" alt="Messages pane with captured SET STATISTICS IO/TIME lines" width="720">
+
+**Statistics capture (R2.9)** — with the toolbar toggle on, the Messages pane
+shows the server's IO/TIME output (`Attendance: scan 1, logical reads 6091,
+physical reads 0`); toggling off removes it, and the choice persists per
+connection.
+
+## #74: the sliver-on-launch fix
+
+User report on 1.1.1: a fresh launch rendered the whole UI as a 176×37 sliver
+because the minimized window's tiny outer size had been persisted and restored
+verbatim on the next start.
+
+<img src="screenshots/sliver-111.png" alt="User screenshot: 1.1.1 launched as a 176x37 sliver" width="720">
+
+**Before** — the saved geometry (`176×37`) was applied unconditionally.
+
+<img src="screenshots/hunt-74-restored.png" alt="Fresh launch after the fix: window restored at default size at the saved position" width="720">
+
+**After `85cc8d0`** — with the same tiny geometry seeded into the store, the
+window restores at the default size at the saved position (OS rect 1312×818 at
+300,100); `geometry::sanitize` rejects sub-minimum saved sizes, the geometry
+handler skips persisting while minimized, and setup enforces a 320×200 minimum.
