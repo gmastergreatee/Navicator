@@ -4963,8 +4963,12 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   border-collapse: collapse;
   font-family: var(--nv-font-editor);
   font-size: 10.5px;
-  flex: 1 1 auto;
-  min-height: 0;
+  /* Issue #63: flex:1 stretched the table (and its rows) into tall empty
+     bands when the result set was short. Rows keep natural height at the top;
+     .nv-st is the scroller and the sticky header still works. width:100%
+     keeps the grid filling the panel like an SSMS results grid. */
+  flex: none;
+  width: 100%;
   max-width: 100%;
 }
 
