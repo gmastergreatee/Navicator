@@ -23,6 +23,9 @@ import { useApp } from "../state/store";
 import SqlEditor from "./SqlEditor";
 import CrudGrid from "./CrudGrid";
 import ResultsPane, { hasRunContent } from "./ResultsPane";
+import MultiServerDialog from "./MultiServerDialog";
+import MultiServerResults from "./MultiServerResults";
+import { runMultiServer, useMultiServer } from "./multi";
 import { setSchemaContext } from "./completion";
 import { cancelRun, formatDuration, runScript, runStateFor, useRuns } from "./runs";
 import { getCaptureStatistics } from "./captureToggle";
@@ -334,6 +337,10 @@ export default function EditorWorkspace({
   const [bookmarkPromptId, setBookmarkPromptId] = useState<string | null>(null);
   const [bookmarkName, setBookmarkName] = useState("");
 
+  // R3.4: multi-server query dialog visibility.
+  const [multiDialogOpen, setMultiDialogOpen] = useState(false);
+  const multiState = useMultiServer();
+
   // R1.7: the palette's "Save Query Bookmark…" dispatches this event — the
   // prompt lives here because it names a live tab (same window-event pattern
   // as the grid jump-to-row / filter entries).
@@ -372,6 +379,8 @@ export default function EditorWorkspace({
   const loadError = ws.loadError[connection.id] ?? null;
   const rs = runStateFor(connection.id);
   const canRun = active !== null && isEditorTab(active) && active.sqlText.trim().length > 0 && !rs.running;
+  // R3.4: multi-server run needs a non-empty editor script and no run in flight.
+  const canMulti = active !== null && isEditorTab(active) && active.sqlText.trim().length > 0;
   // Grid tabs own their pane entirely — the results pane belongs to editor runs.
   const gridActive = active !== null && isGridTab(active);
 
@@ -589,6 +598,19 @@ export default function EditorWorkspace({
         </button>
       </div>
         <div className="nv-editor-actions">
+          {/* R3.4: multi-server query — fan the script out to a chosen set of
+              saved connections (SSMS MultiServer Query). The dialog picks the
+              servers; results render per server in the results region. */}
+          <button
+            type="button"
+            className="nv-icon-btn nv-multi-btn"
+            title={t.editor.multiServer}
+            aria-label={t.editor.multiServer}
+            disabled={!canMulti}
+            onClick={() => setMultiDialogOpen(true)}
+          >
+            <Icon name="server" />
+          </button>
           {/* R2.1: estimated-plan request — runs SET SHOWPLAN_XML over the
               script on the editor session and opens the plan viewer. Gated
               exactly like Run: the session is single (no MARS yet), so a plan
@@ -707,7 +729,22 @@ export default function EditorWorkspace({
         </div>
       ) : null}
 
-      {resultsVisible && (
+      {/* R3.4: while a multi-server run is active, the results region shows the
+          per-server tab strip (each server's runs slot via ResultsPane) instead
+          of the single-connection pane. */}
+      {multiState.active !== null && !gridActive ? (
+        <>
+          <SplitHandle
+            label={t.editor.resizeResults}
+            onResize={onSplitResize}
+            onReset={() => {
+              setResultsH(null);
+              resultsDirty.current = true;
+            }}
+          />
+          <MultiServerResults connections={app.connections} heightPx={resultsH} />
+        </>
+      ) : resultsVisible && (
         <>
           <SplitHandle
             label={t.editor.resizeResults}
@@ -819,6 +856,19 @@ export default function EditorWorkspace({
             </div>
           </div>
         </div>
+      )}
+
+      {/* R3.4: multi-server query picker. */}
+      {multiDialogOpen && active !== null && isEditorTab(active) && (
+        <MultiServerDialog
+          connections={app.connections}
+          currentConnectionId={connection.id}
+          onCancel={() => setMultiDialogOpen(false)}
+          onRun={(ids) => {
+            setMultiDialogOpen(false);
+            void runMultiServer(ids, active.sqlText);
+          }}
+        />
       )}
     </div>
   );

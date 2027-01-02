@@ -519,6 +519,14 @@ export const en = {
     // R2.1: the estimated-plan button next to Run.
     showPlan: "Show execution plan",
     showPlanHint: "Show execution plan (estimated)",
+    // R3.4: multi-server query (SSMS MultiServer Query).
+    multiServer: "Run on multiple servers…",
+    multiServerTitle: "Multi-server query",
+    multiServerHint:
+      "Run the current script on the selected servers. Each server gets its own results tab.",
+    multiServerRun: "Run on selected servers",
+    multiServerCancel: "Cancel",
+    multiServerClose: "Close multi-server results",
     running: "Running…",
     runningBatch: "Running batch {a} of {b}",
     results: "Results",

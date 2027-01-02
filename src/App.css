@@ -2436,6 +2436,111 @@ html[data-motion="off"] *::after {
   justify-content: flex-end;
 }
 
+/* R3.4: multi-server query dialog + per-server results strip. The dialog
+   reuses .nv-modal-card chrome; the results strip is a tab bar (server names)
+   above the shared ResultsPane. */
+.nv-multi-card {
+  width: 420px;
+  padding: 16px;
+  gap: 12px;
+}
+
+.nv-multi-card h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--nv-text);
+}
+
+.nv-multi-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-multi-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nv-multi-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.nv-multi-row:hover {
+  background: var(--nv-accent-soft);
+}
+
+.nv-multi-name {
+  flex: 1;
+  font-size: 12px;
+  color: var(--nv-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-multi-engine {
+  font-size: 11px;
+  color: var(--nv-text-muted);
+}
+
+.nv-multi-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.nv-multi-results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.nv-multi-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  background: var(--nv-bg-raised);
+  border-bottom: 1px solid var(--nv-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.nv-multi-tab {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nv-multi-tab.active {
+  background: var(--nv-editor-bg);
+  color: var(--nv-text);
+  border-color: var(--nv-border-strong);
+}
+
+.nv-multi-close {
+  margin-left: auto;
+}
+
 /* Welcome dialog (startup-only overlay): a narrower centered modal. The
    in-card welcome content keeps its staggered entrance; the panel's
    height:100% fill and radial backdrop are neutralised inside the card. */
