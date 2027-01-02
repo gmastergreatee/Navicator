@@ -4815,9 +4815,15 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   top: 0;
 }
 
-.nv-ix-actions {
+.nv-ix-table td.nv-ix-actions {
   display: flex;
   gap: 4px;
+  /* The generic td rule caps cells at 220px + overflow:hidden, which clips the
+     fourth action button (Edit/Rebuild/Reorganize/Drop need ~253px). Let this
+     column size to its content so all four buttons stay visible. The
+     .nv-ix-table td.nv-ix-actions selector outranks the generic td rule. */
+  max-width: none;
+  overflow: visible;
 }
 
 .nv-ix-empty {
