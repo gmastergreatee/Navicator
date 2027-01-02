@@ -180,6 +180,15 @@ export default function ObjectDetailsPanel({ connId }: ObjectDetailsPanelProps) 
     void load();
   }, [load]);
 
+  // Navigation (tree selection or row double-click) re-parents the grid: the
+  // filter was typed for the OLD level's contents, so clear it — a stale
+  // filter can otherwise hide every child row and render the empty state over
+  // a populated level. Sort survives navigation.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFilter("");
+  }, [connId, parentId]);
+
   /** Header click: first press sorts ascending by that column, a later press
    *  on the SAME column flips direction; another column restarts ascending. */
   const toggleSort = (col: string): void => {
@@ -260,6 +269,9 @@ export default function ObjectDetailsPanel({ connId }: ObjectDetailsPanelProps) 
             ))}
           </tbody>
         </table>
+      ) : rows !== null && rows.length > 0 ? (
+        // Rows exist but the filter matches none — distinct from an empty level.
+        <div className="nv-st-empty">{t.objectDetails.emptyFilter}</div>
       ) : (
         <div className="nv-st-empty">{t.objectDetails.empty}</div>
       )}

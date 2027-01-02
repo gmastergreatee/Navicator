@@ -12,7 +12,9 @@
  * - Component: loads catalog_browse for the selection's parent ("" = root),
  *   opens the pooled session only when the store says none is open, renders
  *   Name/Kind + meta-union columns, sorts by header click (aria-sort flips),
- *   filters client-side, double-click selects the node in the tree, stale
+ *   filters client-side (and the filter resets when navigation re-parents the
+ *   grid; a fully filtered-out level shows a distinct "no rows match" state),
+ *   double-click selects the node in the tree, stale
  *   loads never overwrite newer ones, errors surface, empty state renders.
  *
  * The api module is mocked (same pattern as SlowQueriesPanel.test.tsx, plus the
@@ -243,6 +245,34 @@ describe("ObjectDetailsPanel component", () => {
     );
     expect(screen.getByText("Attendance")).toBeTruthy();
     expect(screen.queryByText("PersonId")).toBeNull();
+  });
+
+  it("clears the filter when navigation re-parents the grid", async () => {
+    browseCatalog
+      .mockResolvedValueOnce([node({ id: "db:Attendance", label: "Attendance" }), columnNode()])
+      .mockResolvedValueOnce([columnNode({ id: "table:Attendance:column:PersonId", label: "PersonId" })]);
+    render(<ObjectDetailsPanel connId="c1" />);
+    await waitFor(() => expect(browseCatalog).toHaveBeenCalledTimes(1));
+    const input = screen.getByLabelText(t.objectDetails.filter) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "attend" } });
+    await waitFor(() => expect(document.querySelectorAll(".nv-st-table tbody tr").length).toBe(1));
+    // Double-click the surviving row -> selectNode re-parents the panel; the
+    // stale filter must not hide the new level's children.
+    fireEvent.doubleClick(screen.getByText("Attendance"));
+    await waitFor(() => expect(browseCatalog).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(screen.getByText("PersonId")).toBeTruthy();
+  });
+
+  it("shows a distinct message when rows exist but the filter matches none", async () => {
+    browseCatalog.mockResolvedValue([columnNode()]);
+    render(<ObjectDetailsPanel connId="c1" />);
+    await waitFor(() => expect(browseCatalog).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText(t.objectDetails.filter), {
+      target: { value: "zzzq" },
+    });
+    await waitFor(() => expect(screen.getByText(t.objectDetails.emptyFilter)).toBeTruthy());
+    expect(screen.queryByText(t.objectDetails.empty)).toBeNull();
   });
 
   it("double-click selects the node in the tree", async () => {

@@ -929,6 +929,7 @@ export const en = {
     name: "Name",
     kind: "Kind",
     empty: "No objects at this level",
+    emptyFilter: "No rows match the filter",
   },
   errors: {
     loadFailed: "Could not load local data",
