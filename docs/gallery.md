@@ -395,3 +395,21 @@ header reads "Object".
 
 **Statistics after #63** — the 583-row list keeps natural row height and scrolls
 naturally.
+
+## R2.8–R2.9 session monitor & statistics capture
+
+<img src="screenshots/r2-8-sessions.png" alt="Active Sessions panel with a blocked reader" width="720">
+
+**Active Sessions (R2.8)** — the server-scoped session monitor lists every
+user session with login, host, program, database, status, blocker chain, wait
+type, CPU, and reads/writes. Here a seeded `WAITFOR` holder (sid 55) blocks a
+reader (sid 72) on `LCK_M_S`; the Blocked-only toggle narrows the list to the
+chain, and KILL (with confirm) removes the reader.
+
+<img src="screenshots/r2-9-capture.png" alt="Captured SET STATISTICS IO/TIME in the Messages pane" width="720">
+
+**Captured statistics (R2.9)** — with the "Capture stats" toggle on (persisted
+per connection), running `SELECT * FROM Attendance` wraps the batch in
+`SET STATISTICS IO/TIME`: the Messages pane shows the raw server output, the
+execution times, and the parsed summary line — `Attendance: scan 1, logical
+reads 6091, physical reads 0` — alongside the grid result.
