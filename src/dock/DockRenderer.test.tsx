@@ -944,7 +944,7 @@ describe("DockRenderer type dropdown (Stage D)", () => {
     expect(layout.root && layout.root.kind === "split").toBe(true);
   });
 
-  it("a tab group of 2+ registers its composite type; closing drops it", () => {
+  it("tab groups no longer contribute composite options to the dropdown", () => {
     // Merge a into b's group first via the engine, then inspect the dropdown.
     dockStore.setLayout(pairLayout(), false);
     dockStore.setLayout(dropOn(dockStore.getState().layout, "a", "b", "center"));
@@ -952,15 +952,12 @@ describe("DockRenderer type dropdown (Stage D)", () => {
     // The merge activates the dragged panel — its host is the rendered one.
     const select = selectOf(view, "a");
     const values = Array.from(select.options).map((o) => o.value);
-    // Composite named after its tabs ("b, a") is offered to every panel.
-    expect(values).toContain("b, a");
-
-    // Close panel "a": the group drops to one panel, the composite vanishes.
-    act(() => {
-      dockStore.setLayout(closePanel(dockStore.getState().layout, "a"));
-    });
-    const valuesAfter = Array.from(selectOf(view, "b").options).map((o) => o.value);
-    expect(valuesAfter).not.toContain("b, a");
+    // The tab-group composite ("b, a") is NOT offered — base types only,
+    // because a composite rendered identically to its first segment's type.
+    expect(values).not.toContain("b, a");
+    expect(values).toEqual(
+      expect.arrayContaining(["connections", "tree", "queryEditor", "inspector"]),
+    );
   });
 
   it("a stale composite type stays selectable on its panel", () => {

@@ -13,7 +13,6 @@ import {
   type DockLayout,
   activate,
   closePanel,
-  compositeTypesOf,
   cornerEdge,
   defaultLayout,
   deserializeLayout,
@@ -490,27 +489,28 @@ describe("retypePanel", () => {
   });
 });
 
-describe("composite types", () => {
-  it("lists composites for groups with 2+ panels only", () => {
+describe("type dropdown collection", () => {
+  it("offers exactly the base types, no tab-group composites", () => {
     const layout = normalLayout();
-    // The built-in sidebar group (connections+tree) is already a composite.
-    expect(compositeTypesOf(layout)).toContain("Connections, Schema Tree");
-    expect(panelTypeCollection(layout)).toContain("queryEditor");
+    // The built-in sidebar group (connections+tree) used to contribute a
+    // composite entry; the dropdown now lists base types only.
+    expect(panelTypeCollection(layout)).toEqual([...BASE_PANEL_TYPES]);
+    expect(panelTypeCollection(layout)).not.toContain("Connections, Schema Tree");
     expect(new Set(panelTypeCollection(layout)).size).toBe(panelTypeCollection(layout).length);
-    // A second composite appears when a 2-panel group is formed elsewhere:
-    // merge queryEditor into the inspector group (Advanced has both).
+    // Merging panels into a tab group never adds a composite option either.
     const adv = defaultLayout("advanced");
     const merged = dropOn(adv, "main:queryEditor", "main:inspector", "center");
-    const composites = compositeTypesOf(merged);
-    expect(composites).toHaveLength(2);
-    expect(composites).toContain("Connections, Schema Tree");
-    expect(composites).toContain("Node Inspector, Query Editor");
+    expect(panelTypeCollection(merged)).toEqual([...BASE_PANEL_TYPES]);
   });
 
-  it("composite disappears when the group is broken up", () => {
-    let layout = dropOn(normalLayout(), "main:tree", "main:connections", "center");
-    layout = closePanel(layout, "main:tree");
-    expect(compositeTypesOf(layout)).toEqual([]);
+  it("a legacy composite type stays retypeable via its first segment", () => {
+    // Panels persisted with a composite name still render by first segment;
+    // retypePanel accepts any string, so conversion back to a base type works.
+    const layout = retypePanel(normalLayout(), "main:tree", "Connections, Schema Tree");
+    expect(layout.panels["main:tree"].type).toBe("Connections, Schema Tree");
+    expect(layout.panels["main:tree"].title).toBe("Connections, Schema Tree");
+    const back = retypePanel(layout, "main:tree", "tree");
+    expect(back.panels["main:tree"].type).toBe("tree");
   });
 });
 

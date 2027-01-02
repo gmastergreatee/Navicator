@@ -625,13 +625,11 @@ function MirrorHandle({ panelId }: { panelId: string }) {
 }
 
 /** Stage D — the Blender converter: a type dropdown at the panel's top-left
- *  listing every window type (base types + live composite types). Selecting
- *  one converts the panel IN PLACE via the engine (dockRetype -> retypePanel;
- *  title follows the type). Composite types are derived from tab groups, so
- *  the lifecycle is automatic: a composite appears while any group holds 2+
- *  panels and drops from the collection when its last reference closes.
- *  The panel's CURRENT type is always offered (a stale composite on a
- *  dissolved group must remain selectable). */
+ *  listing the base window types. Selecting one converts the panel IN PLACE
+ *  via the engine (dockRetype -> retypePanel; title follows the type). Tab
+ *  groups no longer contribute composite entries — they rendered identically
+ *  to their first segment's base type. The panel's CURRENT type is always
+ *  offered (a legacy composite on a panel must remain selectable). */
 function TypeSelect({
   panelId,
   current,

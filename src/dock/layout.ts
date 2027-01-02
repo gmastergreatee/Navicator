@@ -40,9 +40,10 @@ export type SplitDir = "h" | "v";
 export interface PanelState {
   /** Unique instance id (mirrors get generated ids). */
   id: string;
-  /** Window type: base types ("connections", "tree", "queryEditor",
-   *  "inspector") or a live composite type name ("Connections, Query
-   *  Editor") — see `compositeTypesOf`. */
+  /** Window type: a base type ("connections", "tree", "queryEditor",
+   *  "inspector", …). Persisted layouts from older builds may carry a legacy
+   *  composite name ("Connections, Query Editor"); rendering uses its FIRST
+   *  segment (see panelContent.tsx), so those panels keep working. */
   type: string;
   /** Display title (tab label + panel chrome). */
   title: string;
@@ -795,7 +796,7 @@ export function ensurePanel(
 }
 
 /** Display name for a window type (base types map to their human labels;
- *  composite names map per part). Used for titles AND dropdown labels. */
+ *  legacy composite names map per part). Used for panel titles. */
 export function typeTitle(type: string): string {
   const known: Record<string, string> = {
     connections: "Connections",
@@ -821,28 +822,14 @@ export function typeTitle(type: string): string {
     .join(", ");
 }
 
-/** Live composite types (task 3): one per tab group holding 2+ panels,
- *  named after its tabs. Derived — the lifecycle is automatic: when the last
- *  reference closes the composite disappears with the group. */
-export function compositeTypesOf(layout: DockLayout): string[] {
-  const out: string[] = [];
-  const walk = (node: DockNode | null): void => {
-    if (!node) return;
-    if (node.kind === "group") {
-      if (node.panels.length >= 2) {
-        out.push(node.panels.map((id) => layout.panels[id]?.title ?? id).join(", "));
-      }
-      return;
-    }
-    node.children.forEach(walk);
-  };
-  walk(layout.root);
-  return [...new Set(out)];
-}
-
-/** The full type dropdown collection: base types + live composites. */
-export function panelTypeCollection(layout: DockLayout): string[] {
-  return [...BASE_PANEL_TYPES, ...compositeTypesOf(layout)];
+/** The type dropdown collection: the base window types only. Tab-group
+ *  composite names ("Connections, Query Editor") used to be offered here too
+ *  (task 3), but they rendered exactly like their first segment's base type
+ *  (panelContent.tsx splits on ","), so the extra entries were pure noise —
+ *  removed. Panels persisted with a legacy composite type still render via
+ *  their first segment and stay selectable in their own dropdown. */
+export function panelTypeCollection(_layout?: DockLayout): string[] {
+  return [...BASE_PANEL_TYPES];
 }
 
 /** Resize child `index` of the split containing it to `size` (fraction of the
