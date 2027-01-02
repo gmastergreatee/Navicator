@@ -39,6 +39,7 @@ import {
   minimizeWindow,
   onCloseRequested,
   onWindowResized,
+  startTitlebarDrag,
   toggleMaximizeWindow,
 } from "../util/window";
 import "../test/shims";
@@ -51,6 +52,7 @@ vi.mock("../util/window", () => ({
   minimizeWindow: vi.fn(),
   onCloseRequested: vi.fn(() => () => {}),
   reloadWebview: vi.fn(),
+  startTitlebarDrag: vi.fn(),
   toggleMaximizeWindow: vi.fn(),
   onWindowResized: vi.fn(() => () => {}),
   // Fix E (E4): dockStore -> panelWindows now imports this; false keeps the
@@ -689,6 +691,29 @@ describe("AppShell titlebar adversarial cases", () => {
     // value: bare/"true" = drag this element only).
     expect(overlay.getAttribute("data-tauri-drag-region")).toBe("true");
     expect(overlay.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("mousedown on the drag overlay drives the manual drag (detail 1), not tauri's native path", async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AppShell />);
+    });
+    const overlay = view.container.querySelector(".nv-titlebar-drag")!;
+    vi.mocked(startTitlebarDrag).mockClear();
+
+    // Left-button single click → manual drag.
+    fireEvent.mouseDown(overlay, { button: 0, detail: 1 });
+    expect(startTitlebarDrag).toHaveBeenCalledTimes(1);
+
+    // Double-click (detail 2) is left to tauri's internal_toggle_maximize.
+    vi.mocked(startTitlebarDrag).mockClear();
+    fireEvent.mouseDown(overlay, { button: 0, detail: 2 });
+    expect(startTitlebarDrag).not.toHaveBeenCalled();
+
+    // Right/middle button is ignored.
+    vi.mocked(startTitlebarDrag).mockClear();
+    fireEvent.mouseDown(overlay, { button: 2, detail: 1 });
+    expect(startTitlebarDrag).not.toHaveBeenCalled();
   });
 
   it("clicking the brand while the palette is already open is idempotent", async () => {

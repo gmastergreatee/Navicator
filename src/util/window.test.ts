@@ -17,6 +17,7 @@ import {
   onCloseRequested,
   onWindowResized,
   reloadWebview,
+  startTitlebarDrag,
   toggleMaximizeWindow,
 } from "./window";
 
@@ -193,6 +194,101 @@ describe("window controls with the Tauri runtime present", () => {
       expect(() => off()).not.toThrow();
       expect(handler).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("startTitlebarDrag (manual borderless titlebar drag)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(getCurrentWindow).mockReset();
+  });
+
+  it("is a no-op outside Tauri", () => {
+    const e = { screenX: 100, screenY: 50 } as MouseEvent;
+    expect(() => startTitlebarDrag(e)).not.toThrow();
+  });
+
+  it("translates the window by the screen delta scaled by devicePixelRatio", async () => {
+    const setPosition = vi.fn(async (_p: { x: number; y: number }) => {});
+    const outerPosition = vi.fn(async () => ({ x: 400, y: 100 }));
+    vi.mocked(getCurrentWindow).mockReturnValue({ outerPosition, setPosition } as never);
+
+    const listeners: Record<string, EventListener> = {};
+    vi.stubGlobal("window", {
+      __TAURI_INTERNALS__: {},
+      devicePixelRatio: 2,
+      addEventListener: (name: string, fn: EventListener) => {
+        listeners[name] = fn;
+      },
+      removeEventListener: (name: string) => {
+        delete listeners[name];
+      },
+    });
+
+    startTitlebarDrag({ screenX: 100, screenY: 50 } as MouseEvent);
+    await vi.waitFor(() => expect(outerPosition).toHaveBeenCalledTimes(1));
+
+    // Drag 30px right / 10px down in screen space; setPosition wants physical
+    // pixels, so the delta is scaled by devicePixelRatio (2).
+    listeners.mousemove!({ screenX: 130, screenY: 60 } as MouseEvent);
+    expect(setPosition).toHaveBeenCalledTimes(1);
+    const arg = setPosition.mock.calls[0][0];
+    expect(arg.x).toBe(400 + 30 * 2);
+    expect(arg.y).toBe(100 + 10 * 2);
+  });
+
+  it("mousemove is measured from the mousedown origin, not incrementally", async () => {
+    const setPosition = vi.fn(async (_p: { x: number; y: number }) => {});
+    const outerPosition = vi.fn(async () => ({ x: 0, y: 0 }));
+    vi.mocked(getCurrentWindow).mockReturnValue({ outerPosition, setPosition } as never);
+
+    const listeners: Record<string, EventListener> = {};
+    vi.stubGlobal("window", {
+      __TAURI_INTERNALS__: {},
+      devicePixelRatio: 1,
+      addEventListener: (name: string, fn: EventListener) => {
+        listeners[name] = fn;
+      },
+      removeEventListener: (name: string) => {
+        delete listeners[name];
+      },
+    });
+
+    startTitlebarDrag({ screenX: 200, screenY: 200 } as MouseEvent);
+    await vi.waitFor(() => expect(outerPosition).toHaveBeenCalledTimes(1));
+
+    listeners.mousemove!({ screenX: 250, screenY: 210 } as MouseEvent);
+    listeners.mousemove!({ screenX: 260, screenY: 220 } as MouseEvent);
+    // Both moves are absolute from the origin: second = (60, 20), not cumulative.
+    expect(setPosition).toHaveBeenCalledTimes(2);
+    expect(setPosition.mock.calls[1][0]).toMatchObject({ x: 60, y: 20 });
+  });
+
+  it("mouseup detaches the move handler so dragging stops", async () => {
+    const setPosition = vi.fn(async (_p: { x: number; y: number }) => {});
+    const outerPosition = vi.fn(async () => ({ x: 0, y: 0 }));
+    vi.mocked(getCurrentWindow).mockReturnValue({ outerPosition, setPosition } as never);
+
+    const listeners: Record<string, EventListener> = {};
+    vi.stubGlobal("window", {
+      __TAURI_INTERNALS__: {},
+      devicePixelRatio: 1,
+      addEventListener: (name: string, fn: EventListener) => {
+        listeners[name] = fn;
+      },
+      removeEventListener: (name: string) => {
+        delete listeners[name];
+      },
+    });
+
+    startTitlebarDrag({ screenX: 0, screenY: 0 } as MouseEvent);
+    await vi.waitFor(() => expect(outerPosition).toHaveBeenCalledTimes(1));
+    expect(listeners.mousemove).toBeDefined();
+    expect(listeners.mouseup).toBeDefined();
+
+    listeners.mouseup!({} as MouseEvent);
+    expect(listeners.mousemove).toBeUndefined();
+    expect(listeners.mouseup).toBeUndefined();
   });
 });
 

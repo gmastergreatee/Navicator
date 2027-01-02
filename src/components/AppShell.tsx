@@ -43,6 +43,7 @@ import {
   minimizeWindow,
   onCloseRequested,
   onWindowResized,
+  startTitlebarDrag,
   toggleMaximizeWindow,
 } from "../util/window";
 import { Icon } from "./icons";
@@ -189,15 +190,26 @@ export default function AppShell() {
       {/* Borderless window: this is the ONLY titlebar. The drag region is a
           dedicated overlay div BEHIND the controls — the official pattern from
           v2.tauri.app (window-customization), never an attribute on the
-          header. Verified against tauri 2.13.1's drag.js: it starts the native
-          window drag on mousedown over the region (double-click maximizes via
-          internal_toggle_maximize, allowed by core:window:default) and skips
-          clickable elements, so a dedicated overlay keeps every brand/caption
-          button's own click intact. NOTE: the drag itself needs
-          core:window:allow-start-dragging in capabilities/default.json —
-          mutating window commands are NOT part of core:window:default. */}
+          header. tao 0.38's native caption drag does not engage for this
+          undecorated window (tauri#1470: a real OS drag leaves the rect
+          unchanged), so mousedown here runs our OWN drag: button 0 + detail 1
+          stops the native path (which would otherwise also fire tauri's
+          injected drag.js) and calls startTitlebarDrag, which translates the
+          window via setPosition. detail 2 (double-click) is left to drag.js's
+          internal_toggle_maximize. Clickable brand/caption buttons sit above
+          the overlay, so their own clicks stay intact. */}
       <header className="nv-titlebar">
-        <div className="nv-titlebar-drag" data-tauri-drag-region aria-hidden="true" />
+        <div
+          className="nv-titlebar-drag"
+          data-tauri-drag-region
+          aria-hidden="true"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            if (e.detail === 2) return; // double-click → tauri maximize
+            e.stopPropagation(); // suppress the (broken) native caption drag
+            startTitlebarDrag(e.nativeEvent);
+          }}
+        />
         <button
           type="button"
           className="nv-brand"

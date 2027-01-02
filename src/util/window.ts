@@ -6,6 +6,7 @@
  * tests never need the native runtime.
  */
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
 
 /** True inside the Tauri shell (the runtime injects __TAURI_INTERNALS__).
  *  Exported for the dock layer: every window op degrades to a no-op outside
@@ -111,6 +112,40 @@ export function onCloseRequested(handler: () => Promise<void> | void): () => voi
  *  so the titlebar's live Maximize/Restore state never throws in tests. A
  *  failing subscribe promise is swallowed — the returned unsubscribe stays
  *  inert instead of rejecting. */
+/** Manual borderless titlebar drag. tao 0.38's native caption drag
+ *  (drag_window → PostMessageW WM_NCLBUTTONDOWN/HTCAPTION + ReleaseCapture)
+ *  does not engage for this undecorated window — a real OS drag leaves the
+ *  rect unchanged (tauri#1470). So we drive the move ourselves: the caller
+ *  passes the mousedown MouseEvent from the drag region (button 0, detail 1
+ *  only; detail 2 double-click is left to tauri's injected drag.js, which
+ *  toggles maximize). We record the window's outer position and the screen
+ *  point, then translate the window by the pixel delta on each mousemove.
+ *  screenX/screenY are CSS pixels while setPosition wants physical device
+ *  pixels, so deltas are scaled by devicePixelRatio. Listeners self-clean on
+ *  mouseup; degrades to a no-op outside Tauri. */
+export function startTitlebarDrag(e: MouseEvent): void {
+  const w = windowOrNull();
+  if (!w) return;
+  const startX = e.screenX;
+  const startY = e.screenY;
+  void w.outerPosition().then((base) => {
+    const dpr = window.devicePixelRatio || 1;
+    const baseX = base.x;
+    const baseY = base.y;
+    const move = (ev: MouseEvent) => {
+      const dx = (ev.screenX - startX) * dpr;
+      const dy = (ev.screenY - startY) * dpr;
+      void w.setPosition(new PhysicalPosition(baseX + dx, baseY + dy));
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+}
+
 export function onWindowResized(cb: () => void): () => void {
   const w = windowOrNull();
   if (!w) return () => {};
