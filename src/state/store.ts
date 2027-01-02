@@ -1113,8 +1113,11 @@ export async function runSearch(connId: string, pattern: string): Promise<void> 
 }
 
 /** Drop the active search: the input clears and the tree returns to browse
- *  mode (cached children and expansion survive). */
+ *  mode (cached children and expansion survive). Bumps the search generation
+ *  (#82) so an in-flight search's results are marked stale and cannot
+ *  repopulate a search the user already cleared. */
 export function clearSearch(connId: string): void {
+  bumpSeq(connId, SEARCH_SEQ_KEY);
   const s = store.getState();
   const tree = s.trees[connId];
   if (!tree) return;

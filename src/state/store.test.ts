@@ -1977,6 +1977,21 @@ describe("R3.3 search & favorites", () => {
     expect(tree?.searchLoading).toBe(false);
   });
 
+  it("clearing a search while one is in flight discards the late results (#82)", async () => {
+    seedTree("c1", [db]);
+    const first = deferred<TreeNode[]>();
+    invokeMock.mockImplementationOnce(() => first.promise);
+
+    const p = runSearch("c1", "Atten");
+    clearSearch("c1"); // user clears before results land
+    first.resolve([table]); // stale result arrives after the clear
+    await p;
+
+    const tree = store.getState().trees["c1"];
+    expect(tree?.search).toBeNull();
+    expect(tree?.searchLoading).toBe(false);
+  });
+
   it("a search failure records the error text", async () => {
     seedTree("c1", [db]);
     invokeMock.mockRejectedValue(new Error("search boom"));
