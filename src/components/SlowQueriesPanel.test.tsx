@@ -88,6 +88,13 @@ describe("filterRows", () => {
     expect(filterRows(rows, "42abcdef").length).toBe(1);
     expect(filterRows(rows, "nosuchtext").length).toBe(0);
   });
+
+  it("ignores a leading 0x so a copied displayed hash matches", () => {
+    const rows = [row()];
+    expect(filterRows(rows, "0x0000000000abcdef").length).toBe(1);
+    expect(filterRows(rows, "0X0000000000ABCDEF").length).toBe(1);
+    expect(filterRows(rows, "0xdeadbeef").length).toBe(0);
+  });
 });
 
 describe("shortStatement", () => {

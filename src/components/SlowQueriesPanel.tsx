@@ -28,9 +28,11 @@ import { PANEL_ID } from "../dock/layout";
 // ---------------------------------------------------------------------------
 
 /** Case-insensitive substring filter across the statement text and the hash
- *  (hex string). Empty query keeps all rows. */
+ *  (hex string). A leading `0x` in the query is ignored — the table displays
+ *  hashes as `0x…`, so pasting a copied hash must match too. Empty query keeps
+ *  all rows. */
 export function filterRows(rows: SlowQueryRow[], query: string): SlowQueryRow[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().toLowerCase().replace(/^0x/, "");
   if (q === "") return rows;
   return rows.filter(
     (r) => r.sql_text.toLowerCase().includes(q) || r.query_hash.toLowerCase().includes(q),
