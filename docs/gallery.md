@@ -210,7 +210,7 @@ search-on-Enter narrow a busy session down.
 its first result set (first 10 rows / 64 KB); the disclosure above expands it
 inline so a past query can be inspected without re-running it.
 
-## Query optimization (R2.1–R2.6)
+## Query optimization (R2.1–R2.7)
 
 <img src="screenshots/r2-1-plan.png" alt="Graphical execution plan viewer" width="720">
 
@@ -330,3 +330,21 @@ server stops auto-refreshing it); the flag column shows yes/no.
 
 **Drop** — two-step inline confirm removes the standalone statistic; the row
 disappears on confirm.
+
+<img src="screenshots/r2-7-list.png" alt="Tuning advisor missing-index suggestions" width="720">
+
+**Tuning advisor (R2.7)** — the database's missing-index suggestions ranked by
+expected impact (the SSMS Database Optimization ordering), with the DMV-observed
+key columns, included columns and the usage stats (seeks/scans) that justify
+each one.
+
+<img src="screenshots/r2-7-ddl.png" alt="Tuning advisor DDL preview" width="720">
+
+**DDL preview** — selecting a suggestion shows the `CREATE INDEX` Apply would
+run: equality columns lead the key, inequality columns follow, included columns
+become `INCLUDE`.
+
+<img src="screenshots/r2-7-apply.png" alt="Tuning advisor after applying a suggestion" width="720">
+
+**Apply** — creating the suggested index consumes the DMV suggestion; the row
+leaves the list and the panel reloads the remaining suggestions.
