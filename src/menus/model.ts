@@ -111,6 +111,8 @@ export interface MenuActions {
   openIndexes: () => void;
   // R2.6 — Statistics management panel (list/create/update/drop per table).
   openStats: () => void;
+  // R2.7 — Database tuning advisor (missing-index suggestions + apply).
+  openTuning: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -296,6 +298,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.stats,
           checked: panelOpen(PANEL_ID.stats),
           run: actions.openStats,
+        },
+        {
+          id: "view.tuning",
+          label: t.menu.tuning,
+          checked: panelOpen(PANEL_ID.tuning),
+          run: actions.openTuning,
         },
         {
           id: "view.queryLog",

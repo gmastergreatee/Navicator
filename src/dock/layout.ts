@@ -120,6 +120,7 @@ export const BASE_PANEL_TYPES = [
   "queryStore",
   "indexes",
   "stats",
+  "tuning",
 ] as const;
 
 export function isBasePanelType(type: string): boolean {
@@ -169,6 +170,7 @@ export const PANEL_ID = {
   queryStore: "main:querystore",
   indexes: "main:indexes",
   stats: "main:stats",
+  tuning: "main:tuning",
 } as const;
 
 /**
@@ -805,6 +807,7 @@ export function typeTitle(type: string): string {
     queryStore: "Query Store",
     indexes: "Indexes",
     stats: "Statistics",
+    tuning: "Tuning Advisor",
   };
   return type
     .split(",")

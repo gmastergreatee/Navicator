@@ -109,6 +109,7 @@ function spyActions(): MenuActions {
     openQueryStore: vi.fn(),
     openIndexes: vi.fn(),
     openStats: vi.fn(),
+    openTuning: vi.fn(),
     // SSMS parity File > Open / Save file.
     openFile: vi.fn(),
     saveFileAs: vi.fn(),
@@ -378,7 +379,7 @@ describe("View menu", () => {
     expect(actions.gridFilter).toHaveBeenCalledTimes(1);
   });
 
-  it("M8: Query History / Snippets / Query Log / Template Explorer / Execution Plan / Query Store / Indexes / Statistics are always enabled (no selection or grid gate)", () => {
+  it("M8: Query History / Snippets / Query Log / Template Explorer / Execution Plan / Query Store / Indexes / Statistics / Tuning are always enabled (no selection or grid gate)", () => {
     const sections = buildMenu(baseState(), actions, en);
     const history = find(sections, "view.history");
     const snippets = find(sections, "view.snippets");
@@ -388,6 +389,7 @@ describe("View menu", () => {
     const queryStore = find(sections, "view.queryStore");
     const indexes = find(sections, "view.indexes");
     const stats = find(sections, "view.stats");
+    const tuning = find(sections, "view.tuning");
     expect(history.label).toBe(en.menu.queryHistory);
     expect(snippets.label).toBe(en.menu.snippets);
     expect(queryLog.label).toBe(en.menu.queryLog);
@@ -396,6 +398,7 @@ describe("View menu", () => {
     expect(queryStore.label).toBe(en.menu.queryStore);
     expect(indexes.label).toBe(en.menu.indexes);
     expect(stats.label).toBe(en.menu.stats);
+    expect(tuning.label).toBe(en.menu.tuning);
     expect(history.enabled).not.toBe(false);
     expect(snippets.enabled).not.toBe(false);
     expect(queryLog.enabled).not.toBe(false);
@@ -404,6 +407,7 @@ describe("View menu", () => {
     expect(queryStore.enabled).not.toBe(false);
     expect(indexes.enabled).not.toBe(false);
     expect(stats.enabled).not.toBe(false);
+    expect(tuning.enabled).not.toBe(false);
     history.run!();
     snippets.run!();
     queryLog.run!();
@@ -412,6 +416,7 @@ describe("View menu", () => {
     queryStore.run!();
     indexes.run!();
     stats.run!();
+    tuning.run!();
     expect(actions.openHistory).toHaveBeenCalledTimes(1);
     expect(actions.openSnippets).toHaveBeenCalledTimes(1);
     expect(actions.openQueryLog).toHaveBeenCalledTimes(1);
@@ -420,6 +425,7 @@ describe("View menu", () => {
     expect(actions.openQueryStore).toHaveBeenCalledTimes(1);
     expect(actions.openIndexes).toHaveBeenCalledTimes(1);
     expect(actions.openStats).toHaveBeenCalledTimes(1);
+    expect(actions.openTuning).toHaveBeenCalledTimes(1);
   });
 
   it("audit #142: panel checkmarks mirror the live dock registry", () => {

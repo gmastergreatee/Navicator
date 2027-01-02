@@ -5002,3 +5002,30 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   font-size: 12px;
   padding: 8px;
 }
+
+/* R2.7 tuning advisor: the statement column gets more room than the generic
+   220px cell cap; selected-row highlight + the DDL preview box. */
+.nv-st-table td.nv-st-stmt {
+  max-width: 420px;
+}
+
+.nv-st-table tr.nv-st-selected td {
+  background: var(--nv-accent-soft);
+}
+
+.nv-tuning-ddl {
+  flex: none;
+  border: 1px solid var(--nv-border);
+  background: var(--nv-bg-sunken);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nv-tuning-ddl code {
+  font-family: var(--nv-font-editor);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

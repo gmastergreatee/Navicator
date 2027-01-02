@@ -268,6 +268,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.stats, "stats", t.menu.stats);
         dockActivate(PANEL_ID.stats);
       },
+      // R2.7 — Database tuning advisor (missing-index suggestions + apply).
+      openTuning: () => {
+        dockEnsure(PANEL_ID.tuning, "tuning", t.menu.tuning);
+        dockActivate(PANEL_ID.tuning);
+      },
     }),
     [selectedId],
   );

@@ -1237,6 +1237,53 @@ export async function statsDrop(
   return invoke<void>("stats_drop", { connectionId, database, table, stats });
 }
 
+// --- R2.7: Database tuning advisor (issue #17) --------------------------------
+
+/** One missing-index suggestion (mirrors src-tauri `TuningSuggestion`): the
+ *  table, the DMV-observed key columns (equality leads, inequality follows),
+ *  the included (covering) columns and the usage stats that justify it. */
+export interface TuningSuggestion {
+  table: string;
+  equality: string[];
+  inequality: string[];
+  included: string[];
+  /** `avg_user_impact` percent — the expected improvement of applying it. */
+  impact: number;
+  user_seeks: number;
+  user_scans: number;
+  /** The statement text that produced the suggestion. */
+  statement: string;
+}
+
+/** Apply request (mirrors src-tauri `TuningApplyReq`): create the index the
+ *  DMV suggests — equality columns lead the key, inequality follows,
+ *  `included` becomes the INCLUDE list. The DMV carries no uniqueness flag,
+ *  so applied indexes are always non-unique. */
+export interface TuningApplyReq {
+  table: string;
+  equality: string[];
+  inequality: string[];
+  included: string[];
+}
+
+/** Every missing-index suggestion in the target database, ranked by expected
+ *  impact (avg_user_impact desc) — the SSMS Database Optimization ranking. */
+export async function tuningList(
+  connectionId: string,
+  database: string | null,
+): Promise<TuningSuggestion[]> {
+  return invoke<TuningSuggestion[]>("tuning_list", { connectionId, database });
+}
+
+/** Apply one suggestion: create the index it recommends. */
+export async function tuningApply(
+  connectionId: string,
+  database: string | null,
+  req: TuningApplyReq,
+): Promise<void> {
+  return invoke<void>("tuning_apply", { connectionId, database, req });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

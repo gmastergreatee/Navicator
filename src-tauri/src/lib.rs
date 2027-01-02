@@ -17,6 +17,7 @@ pub mod querystore;
 pub mod querylog;
 pub mod stats;
 pub mod storage;
+pub mod tuning;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 
@@ -191,6 +192,8 @@ pub fn run() {
             commands::stats_create,
             commands::stats_update,
             commands::stats_drop,
+            commands::tuning_list,
+            commands::tuning_apply,
             commands::client_statistics,
             commands::query_page,
             commands::result_sort,

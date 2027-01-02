@@ -33,6 +33,7 @@ import PlanViewerPanel from "./PlanViewerPanel";
 import QueryStorePanel from "./QueryStorePanel";
 import IndexesPanel from "./IndexesPanel";
 import StatsPanel from "./StatsPanel";
+import TuningPanel from "./TuningPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -148,6 +149,17 @@ export function renderPanelContent(panelId: string): ReactNode {
       // panel (same default preference as the diagram).
       return selected ? (
         <StatsPanel
+          connId={selected.id}
+          defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
+        />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
+    case "tuning":
+      // R2.7: database tuning advisor — missing-index suggestions with an
+      // apply workflow (DB picker inside the panel, same default preference).
+      return selected ? (
+        <TuningPanel
           connId={selected.id}
           defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
         />

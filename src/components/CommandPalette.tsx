@@ -174,6 +174,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.stats);
         },
       },
+      {
+        // R2.7 — Database tuning advisor (missing-index suggestions + apply).
+        key: "cmd-tuning",
+        section: "commands",
+        label: t.palette.tuning,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.tuning, "tuning", t.menu.tuning);
+          dockActivate(PANEL_ID.tuning);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

@@ -34,6 +34,7 @@ use crate::stats::{
     StatsCreateReq, StatsInfo, StatsUpdateReq, parse_stats_list, stats_create_sql, stats_drop_sql,
     stats_list_sql, stats_update_sql,
 };
+use crate::tuning::{TuningApplyReq, TuningSuggestion, parse_tuning_list, tuning_apply_sql, tuning_list_sql};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -952,6 +953,46 @@ pub async fn stats_drop(
 ) -> Result<(), String> {
     let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
     let sql = stats_drop_sql(&table, &stats)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// R2.7: Database tuning advisor (issue #17) — missing-index suggestions from
+// the sys.dm_db_missing_index_* DMVs plus the apply-suggestion workflow: each
+// suggestion maps to a CREATE INDEX (equality columns lead the key, inequality
+// follows, included becomes INCLUDE).
+// ---------------------------------------------------------------------------
+
+/// Every missing-index suggestion in the target database, ranked by expected
+/// impact (avg_user_impact desc) — the SSMS Database Optimization ranking.
+#[tauri::command]
+pub async fn tuning_list(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+) -> Result<Vec<TuningSuggestion>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &tuning_list_sql(), timeout).await?;
+    parse_tuning_list(&sets)
+}
+
+/// Apply one suggestion: create the index it recommends. The DMV carries no
+/// uniqueness flag, so the index is always non-unique; name collisions surface
+/// as-is from the server.
+#[tauri::command]
+pub async fn tuning_apply(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    req: TuningApplyReq,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = tuning_apply_sql(&req)?;
     qs_run(&*session, &sql, timeout).await?;
     Ok(())
 }
