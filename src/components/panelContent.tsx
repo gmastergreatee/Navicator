@@ -32,6 +32,7 @@ import QueryLogPanel from "./QueryLogPanel";
 import PlanViewerPanel from "./PlanViewerPanel";
 import QueryStorePanel from "./QueryStorePanel";
 import IndexesPanel from "./IndexesPanel";
+import StatsPanel from "./StatsPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -136,6 +137,17 @@ export function renderPanelContent(panelId: string): ReactNode {
       // connection default).
       return selected ? (
         <IndexesPanel
+          connId={selected.id}
+          defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
+        />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
+    case "stats":
+      // R2.6: statistics management panel — DB + table pickers inside the
+      // panel (same default preference as the diagram).
+      return selected ? (
+        <StatsPanel
           connId={selected.id}
           defaultDatabase={dbOfNode(state.selectedNode) ?? selected.database}
         />

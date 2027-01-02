@@ -263,6 +263,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.indexes, "indexes", t.menu.indexes);
         dockActivate(PANEL_ID.indexes);
       },
+      // R2.6 — Statistics management panel (list/create/update/drop per table).
+      openStats: () => {
+        dockEnsure(PANEL_ID.stats, "stats", t.menu.stats);
+        dockActivate(PANEL_ID.stats);
+      },
     }),
     [selectedId],
   );

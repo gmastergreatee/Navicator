@@ -163,6 +163,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.indexes);
         },
       },
+      {
+        // R2.6 — Statistics management panel (list/create/update/drop per table).
+        key: "cmd-stats",
+        section: "commands",
+        label: t.palette.stats,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.stats, "stats", t.menu.stats);
+          dockActivate(PANEL_ID.stats);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

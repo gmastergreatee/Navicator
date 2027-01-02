@@ -4832,3 +4832,173 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   font-size: 12px;
   padding: 8px;
 }
+
+/* ---------------------------------------------------------------------------
+ * R2.6 — Statistics management panel (issue #16). Mirrors the R2.5 index
+ * panel; the table picker narrows the list client-side over distinct tables.
+ * ------------------------------------------------------------------------- */
+
+.nv-st {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.nv-st-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.nv-st-db {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.nv-st-db select {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.nv-st-btn {
+  background: var(--nv-bg-sunken);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.nv-st-btn:hover {
+  background: var(--nv-accent-soft);
+}
+
+.nv-st-danger {
+  border-color: var(--nv-danger);
+  color: var(--nv-danger);
+}
+
+.nv-st-error {
+  flex: none;
+  color: var(--nv-danger);
+  font-size: 12px;
+}
+
+.nv-st-loading {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+}
+
+.nv-st-form {
+  flex: none;
+  border: 1px solid var(--nv-border);
+  background: var(--nv-bg-sunken);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nv-st-form-title {
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-st-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 10px;
+}
+
+.nv-st-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--nv-text-muted);
+}
+
+.nv-st-grid input {
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 4px 8px;
+  font: inherit;
+  min-width: 0;
+}
+
+.nv-st-check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+}
+
+.nv-st-hint {
+  font-size: 11px;
+  color: var(--nv-text-muted);
+}
+
+.nv-st-form-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.nv-st-table {
+  border-collapse: collapse;
+  font-family: var(--nv-font-editor);
+  font-size: 10.5px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: 100%;
+}
+
+.nv-st-table th,
+.nv-st-table td {
+  border: 1px solid var(--nv-border);
+  padding: 2px 6px;
+  text-align: left;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nv-st-table th {
+  color: var(--nv-text-muted);
+  background: var(--nv-bg-sunken);
+  position: sticky;
+  top: 0;
+}
+
+.nv-st-table td.nv-st-actions {
+  display: flex;
+  gap: 4px;
+  /* The generic td rule caps cells at 220px + overflow:hidden, which clips the
+     three action buttons (Update / No recompute / Drop need ~230px). Let this
+     column size to its content so all three stay visible. */
+  max-width: none;
+  overflow: visible;
+}
+
+.nv-st-empty {
+  flex: none;
+  color: var(--nv-text-muted);
+  font-size: 12px;
+  padding: 8px;
+}

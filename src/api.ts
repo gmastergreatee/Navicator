@@ -1157,6 +1157,86 @@ export async function indexesDrop(
   return invoke<void>("indexes_drop", { connectionId, database, table, index });
 }
 
+/** One statistics row (mirrors src-tauri `StatsInfo`): metadata, statistic
+ *  columns and the `sys.dm_db_stats_properties` history counters. */
+export interface StatsInfo {
+  table: string;
+  name: string;
+  auto_created: boolean;
+  user_created: boolean;
+  /** Auto-update disabled for this statistic (`sys.stats.no_recompute`). */
+  no_recompute: boolean;
+  has_filter: boolean;
+  /** `filter_definition` (empty when unfiltered). */
+  filter_definition: string;
+  /** Statistic columns, comma-joined in `stats_column_id` order. */
+  columns: string;
+  /** Style-121 string of the last update; null = never updated. */
+  last_updated: string | null;
+  rows: number;
+  rows_sampled: number;
+  steps: number;
+  modification_counter: number;
+}
+
+/** One statistics creation request (mirrors src-tauri `StatsCreateReq`).
+ *  `filter` is the raw WHERE predicate; sampling is `fullscan` OR
+ *  `sample_percent` (1-100), never both. */
+export interface StatsCreateReq {
+  table: string;
+  name: string;
+  columns: string[];
+  filter: string | null;
+  fullscan: boolean;
+  sample_percent: number | null;
+}
+
+/** One statistics update request. `no_recompute` toggles the auto-update flag
+ *  (set via `WITH NORECOMPUTE`; cleared by a plain update). */
+export interface StatsUpdateReq {
+  fullscan: boolean;
+  sample_percent: number | null;
+  no_recompute: boolean;
+}
+
+export async function statsList(
+  connectionId: string,
+  database: string | null,
+): Promise<StatsInfo[]> {
+  return invoke<StatsInfo[]>("stats_list", { connectionId, database });
+}
+
+export async function statsCreate(
+  connectionId: string,
+  database: string | null,
+  req: StatsCreateReq,
+): Promise<void> {
+  return invoke<void>("stats_create", { connectionId, database, req });
+}
+
+/** Refresh one statistic: fullscan / sample sampling, plus the NORECOMPUTE
+ *  flag toggle (set with `WITH NORECOMPUTE`; cleared by a plain update). */
+export async function statsUpdate(
+  connectionId: string,
+  database: string | null,
+  table: string,
+  stats: string,
+  req: StatsUpdateReq,
+): Promise<void> {
+  return invoke<void>("stats_update", { connectionId, database, table, stats, req });
+}
+
+/** Drop one (standalone) statistic. Statistics named after an index fail
+ *  server-side with Msg 3739 and surface as-is. */
+export async function statsDrop(
+  connectionId: string,
+  database: string | null,
+  table: string,
+  stats: string,
+): Promise<void> {
+  return invoke<void>("stats_drop", { connectionId, database, table, stats });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

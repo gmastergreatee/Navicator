@@ -109,6 +109,8 @@ export interface MenuActions {
   openQueryStore: () => void;
   // R2.5 — Index management panel (list, create/edit, rebuild/reorganize/drop).
   openIndexes: () => void;
+  // R2.6 — Statistics management panel (list/create/update/drop per table).
+  openStats: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -288,6 +290,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.indexes,
           checked: panelOpen(PANEL_ID.indexes),
           run: actions.openIndexes,
+        },
+        {
+          id: "view.stats",
+          label: t.menu.stats,
+          checked: panelOpen(PANEL_ID.stats),
+          run: actions.openStats,
         },
         {
           id: "view.queryLog",

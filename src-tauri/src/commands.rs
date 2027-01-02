@@ -30,6 +30,10 @@ use crate::indexes::{
     IxCreateReq, IxInfo, ix_create_sql, ix_drop_sql, ix_edit_sql, ix_list_sql, ix_rebuild_sql,
     ix_reorganize_sql, parse_ix_list,
 };
+use crate::stats::{
+    StatsCreateReq, StatsInfo, StatsUpdateReq, parse_stats_list, stats_create_sql, stats_drop_sql,
+    stats_list_sql, stats_update_sql,
+};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -872,6 +876,82 @@ pub async fn indexes_drop(
 ) -> Result<(), String> {
     let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
     let sql = ix_drop_sql(&table, &index)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// R2.6: Statistics management (issue #16) — per-table statistics list with
+// DMV history (rows / steps / modification counter), create (optionally
+// filtered / sampled), update (fullscan / sample / NORECOMPUTE toggle) and
+// drop. [`crate::stats`] owns the SQL shapes and parsers.
+// ---------------------------------------------------------------------------
+
+/// Every statistic in the target database: metadata, statistic columns and
+/// the `sys.dm_db_stats_properties` history counters.
+#[tauri::command]
+pub async fn stats_list(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+) -> Result<Vec<StatsInfo>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sets = qs_run(&*session, &stats_list_sql(), timeout).await?;
+    parse_stats_list(&sets)
+}
+
+/// Create one statistic on a table (optional WHERE filter, FULLSCAN or
+/// SAMPLE n PERCENT).
+#[tauri::command]
+pub async fn stats_create(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    req: StatsCreateReq,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = stats_create_sql(&req)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Refresh one statistic: fullscan / sample sampling, plus the NORECOMPUTE
+/// flag toggle (set with `WITH NORECOMPUTE`; cleared by a plain update).
+#[tauri::command]
+pub async fn stats_update(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    table: String,
+    stats: String,
+    req: StatsUpdateReq,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = stats_update_sql(&table, &stats, &req)?;
+    qs_run(&*session, &sql, timeout).await?;
+    Ok(())
+}
+
+/// Drop one (standalone) statistic. Statistics named after an index fail
+/// server-side with Msg 3739 and surface as-is.
+#[tauri::command]
+pub async fn stats_drop(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    database: Option<String>,
+    table: String,
+    stats: String,
+) -> Result<(), String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, database).await?;
+    let sql = stats_drop_sql(&table, &stats)?;
     qs_run(&*session, &sql, timeout).await?;
     Ok(())
 }

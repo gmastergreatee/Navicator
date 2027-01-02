@@ -233,6 +233,7 @@ describe("dock-panel commands (audit #131)", () => {
       t.palette.queryLog,
       t.palette.queryStore,
       t.palette.indexes,
+      t.palette.stats,
     ]) {
       fireEvent.click(findByLabel(view, label));
     }
@@ -242,6 +243,7 @@ describe("dock-panel commands (audit #131)", () => {
     expect(panels[PANEL_ID.queryLog]?.title).toBe(t.menu.queryLog);
     expect(panels[PANEL_ID.queryStore]?.title).toBe(t.menu.queryStore);
     expect(panels[PANEL_ID.indexes]?.title).toBe(t.menu.indexes);
+    expect(panels[PANEL_ID.stats]?.title).toBe(t.menu.stats);
   });
 });
 
