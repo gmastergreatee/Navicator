@@ -923,6 +923,7 @@ pub async fn stats_create(
 /// Refresh one statistic: fullscan / sample sampling, plus the NORECOMPUTE
 /// flag toggle (set with `WITH NORECOMPUTE`; cleared by a plain update).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn stats_update(
     storage: State<'_, Storage>,
     drivers: State<'_, DriverRegistry>,

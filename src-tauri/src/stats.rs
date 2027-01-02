@@ -101,10 +101,8 @@ fn check_sample(fullscan: bool, sample_percent: Option<i64>) -> Result<(), Strin
     if fullscan && sample_percent.is_some() {
         return Err("fullscan and sample percent are mutually exclusive".to_owned());
     }
-    if let Some(p) = sample_percent {
-        if !(1..=100).contains(&p) {
-            return Err(format!("sample percent must be 1-100, got {p}"));
-        }
+    if let Some(p) = sample_percent && !(1..=100).contains(&p) {
+        return Err(format!("sample percent must be 1-100, got {p}"));
     }
     Ok(())
 }
