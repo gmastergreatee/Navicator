@@ -11,9 +11,8 @@
  * connections panel renders the Sidebar; the tree panel renders the schema
  * Tree for the selected connection; the queryEditor panel shows the SQL
  * editor for the selected connection (the startup Welcome moved to its own
- * dialog), except when a tree node is selected AND the layout has no
- * inspector panel (Minimal/Normal), where it covers with the node property
- * pane so node details stay reachable.
+ * dialog) and ALWAYS keeps its tab strip — node details render only in the
+ * inspector panel (opt-in), never covering the editor.
  */
 
 import type { ReactNode } from "react";
@@ -71,22 +70,15 @@ export function renderPanelContent(panelId: string): ReactNode {
       ) : (
         <div className="nv-dock-hint">{t.dock.empty}</div>
       );
-    case "queryEditor": {
-      // Node properties live in the dedicated inspector panel when the
-      // layout has one (Advanced). Minimal/Normal have no inspector, so
-      // there the editor pane keeps the pre-dock behaviour of covering
-      // with the property pane instead of node details going unreachable.
-      const hasInspector = Object.values(layout.panels).some(
-        (p) => p.type.split(",")[0].trim() === "inspector",
-      );
-      return state.selectedNode !== null && selected && !hasInspector ? (
-        <NodeDetail connection={selected} node={state.selectedNode} />
-      ) : selected ? (
+    case "queryEditor":
+      // The editor panel ALWAYS keeps its tab strip/workspace: node details
+      // live in the dedicated inspector panel (opt-in, like Advanced mode).
+      // A tree click must never cover the editor (hides open query tabs).
+      return selected ? (
         <EditorWorkspace connection={selected} panelId={panelId} />
       ) : (
         <div className="nv-dock-hint">{t.dock.empty}</div>
       );
-    }
     case "inspector":
       return state.selectedNode !== null && selected ? (
         <NodeDetail connection={selected} node={state.selectedNode} />

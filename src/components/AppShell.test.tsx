@@ -462,10 +462,28 @@ describe("AppShell node-detail workspace (M2)", () => {
     meta: { qualified_name: "dbo.Users" },
   };
 
-  it("a selected tree node replaces the connection detail with its property pane", () => {
+  it("a selected tree node keeps the editor tabs — details only show in an open inspector", () => {
     resetStore({
       connections: [makeConnection("c1", "Dev SQL")],
       settings: withMode("normal"),
+      selectedConnectionId: "c1",
+      selectedNode: tableNode,
+    });
+    const view = render(<AppShell />);
+
+    // Normal layout has no inspector: the editor keeps its workspace and tab
+    // strip, and the property pane is nowhere (opt-in panel only).
+    expect(view.container.querySelectorAll(".nv-node-detail")).toHaveLength(0);
+    const editorPanel = view.container.querySelector('.nv-panel[data-panel-id="main:queryEditor"]');
+    expect(editorPanel!.querySelector(".nv-editor-workspace")).not.toBeNull();
+    expect(editorPanel!.querySelector(".nv-tab-bar")).not.toBeNull();
+  });
+
+  it("an open inspector shows the selected node's property pane", () => {
+    const adv = defaultLayout("advanced");
+    resetStore({
+      connections: [makeConnection("c1", "Dev SQL")],
+      settings: withMode("advanced", { dockSession: serializeLayout(adv) }),
       selectedConnectionId: "c1",
       selectedNode: tableNode,
     });
@@ -511,7 +529,7 @@ describe("AppShell node-detail workspace (M2)", () => {
     expect(editorPanel!.querySelector(".nv-node-detail")).toBeNull();
   });
 
-  it("a layout without an inspector panel falls the editor back to the property pane", () => {
+  it("a layout without an inspector panel keeps the editor tabs on node selection", () => {
     const adv = defaultLayout("advanced");
     const root = adv.root!;
     if (root.kind !== "split") throw new Error("advanced root must be a split");
@@ -525,9 +543,12 @@ describe("AppShell node-detail workspace (M2)", () => {
     });
     const view = render(<AppShell />);
 
-    expect(view.container.querySelectorAll(".nv-node-detail")).toHaveLength(1);
+    // Regression (user-reported): the editor panel must never fall back to
+    // the property pane — that used to hide the whole tab strip.
+    expect(view.container.querySelectorAll(".nv-node-detail")).toHaveLength(0);
     const editorPanel = view.container.querySelector('.nv-panel[data-panel-id="main:queryEditor"]');
-    expect(editorPanel!.querySelector(".nv-node-detail")).not.toBeNull();
+    expect(editorPanel!.querySelector(".nv-editor-workspace")).not.toBeNull();
+    expect(editorPanel!.querySelector(".nv-tab-bar")).not.toBeNull();
   });
 });
 
