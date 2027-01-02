@@ -379,3 +379,19 @@ height (the #63 fix keeps this behaviour for long lists too).
 bands (`flex:1` table inside the scrollable panel) and the "Statement" column
 showed the qualified object name `[TestDb].[dbo].[Attendance]`. Both fixed:
 rows keep natural height, the column is labelled "Object".
+
+<img src="screenshots/audit-fix-qs.png" alt="Query Store panel after the serialization fix" width="720">
+
+**Query Store after #62** — on Express the panel loads cleanly: the banner reads
+"Query Store is ON — READ_WRITE, capture ALL, 3 / 1,000 MB, interval 1 min" and no
+driver error surfaces.
+
+<img src="screenshots/audit-fix-tuning.png" alt="Tuning advisor after the row and label fixes" width="720">
+
+**Tuning advisor after #63/#66** — rows are compact (28–29px, no empty bands) and the
+header reads "Object".
+
+<img src="screenshots/audit-fix-stats.png" alt="Statistics panel after the row fix" width="720">
+
+**Statistics after #63** — the 583-row list keeps natural row height and scrolls
+naturally.
