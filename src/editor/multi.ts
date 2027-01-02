@@ -23,6 +23,9 @@ export interface MultiRun {
   running: boolean;
   /** Server whose results the tab strip shows. */
   activeServerId: string | null;
+  /** Monotonic identity of this run (#81): the fan-out completion only
+   *  flips `running` when the still-active run is this one. */
+  runSeq: number;
 }
 
 export interface MultiState {
@@ -57,6 +60,9 @@ class MultiStore {
 
 export const multi = new MultiStore();
 
+/** Monotonic run identity — never reset, so seq values stay unique. */
+let nextRunSeq = 1;
+
 /** React binding for the multi-server store (same pattern as useRuns). */
 export function useMultiServer(): MultiState {
   return useSyncExternalStore(multi.subscribe, multi.getState);
@@ -73,15 +79,24 @@ export async function runMultiServer(connectionIds: string[], sql: string): Prom
   const ids = [...new Set(connectionIds)];
   if (ids.length === 0) return;
   if (multi.getState().active?.running === true) return;
-  multi.set({
-    active: { connectionIds: ids, sql, running: true, activeServerId: ids[0] ?? null },
-  });
+  const run: MultiRun = {
+    connectionIds: ids,
+    sql,
+    running: true,
+    activeServerId: ids[0] ?? null,
+    runSeq: nextRunSeq++,
+  };
+  multi.set({ active: run });
   // runScript never rejects by contract (run-level failures land in the
   // per-connection slot as `error`); the catch is purely defensive so a
   // rejected fan-out can never wedge the store in `running`.
   await Promise.all(ids.map((id) => runScript(id, sql, null))).catch(() => {});
+  // Issue #81: only flip THIS run's flag. The view may have been closed and
+  // a newer run started while this fan-out was in flight; `selectMultiServer`
+  // also replaces the object, so identity is tracked by `runSeq`, not by
+  // object equality.
   const st = multi.getState().active;
-  if (st !== null && st.running) {
+  if (st !== null && st.runSeq === run.runSeq && st.running) {
     multi.set({ active: { ...st, running: false } });
   }
 }

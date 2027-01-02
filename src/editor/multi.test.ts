@@ -81,6 +81,40 @@ describe("runMultiServer", () => {
     await expect(runMultiServer(["a"], "SELECT 1")).resolves.toBeUndefined();
     expect(multi.getState().active?.running).toBe(false);
   });
+
+  it("a settled earlier fan-out does not flip a newer run's running flag (#81)", async () => {
+    const gate1 = deferred();
+    runScriptMock.mockReturnValueOnce(gate1.promise);
+    const first = runMultiServer(["a"], "SELECT 1");
+    // Close the strip, then start a new run while the first is still in flight.
+    closeMultiServer();
+    const gate2 = deferred();
+    runScriptMock.mockReturnValueOnce(gate2.promise);
+    const second = runMultiServer(["b"], "SELECT 2");
+    expect(multi.getState().active?.running).toBe(true);
+    // First fan-out settles — must NOT touch the newer run.
+    gate1.resolve();
+    await first;
+    expect(multi.getState().active?.running).toBe(true);
+    expect(multi.getState().active?.connectionIds).toEqual(["b"]);
+    gate2.resolve();
+    await second;
+    expect(multi.getState().active?.running).toBe(false);
+  });
+
+  it("a settled fan-out still flips running when the tab strip was switched (#81)", async () => {
+    // selectMultiServer replaces the active object; the completion must still
+    // clear `running` because it is identity-tracked by runSeq.
+    const gate = deferred();
+    runScriptMock.mockReturnValueOnce(gate.promise);
+    const run = runMultiServer(["a", "b"], "SELECT 1");
+    selectMultiServer("b");
+    expect(multi.getState().active?.activeServerId).toBe("b");
+    gate.resolve();
+    await run;
+    expect(multi.getState().active?.running).toBe(false);
+    expect(multi.getState().active?.activeServerId).toBe("b");
+  });
 });
 
 describe("cancelMultiServer", () => {
