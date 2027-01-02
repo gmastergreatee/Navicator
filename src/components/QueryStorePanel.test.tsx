@@ -151,6 +151,27 @@ describe("QueryStorePanel component", () => {
     expect(screen.getByText("192")).toBeTruthy();
   });
 
+  it("serializes the catalog queries: status resolves before the next query starts (audit #62)", async () => {
+    let releaseStatus: () => void = () => {};
+    queryStoreStatus.mockReturnValue(
+      new Promise<QsStatus>((resolve) => {
+        releaseStatus = () => resolve(status());
+      }),
+    );
+    render(<QueryStorePanel connId="c1" defaultDatabase="TestDb" />);
+    await waitFor(() => expect(queryStoreStatus).toHaveBeenCalled());
+    // While status is in flight no other query may have been issued — the old
+    // Promise.all fired all four at once and exhausted the named-pipe pool on
+    // Express ("All pipe instances are busy", error 233).
+    expect(queryStoreTopQueries).not.toHaveBeenCalled();
+    expect(queryStoreRegressions).not.toHaveBeenCalled();
+    expect(queryStorePlans).not.toHaveBeenCalled();
+    releaseStatus();
+    await waitFor(() => expect(queryStoreTopQueries).toHaveBeenCalled());
+    await waitFor(() => expect(queryStoreRegressions).toHaveBeenCalled());
+    await waitFor(() => expect(queryStorePlans).toHaveBeenCalled());
+  });
+
   it("falls back to the first database when the default is not in the list", async () => {
     render(<QueryStorePanel connId="c1" defaultDatabase="Missing" />);
     await waitFor(() => expect(queryStoreStatus).toHaveBeenCalledWith("c1", "TestDb"));

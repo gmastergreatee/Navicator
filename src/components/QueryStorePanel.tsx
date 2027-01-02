@@ -98,16 +98,21 @@ export default function QueryStorePanel({ connId, defaultDatabase }: QueryStoreP
       setLoading(true);
       setError(null);
       try {
-        const [st, topRows, regRows, planRows] = await Promise.all([
-          api.queryStoreStatus(connId, database),
-          api.queryStoreTopQueries(connId, database, 25),
-          api.queryStoreRegressions(connId, database),
-          api.queryStorePlans(connId, database, null, forcedOnly),
-        ]);
+        // Issue #62: serialize. Four concurrent qs_open calls raced the named
+        // pipe pool on Express ("All pipe instances are busy", error 233) —
+        // the first open must complete before the others reuse the session.
+        // Status runs first so the banner resolves early; the rest follow.
+        const st = await api.queryStoreStatus(connId, database);
         if (gen !== genRef.current) return;
         setStatus(st);
+        const topRows = await api.queryStoreTopQueries(connId, database, 25);
+        if (gen !== genRef.current) return;
         setTop(topRows);
+        const regRows = await api.queryStoreRegressions(connId, database);
+        if (gen !== genRef.current) return;
         setRegs(regRows);
+        const planRows = await api.queryStorePlans(connId, database, null, forcedOnly);
+        if (gen !== genRef.current) return;
         setPlans(planRows);
         setConfirmDisable(false);
       } catch (e) {
