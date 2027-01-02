@@ -278,6 +278,11 @@ export default function MenuBar() {
         dockEnsure(PANEL_ID.sessions, "sessions", t.menu.sessions);
         dockActivate(PANEL_ID.sessions);
       },
+      // R2.10 — Slow queries from the plan cache (top-N by total elapsed).
+      openSlowQueries: () => {
+        dockEnsure(PANEL_ID.slowQueries, "slowQueries", t.menu.slowQueries);
+        dockActivate(PANEL_ID.slowQueries);
+      },
     }),
     [selectedId],
   );

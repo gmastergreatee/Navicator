@@ -1332,6 +1332,42 @@ export async function sessionsKill(connectionId: string, sessionId: number): Pro
   return invoke<void>("sessions_kill", { connectionId, sessionId });
 }
 
+// --- R2.10: Slow queries from the plan cache (issue #20) --------------------
+
+/** One cached statement (mirrors src-tauri `SlowQueryRow`): aggregate metrics
+ *  over all cached executions in milliseconds (the DMV reports microseconds;
+ *  the backend converts) plus the batch's SQL text. The DMV carries no
+ *  database attribution, so rows are server-scoped. */
+export interface SlowQueryRow {
+  query_hash: number;
+  execution_count: number;
+  total_elapsed_ms: number;
+  min_elapsed_ms: number;
+  max_elapsed_ms: number;
+  total_cpu_ms: number;
+  logical_reads: number;
+  rows: number;
+  sql_text: string;
+}
+
+/** The top-N cached statements ranked by total elapsed time (topN clamped
+ *  server-side to 1..=500). Needs VIEW SERVER STATE on the login. */
+export async function slowQueriesList(
+  connectionId: string,
+  topN: number,
+): Promise<SlowQueryRow[]> {
+  return invoke<SlowQueryRow[]>("slow_queries_list", { connectionId, topN });
+}
+
+/** The cached plan XML for one query hash, parsed into the plan forest the
+ *  plan viewer renders (several plans may share a hash — they all come back). */
+export async function slowQueriesPlan(
+  connectionId: string,
+  queryHash: number,
+): Promise<PlanNode[]> {
+  return invoke<PlanNode[]>("slow_queries_plan", { connectionId, queryHash });
+}
+
 // --- M4 commands -------------------------------------------------------------
 
 /** Open (or reuse) the pooled session for `id` and return edit metadata plus

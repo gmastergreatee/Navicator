@@ -35,6 +35,7 @@ import IndexesPanel from "./IndexesPanel";
 import StatsPanel from "./StatsPanel";
 import TuningPanel from "./TuningPanel";
 import SessionMonitorPanel from "./SessionMonitorPanel";
+import SlowQueriesPanel from "./SlowQueriesPanel";
 
 /** Database segment of a tree node id (`db:<db>`, `schema:<db>:<s>`,
  *  `table:<db>:<s>:<t>`), percent-decoded the way the engine encodes it
@@ -172,6 +173,15 @@ export function renderPanelContent(panelId: string): ReactNode {
       // (no database picker: the DMVs are server-scoped).
       return selected ? (
         <SessionMonitorPanel connId={selected.id} />
+      ) : (
+        <div className="nv-dock-hint">{t.dock.empty}</div>
+      );
+    case "slowQueries":
+      // R2.10: slow queries from the plan cache — top-N by total elapsed with
+      // a cached-plan drill-down into the plan viewer (no database picker:
+      // the DMV carries no database attribution).
+      return selected ? (
+        <SlowQueriesPanel connId={selected.id} />
       ) : (
         <div className="nv-dock-hint">{t.dock.empty}</div>
       );

@@ -115,6 +115,8 @@ export interface MenuActions {
   openTuning: () => void;
   // R2.8 — Active session monitor (sp_whoisactive-style list + kill).
   openSessions: () => void;
+  // R2.10 — Slow queries panel (top-N plan-cache statements + plan drill-down).
+  openSlowQueries: () => void;
   // SSMS parity — File > Open / Save file (.sql round-trip).
   openFile: () => void;
   saveFileAs: () => void;
@@ -312,6 +314,12 @@ export function buildMenu(state: AppState, actions: MenuActions, t: typeof en): 
           label: t.menu.sessions,
           checked: panelOpen(PANEL_ID.sessions),
           run: actions.openSessions,
+        },
+        {
+          id: "view.slowQueries",
+          label: t.menu.slowQueries,
+          checked: panelOpen(PANEL_ID.slowQueries),
+          run: actions.openSlowQueries,
         },
         {
           id: "view.queryLog",

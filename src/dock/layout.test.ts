@@ -96,6 +96,7 @@ describe("defaultLayout", () => {
         stats: false,
         tuning: false,
         sessions: false,
+        slowQueries: false,
       };
       for (const t of BASE_PANEL_TYPES) {
         const has = Object.values(layout.panels).some((p) => p.type === t);

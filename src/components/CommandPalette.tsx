@@ -208,6 +208,17 @@ export default function CommandPalette({ onClose }: { onClose: () => void }) {
           dockActivate(PANEL_ID.sessions);
         },
       },
+      {
+        // R2.10 — Slow queries from the plan cache (top-N by total elapsed).
+        key: "cmd-slowqueries",
+        section: "commands",
+        label: t.palette.slowQueries,
+        icon: "refresh",
+        run: () => {
+          dockEnsure(PANEL_ID.slowQueries, "slowQueries", t.menu.slowQueries);
+          dockActivate(PANEL_ID.slowQueries);
+        },
+      },
     );
 
     const connId = state.selectedConnectionId;

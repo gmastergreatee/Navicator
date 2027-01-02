@@ -36,6 +36,10 @@ use crate::stats::{
 };
 use crate::tuning::{TuningApplyReq, TuningSuggestion, parse_tuning_list, tuning_apply_sql, tuning_list_sql};
 use crate::sessions::{SessionRow, parse_sessions_list, sessions_kill_sql, sessions_list_sql};
+use crate::slow_queries::{
+    SLOW_QUERIES_DEFAULT_TOP, SlowQueryRow, parse_slow_queries, slow_queries_list_sql,
+    slow_queries_plan_sql,
+};
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
     ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
@@ -1039,6 +1043,45 @@ pub async fn sessions_kill(
     let sql = sessions_kill_sql(session_id)?;
     qs_run(&*session, &sql, timeout).await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// R2.10: Slow queries from the plan cache (issue #20) — top-N statements by
+// total elapsed time (sys.dm_exec_query_stats CROSS APPLY dm_exec_sql_text)
+// plus the cached-plan drill-down (dm_exec_query_plan) into the plan viewer.
+// Server-scoped: the DMV carries no database attribution.
+// ---------------------------------------------------------------------------
+
+/// The top-N cached statements ranked by total elapsed time. `top_n` is
+/// clamped server-side (1..=500; None = the default of 100).
+#[tauri::command]
+pub async fn slow_queries_list(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    top_n: Option<i64>,
+) -> Result<Vec<SlowQueryRow>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, None).await?;
+    let sql = slow_queries_list_sql(top_n.unwrap_or(SLOW_QUERIES_DEFAULT_TOP));
+    let sets = qs_run(&*session, &sql, timeout).await?;
+    parse_slow_queries(&sets)
+}
+
+/// The cached plan XML for one query hash, parsed into the plan forest the
+/// plan viewer renders (several plans may share a hash — they all come back).
+#[tauri::command]
+pub async fn slow_queries_plan(
+    storage: State<'_, Storage>,
+    drivers: State<'_, DriverRegistry>,
+    pool: State<'_, EditorPool>,
+    connection_id: String,
+    query_hash: i64,
+) -> Result<Vec<PlanNode>, String> {
+    let (session, timeout) = qs_open(storage, drivers, pool, connection_id, None).await?;
+    let sql = slow_queries_plan_sql(query_hash);
+    let sets = qs_run(&*session, &sql, timeout).await?;
+    crate::plan::plan_roots_from_rowsets(&sets)
 }
 
 /// Record one editor run's batches into query history (M8 Stage A). Best
