@@ -14,10 +14,10 @@ pub mod db;
 pub mod secrets;
 
 pub use db::{
-    ConnectionSummary, EditorCursor, EditorSelection, EditorTab, GroupConnectOutcome,
+    ConnectionSummary, EditorCursor, EditorSelection, EditorTab, FavoriteEntry, GroupConnectOutcome,
     GroupCredentials, GroupSummary, HistoryEntry, HistoryRecord, SaveConnectionRequest,
-    SaveEditorTabRequest, SaveGroupRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry,
-    Snippet, Storage, UiMode,
+    SaveEditorTabRequest, SaveFavoriteRequest, SaveGroupRequest, SaveModeRequest, SaveSnippetRequest,
+    SettingEntry, Snippet, Storage, UiMode,
 };
 pub use secrets::{
     FallbackSecretStore, FileSecretStore, KeyringSecretStore, SecretStore, secret_key_for,

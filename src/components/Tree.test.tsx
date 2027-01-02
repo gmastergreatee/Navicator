@@ -26,7 +26,7 @@ import { store, type AppState } from "../state/store";
 import { isGridTab, resetWorkspace, workspace } from "../editor/workspace";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { ConnectionSummary, TreeNode } from "../api";
+import type { ConnectionSummary, FavoriteEntry, TreeNode } from "../api";
 import { copyText } from "../util/clipboard";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -77,6 +77,7 @@ function resetStore(patch: Partial<AppState> = {}): void {
     busy: false,
     trees: {},
     sessionsOpen: {},
+    favorites: {},
     selectedNode: null,
     nodeDdl: {},
     nodeDdlLoading: {},
@@ -151,6 +152,9 @@ function seedRoot(roots: TreeNode[] = [DB], extra: Partial<AppState> = {}): void
         expanded: {},
         loading: {},
         errors: {},
+        search: null,
+        searchLoading: false,
+        searchError: null,
       },
     },
     ...extra,
@@ -222,6 +226,9 @@ describe("Tree — structure and ARIA", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -246,6 +253,9 @@ describe("Tree — structure and ARIA", () => {
           expanded: { "db:db_test": false },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -264,6 +274,9 @@ describe("Tree — structure and ARIA", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -292,6 +305,9 @@ describe("Tree — structure and ARIA", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -319,6 +335,9 @@ describe("Tree — expand/collapse all (audit #69)", () => {
           expanded: { "db:db_test": true, "schema:db_test:dbo": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -341,6 +360,9 @@ describe("Tree — expand/collapse all (audit #69)", () => {
           expanded: {},
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -444,6 +466,9 @@ describe("Tree — roving tabindex", () => {
           expanded: {},
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -535,6 +560,9 @@ describe("Tree — mouse interaction", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -757,6 +785,9 @@ describe("Tree — keyboard contract", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -789,6 +820,9 @@ describe("Tree — keyboard contract", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -809,6 +843,9 @@ describe("Tree — keyboard contract", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -875,6 +912,9 @@ describe("Tree — loading and error pseudo-rows", () => {
           expanded: { "db:db_test": true },
           loading: { "db:db_test": true },
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -897,6 +937,9 @@ describe("Tree — loading and error pseudo-rows", () => {
           expanded: { "db:db_test": true },
           loading: { "db:db_test": true },
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -914,6 +957,9 @@ describe("Tree — loading and error pseudo-rows", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: { "db:db_test": "boom" },
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -948,6 +994,9 @@ describe("Tree — loading and error pseudo-rows", () => {
           expanded: {},
           loading: {},
           errors: { "": "connect boom" },
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -982,6 +1031,9 @@ describe("Tree — loading and error pseudo-rows", () => {
           expanded: {},
           loading: { "": true },
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -1101,6 +1153,9 @@ describe("path breadcrumb (I-2)", () => {
           expanded: { "db:db_test": true, "schema:db_test:dbo": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -1156,6 +1211,9 @@ describe("tree context menu (fix #12)", () => {
           expanded: { "db:db_test": true },
           loading: {},
           errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
         },
       },
     });
@@ -1175,12 +1233,14 @@ describe("tree context menu (fix #12)", () => {
     const menu = view.container.querySelector(".nv-ctx-menu");
     expect(menu).not.toBeNull();
     const labels = Array.from(menu!.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
-    // TABLE carries children in this fixture → Expand + Refresh appear too.
+    // TABLE carries children in this fixture → Expand + Refresh appear too;
+    // R3.3 adds the pin toggle between Copy name and Copy SELECT TOP 100.
     expect(labels).toEqual([
       t.tree.openInGrid,
       t.tree.expand,
       t.tree.refresh,
       t.tree.copyName,
+      t.tree.addToFavorites,
       t.tree.copySelectTop,
     ]);
 
@@ -1206,7 +1266,7 @@ describe("tree context menu (fix #12)", () => {
     });
     const menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
     const items = Array.from(menu.querySelectorAll(".nv-ctx-item"));
-    // [Open in grid, Expand, Refresh, Copy name, Copy SELECT TOP 100]
+    // [Open in grid, Expand, Refresh, Copy name, Add to favorites, Copy SELECT TOP 100]
     act(() => {
       fireEvent.click(items[3]);
     });
@@ -1220,13 +1280,13 @@ describe("tree context menu (fix #12)", () => {
       (view.container.querySelector(".nv-ctx-menu") as HTMLElement).querySelectorAll(".nv-ctx-item"),
     );
     act(() => {
-      fireEvent.click(items2[4]);
+      fireEvent.click(items2[5]);
     });
     expect(copyTextMock).toHaveBeenCalledWith("SELECT TOP 100 * FROM dbo.v_users");
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
   });
 
-  it("container rows offer Collapse/Refresh when expanded; leaves only Copy name", () => {
+  it("container rows offer Collapse/Refresh when expanded; leaves only Copy name + pin", () => {
     seedExpanded(); // DB root row, expanded (children cached)
     const view = render(<Tree connId="c1" />);
 
@@ -1235,7 +1295,13 @@ describe("tree context menu (fix #12)", () => {
     });
     let menu = view.container.querySelector(".nv-ctx-menu") as HTMLElement;
     let labels = Array.from(menu.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
-    expect(labels).toEqual([t.tree.collapse, t.tree.refresh, t.tree.copyName]);
+    // R3.3: every row also offers the favorites pin toggle.
+    expect(labels).toEqual([
+      t.tree.collapse,
+      t.tree.refresh,
+      t.tree.copyName,
+      t.tree.addToFavorites,
+    ]);
 
     // The first item collapses the expanded node.
     act(() => {
@@ -1244,7 +1310,7 @@ describe("tree context menu (fix #12)", () => {
     expect(store.getState().trees.c1?.expanded["db:db_test"]).toBe(false);
     expect(view.container.querySelector(".nv-ctx-menu")).toBeNull();
 
-    // A leaf (procedure) offers only Copy name.
+    // A leaf (procedure) offers Copy name + the pin toggle only.
     seedRoot([LEAF]);
     const view2 = render(<Tree connId="c1" />);
     act(() => {
@@ -1252,7 +1318,7 @@ describe("tree context menu (fix #12)", () => {
     });
     menu = view2.container.querySelector(".nv-ctx-menu") as HTMLElement;
     labels = Array.from(menu.querySelectorAll(".nv-ctx-item")).map((b) => b.textContent);
-    expect(labels).toEqual([t.tree.copyName]);
+    expect(labels).toEqual([t.tree.copyName, t.tree.addToFavorites]);
   });
 
   it("a backdrop click closes the menu without acting", () => {
@@ -1321,5 +1387,259 @@ describe("tree Ctrl+C copy (audit #54)", () => {
     fireEvent.keyDown(items[0], { key: "c", ctrlKey: true }); // copy Alpha
     fireEvent.keyDown(items[0], { key: "g" }); // fresh type-ahead buffer
     expect(document.activeElement).toBe(rowByLabel(view.container, "Gamma"));
+  });
+});
+
+describe("Tree — R3.3 search & favorites UI", () => {
+  /** DB expanded with a table and a view underneath (rowAncestors fixture). */
+  function seedDbExpanded(): void {
+    seedRoot([DB], {
+      selectedNode: TABLE,
+      trees: {
+        c1: {
+          nodes: { "": [DB], "db:db_test": [TABLE, VIEW] },
+          expanded: { "db:db_test": true },
+          loading: {},
+          errors: {},
+          search: null,
+          searchLoading: false,
+          searchError: null,
+        },
+      },
+    });
+  }
+
+  function favEntry(id: string, nodeId: string, label: string, kind: string): FavoriteEntry {
+    return {
+      id,
+      connection_id: "c1",
+      node_id: nodeId,
+      label,
+      kind,
+      meta: null,
+      sort_order: 0,
+      created_at: 0,
+      updated_at: 0,
+    };
+  }
+
+  const tableHit = node("table:db_test:dbo:Users", "table", "Users", true, {
+    qualified_name: "dbo.Users",
+    ancestors: [DB, SCHEMA],
+  });
+  const columnHit = node("column:db_test:dbo:Users:Name", "column", "Name", false, {
+    parent_kind: "table",
+    ancestors: [DB, SCHEMA, node("table:db_test:dbo:Users", "table", "Users", true)],
+  });
+
+  /** Type into the search box and submit the form. */
+  function typeAndSearch(view: HTMLElement, text: string): void {
+    const input = view.querySelector<HTMLInputElement>(".nv-tree-search input")!;
+    act(() => {
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.submit(input.closest("form")!);
+    });
+  }
+
+  it("submitting the search form runs catalog_search and renders the hits with hints", async () => {
+    seedRoot([DB]);
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "catalog_search" ? [tableHit, columnHit] : [],
+    );
+    const view = render(<Tree connId="c1" />);
+
+    typeAndSearch(view.container, "Users");
+
+    await waitFor(() => {
+      expect(view.container.querySelector(".nv-tree-search-panel")).not.toBeNull();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("catalog_search", {
+      id: "c1",
+      pattern: "Users",
+      includeSystem: false,
+    });
+
+    const panel = view.container.querySelector(".nv-tree-search-panel")!;
+    expect(panel.querySelector(".nv-tree-section-count")?.textContent).toBe("2");
+    const rows = Array.from(panel.querySelectorAll(".nv-tree-search-results .nv-tree-row"));
+    expect(rows.map((r) => r.querySelector(".nv-tree-label")?.textContent)).toEqual([
+      "Users",
+      "Name",
+    ]);
+    // Hints: qualified name for the table hit, owning table for the column hit.
+    expect(rows.map((r) => r.querySelector(".nv-tree-hit-kind")?.textContent)).toEqual([
+      "dbo.Users",
+      "Users",
+    ]);
+  });
+
+  it("the clear button empties the input and drops the results", async () => {
+    seedRoot([DB]);
+    invokeMock.mockResolvedValue([]);
+    const view = render(<Tree connId="c1" />);
+
+    typeAndSearch(view.container, "Users");
+    await waitFor(() => {
+      expect(store.getState().trees.c1?.search).not.toBeNull();
+    });
+
+    const clearBtn = view.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${t.tree.clearSearch}"]`,
+    )!;
+    act(() => {
+      fireEvent.click(clearBtn);
+    });
+
+    expect(view.container.querySelector<HTMLInputElement>(".nv-tree-search input")!.value).toBe("");
+    expect(store.getState().trees.c1?.search).toBeNull();
+    expect(view.container.querySelector(".nv-tree-search-panel")).toBeNull();
+  });
+
+  it("an empty result set shows the no-matches note", async () => {
+    seedRoot([DB]);
+    invokeMock.mockResolvedValue([]);
+    const view = render(<Tree connId="c1" />);
+
+    typeAndSearch(view.container, "zzz");
+    await waitFor(() => {
+      expect(store.getState().trees.c1?.searchLoading).toBe(false);
+    });
+
+    expect(view.container.querySelector(".nv-tree-note")?.textContent).toBe(t.tree.noMatches);
+    expect(view.container.querySelector(".nv-tree-search-results .nv-tree-row")).toBeNull();
+  });
+
+  it("a failed search shows the error and Retry re-runs it", async () => {
+    seedRoot([DB]);
+    invokeMock.mockRejectedValueOnce(new Error("search boom")).mockResolvedValue([tableHit]);
+    const view = render(<Tree connId="c1" />);
+
+    typeAndSearch(view.container, "Users");
+    await waitFor(() => {
+      expect(store.getState().trees.c1?.searchError).toBe("search boom");
+    });
+    expect(view.container.querySelector(".nv-tree-note.error")?.textContent).toContain(
+      "search boom",
+    );
+
+    const retry = view.container.querySelector<HTMLButtonElement>(".nv-tree-note.error button")!;
+    act(() => {
+      fireEvent.click(retry);
+    });
+
+    await waitFor(() => {
+      expect(store.getState().trees.c1?.searchError).toBeNull();
+    });
+    expect(store.getState().trees.c1?.search?.results).toEqual([tableHit]);
+  });
+
+  it("the favorites section renders a count; clicking reveals, the star unpins", async () => {
+    seedRoot([DB], {
+      favorites: { c1: [favEntry("f1", TABLE.id, "Users", "table")] },
+    });
+    invokeMock.mockResolvedValue([]);
+    const view = render(<Tree connId="c1" />);
+
+    const favs = view.container.querySelector(".nv-tree-favs")!;
+    expect(favs.querySelector(".nv-tree-section-head span")?.textContent).toBe(t.tree.favorites);
+    expect(favs.querySelector(".nv-tree-section-count")?.textContent).toBe("1");
+    expect(favs.querySelector(".nv-tree-label")?.textContent).toBe("Users");
+
+    // Click reveals: the favorite node becomes the selection.
+    act(() => {
+      fireEvent.click(favs.querySelector(".nv-tree-fav-list .nv-tree-row")!);
+    });
+    expect(store.getState().selectedNode?.id).toBe(TABLE.id);
+
+    // The star unpins: favorites_delete, list empties, section disappears.
+    act(() => {
+      fireEvent.click(favs.querySelector(".nv-tree-fav-list button")!);
+    });
+    await waitFor(() => {
+      expect(store.getState().favorites.c1).toEqual([]);
+    });
+    expect(invokeMock).toHaveBeenCalledWith("favorites_delete", { id: "f1" });
+  });
+
+  it("the star on a search hit pins it with its ancestor chain", async () => {
+    seedRoot([DB]);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "catalog_search") return [tableHit];
+      if (cmd === "favorites_save") return favEntry("f9", tableHit.id, "Users", "table");
+      return [];
+    });
+    const view = render(<Tree connId="c1" />);
+
+    typeAndSearch(view.container, "Users");
+    await waitFor(() => {
+      expect(store.getState().trees.c1?.search?.results).toHaveLength(1);
+    });
+
+    act(() => {
+      fireEvent.click(view.container.querySelector(".nv-tree-search-results button")!);
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("favorites_save", {
+      request: expect.objectContaining({
+        node_id: tableHit.id,
+        meta: { ancestors: [DB, SCHEMA] },
+      }),
+    });
+  });
+
+  it("double-clicking a table hit opens its grid tab", () => {
+    seedRoot([DB], {
+      trees: {
+        c1: {
+          nodes: { "": [DB] },
+          expanded: {},
+          loading: {},
+          errors: {},
+          search: { query: "Users", results: [tableHit] },
+          searchLoading: false,
+          searchError: null,
+        },
+      },
+    });
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.doubleClick(view.container.querySelector(".nv-tree-search-results .nv-tree-row")!);
+    });
+
+    const tabs = Object.values(workspace.getState().tabs);
+    expect(tabs).toHaveLength(1);
+    const tab = tabs[0];
+    expect(isGridTab(tab)).toBe(true);
+    if (!isGridTab(tab)) return;
+    expect(tab.nodeId).toBe(tableHit.id);
+    expect(tab.name).toBe("Users");
+  });
+
+  it("pinning a tree row from its context menu saves the visible ancestor chain", () => {
+    seedDbExpanded();
+    invokeMock.mockResolvedValue(favEntry("f1", TABLE.id, "Users", "table"));
+    const view = render(<Tree connId="c1" />);
+
+    act(() => {
+      fireEvent.contextMenu(rowByLabel(view.container, "Users"));
+    });
+    const menu = view.container.querySelector(".nv-ctx-menu")!;
+    const pinItem = Array.from(menu.querySelectorAll(".nv-ctx-item")).find(
+      (b) => b.textContent === t.tree.addToFavorites,
+    )!;
+    act(() => {
+      fireEvent.click(pinItem);
+    });
+
+    // The Users row sits directly under the DB in this fixture → one ancestor.
+    expect(invokeMock).toHaveBeenCalledWith("favorites_save", {
+      request: expect.objectContaining({
+        node_id: TABLE.id,
+        meta: {
+          ancestors: [{ id: "db:db_test", kind: "db", label: "db_test", has_children: true }],
+        },
+      }),
+    });
   });
 });

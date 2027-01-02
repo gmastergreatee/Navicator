@@ -248,6 +248,49 @@ export async function groupsConnect(groupId: string): Promise<GroupConnectOutcom
   return invoke<GroupConnectOutcome[]>("groups_connect", { groupId });
 }
 
+// --- R3.3 (#23): tree search & favorites -------------------------------------
+
+/** A pinned tree node (SSMS "Favorite"). Keyed by connection, not node label
+ *  (two servers can share a database name); `label`/`kind` are denormalized
+ *  copies so the favorites list renders without a tree load. */
+export interface FavoriteEntry {
+  id: string;
+  connection_id: string;
+  node_id: string;
+  label: string;
+  kind: string;
+  /** Node extras (R3.3: `ancestors` for reveal-and-select); null when saved
+   *  without any. Mirrors the Rust `serde_json::Value` (object or null). */
+  meta: Record<string, unknown> | null;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Pin a node. An existing pin for the same (connection, node) is updated
+ *  in place — re-pinning never duplicates. */
+export interface SaveFavoriteRequest {
+  id: string | null;
+  connection_id: string;
+  node_id: string;
+  label: string;
+  kind: string;
+  /** Node extras; null stores SQL NULL. */
+  meta: Record<string, unknown> | null;
+}
+
+export async function favoritesList(connectionId: string): Promise<FavoriteEntry[]> {
+  return invoke<FavoriteEntry[]>("favorites_list", { connectionId });
+}
+
+export async function favoritesSave(request: SaveFavoriteRequest): Promise<FavoriteEntry> {
+  return invoke<FavoriteEntry>("favorites_save", { request });
+}
+
+export async function favoritesDelete(id: string): Promise<void> {
+  await invoke<void>("favorites_delete", { id });
+}
+
 export async function enginesList(): Promise<EngineInfo[]> {
   return invoke<EngineInfo[]>("engines_list");
 }
@@ -310,6 +353,18 @@ export async function browseCatalog(
   includeSystem: boolean,
 ): Promise<TreeNode[]> {
   return invoke<TreeNode[]>("catalog_browse", { id, parent, includeSystem });
+}
+
+/** R3.3 (#23): search connection `id`'s catalog for nodes whose name
+ *  contains `pattern` (case-insensitive substring). Hits carry the same
+ *  deterministic node ids `catalog_browse` produces, so the tree can reveal
+ *  and select them. Column hits carry `meta.parent_kind` (`table`/`view`). */
+export async function catalogSearch(
+  id: string,
+  pattern: string,
+  includeSystem: boolean,
+): Promise<TreeNode[]> {
+  return invoke<TreeNode[]>("catalog_search", { id, pattern, includeSystem });
 }
 
 /** DDL text for one node (its opaque id string). */

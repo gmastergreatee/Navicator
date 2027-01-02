@@ -123,6 +123,18 @@ impl Session for LoggingSession {
         self.log_internal("ddl", &target, self.inner.ddl(node)).await
     }
 
+    /// R3.3 #23: catalog search runs through the pool's session, so it is
+    /// logged like browse/ddl (category: editor-adjacent catalog work).
+    async fn catalog_search(
+        &self,
+        pattern: &str,
+        opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
+        let target = format!("search '{pattern}'");
+        self.log_internal("search", &target, self.inner.catalog_search(pattern, opts))
+            .await
+    }
+
     async fn completion_context(
         &self,
         database: Option<&str>,
@@ -304,6 +316,24 @@ pub trait Session: Send + Sync {
     /// kind answer [`DriverError::Config`] (fixable by the caller's choice of
     /// node, not by retrying).
     async fn ddl(&self, node: NodeId) -> DriverResult<String>;
+    /// R3.3 #23 (SSMS "Find in Object Explorer" parity): search the engine's
+    /// catalog for nodes whose name CONTAINS `pattern` (case-insensitive
+    /// substring). Returns full [`TreeNode`]s carrying the SAME deterministic
+    /// ids `browse` produces, so the frontend can select a hit and expand its
+    /// ancestors without a second request. `opts` controls system-object
+    /// visibility with the same semantics as [`Session::browse`]. Engines
+    /// without catalog search answer [`DriverError::Config`] — same default
+    /// posture as [`Session::grid_open`], so an engine opts in by overriding.
+    async fn catalog_search(
+        &self,
+        pattern: &str,
+        opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
+        let _ = (pattern, opts);
+        Err(DriverError::Config(
+            "catalog search is not supported by this engine".into(),
+        ))
+    }
     /// Autocomplete metadata for editor IntelliSense (M3 Stage B). `None`
     /// lists databases; `Some(db)` lists that database's schemas, objects,
     /// and table/view columns. System objects stay hidden (tree-consistent

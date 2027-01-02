@@ -47,7 +47,9 @@ export type IconName =
   | "copy"
   | "code"
   // M4 Stage D: identity (auto-increment) column marker
-  | "identity";
+  | "identity"
+  // R3.3 #23: favorites pin toggle
+  | "star";
 
 /** Lucide-style 24x24 stroke geometry. */
 const PATHS: Record<IconName, ReactNode> = {
@@ -260,6 +262,10 @@ const PATHS: Record<IconName, ReactNode> = {
       <line x1="10" x2="8" y1="3" y2="21" />
       <line x1="16" x2="14" y1="3" y2="21" />
     </>
+  ),
+  // R3.3 #23: favorites pin toggle (Lucide star).
+  star: (
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
   ),
 };
 

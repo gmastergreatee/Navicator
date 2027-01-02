@@ -459,6 +459,21 @@ pub(crate) fn quote_ident(name: &str) -> String {
     format!("[{}]", name.replace(']', "]]"))
 }
 
+/// R3.3 #23: escape LIKE metacharacters so the user's search text matches
+/// literally as a substring. `%`, `_`, and `[` are special in T-SQL LIKE;
+/// the backslash is the ESCAPE character, so a literal backslash in the
+/// input is doubled too (`a\b` must not collapse to `ab`).
+fn escape_like(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 4);
+    for ch in pattern.chars() {
+        if matches!(ch, '%' | '_' | '[' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// M2: node-id kinds recognized by the browser.
 const KIND_DB: &str = "db";
 const KIND_SCHEMA: &str = "schema";
@@ -469,6 +484,11 @@ const KIND_FUNCTION: &str = "function";
 const KIND_COLUMN: &str = "column";
 const KIND_INDEX: &str = "index";
 const KIND_FK: &str = "fk";
+
+/// R3.3 #23: hard cap on catalog-search results, so a broad pattern (e.g.
+/// `id`) across a large catalog stays bounded. Each per-database query also
+/// carries `TOP (cap)` so a single database cannot dominate the result.
+const SEARCH_RESULT_CAP: i64 = 500;
 
 #[async_trait]
 impl Session for MssqlSession {
@@ -622,6 +642,16 @@ impl Session for MssqlSession {
                 other
             ))),
         }
+    }
+
+    /// R3.3 #23: catalog search across the tree (SSMS "Find in Object
+    /// Explorer" parity). Delegates to [`MssqlSession::search_catalog`].
+    async fn catalog_search(
+        &self,
+        pattern: &str,
+        opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
+        self.search_catalog(pattern, opts).await
     }
 
     /// M3 Stage B: autocomplete metadata. `None` -> online databases;
@@ -858,6 +888,196 @@ impl MssqlSession {
         Ok(out)
     }
 
+    /// Ancestor chain entry for a search hit's `meta.ancestors`: enough for
+    /// the frontend to expand + select the path leading to the hit without
+    /// parsing the opaque id codec. `has_children` is always true (every
+    /// ancestor in a chain is an expandable container).
+    fn search_ancestor_db(db: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": encode_id(&[KIND_DB, db]),
+            "kind": "database",
+            "label": db,
+            "has_children": true,
+        })
+    }
+
+    fn search_ancestor_schema(db: &str, schema: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": encode_id(&[KIND_SCHEMA, db, schema]),
+            "kind": "schema",
+            "label": schema,
+            "has_children": true,
+        })
+    }
+
+    fn search_ancestor_object(db: &str, schema: &str, table: &str, kind: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": encode_id(&[kind, db, schema, table]),
+            "kind": kind,
+            "label": table,
+            "has_children": true,
+        })
+    }
+
+    /// R3.3 #23: catalog search across every online database the tree shows
+    /// (system databases hidden unless `include_system`, mirroring
+    /// [`Self::list_databases`]).
+    ///
+    /// Matches at four tree levels: database name, schema name, object name
+    /// (table/view/procedure/function), and column name (tables/views only).
+    /// Node ids use the same [`encode_id`] codec `browse` produces, so the
+    /// frontend can select a hit and expand its ancestors without a second
+    /// request. Every hit carries `meta.ancestors` — the chain of expandable
+    /// containers from the root down to (excluding) the hit — so reveal-and-
+    /// select works for databases, schemas, objects, and columns alike. LIKE
+    /// metacharacters are escaped (see [`escape_like`]) so the user's text
+    /// matches literally as a substring; results are capped at
+    /// [`SEARCH_RESULT_CAP`] (and each per-database query carries `TOP`), so
+    /// a broad pattern stays bounded.
+    async fn search_catalog(
+        &self,
+        pattern: &str,
+        opts: &BrowseOptions,
+    ) -> DriverResult<Vec<TreeNode>> {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return Err(DriverError::Config("empty search pattern".into()));
+        }
+        let needle = pattern.to_lowercase();
+        let like = format!("%{}%", escape_like(pattern));
+        let mut out: Vec<TreeNode> = Vec::new();
+
+        // Level 1: database names (the tree root). Matched client-side from
+        // the same listing browse uses — no extra query, and the same
+        // system-database filter applies.
+        let dbs = self.list_databases(opts).await?;
+        for db_node in &dbs {
+            if db_node.label.to_lowercase().contains(&needle) {
+                out.push(db_node.clone());
+            }
+        }
+
+        for db_node in &dbs {
+            if out.len() >= SEARCH_RESULT_CAP as usize {
+                break;
+            }
+            let db = db_node.label.as_str();
+
+            // Level 2: schema names — one cheap query per database (schemas
+            // are few), filtered client-side; the SQL is browse's verbatim.
+            let schema_sql = MssqlSession::schemas_sql(db, opts.include_system);
+            for set in self.query(&QueryRequest::sql(schema_sql)).await? {
+                for row in set.rows {
+                    if let Some(name) = row.first().and_then(|v| v.as_str()) {
+                        if name.to_lowercase().contains(&needle) {
+                            let id = encode_id(&[KIND_SCHEMA, db, name]);
+                            let mut node = TreeNode::new(
+                                NodeId::new(id),
+                                "schema",
+                                name.to_owned(),
+                                true,
+                            );
+                            node.meta.insert(
+                                "ancestors".into(),
+                                serde_json::json!([Self::search_ancestor_db(db)]),
+                            );
+                            out.push(node);
+                        }
+                    }
+                    if out.len() >= SEARCH_RESULT_CAP as usize {
+                        break;
+                    }
+                }
+            }
+
+            // Level 3: object names (tables, views, procedures, functions).
+            let obj_req = QueryRequest {
+                sql: MssqlSession::search_objects_sql(db, opts.include_system),
+                params: vec![serde_json::Value::String(like.clone())],
+                plain_batch: false,
+            };
+            for set in self.query(&obj_req).await? {
+                for row in set.rows {
+                    let (Some(name), Some(schema), Some(kind)) = (
+                        row.first().and_then(|v| v.as_str()),
+                        row.get(1).and_then(|v| v.as_str()),
+                        row.get(2).and_then(|v| v.as_str()),
+                    ) else {
+                        continue;
+                    };
+                    let container = kind == "table" || kind == "view";
+                    let id = encode_id(&[kind, db, schema, name]);
+                    let mut node = TreeNode::new(NodeId::new(id), kind, name.to_owned(), container);
+                    if container {
+                        node.meta.insert(
+                            "qualified_name".into(),
+                            serde_json::Value::String(format!("{schema}.{name}")),
+                        );
+                    }
+                    node.meta.insert(
+                        "ancestors".into(),
+                        serde_json::json!([
+                            Self::search_ancestor_db(db),
+                            Self::search_ancestor_schema(db, schema),
+                        ]),
+                    );
+                    out.push(node);
+                    if out.len() >= SEARCH_RESULT_CAP as usize {
+                        break;
+                    }
+                }
+                if out.len() >= SEARCH_RESULT_CAP as usize {
+                    break;
+                }
+            }
+
+            // Level 4: column names inside tables/views — same id shape as
+            // [`Self::list_object_children`]'s column nodes.
+            let col_req = QueryRequest {
+                sql: MssqlSession::search_columns_sql(db, opts.include_system),
+                params: vec![serde_json::Value::String(like.clone())],
+                plain_batch: false,
+            };
+            for set in self.query(&col_req).await? {
+                for row in set.rows {
+                    let (Some(col), Some(schema), Some(table)) = (
+                        row.first().and_then(|v| v.as_str()),
+                        row.get(1).and_then(|v| v.as_str()),
+                        row.get(2).and_then(|v| v.as_str()),
+                    ) else {
+                        continue;
+                    };
+                    let id = encode_id(&[KIND_COLUMN, db, schema, table, col]);
+                    let mut node = TreeNode::new(NodeId::new(id), "column", col.to_owned(), false);
+                    // R3.3: the parent object's kind — the frontend derives the
+                    // object-level ancestor id (`table:...` vs `view:...`) when
+                    // revealing a column hit.
+                    let parent_kind = row.get(3).and_then(|v| v.as_str()).unwrap_or("table");
+                    node.meta.insert(
+                        "parent_kind".into(),
+                        serde_json::Value::String(parent_kind.to_owned()),
+                    );
+                    node.meta.insert(
+                        "ancestors".into(),
+                        serde_json::json!([
+                            Self::search_ancestor_db(db),
+                            Self::search_ancestor_schema(db, schema),
+                            Self::search_ancestor_object(db, schema, table, parent_kind),
+                        ]),
+                    );
+                    out.push(node);
+                    if out.len() >= SEARCH_RESULT_CAP as usize {
+                        break;
+                    }
+                }
+                if out.len() >= SEARCH_RESULT_CAP as usize {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// M3 Stage B: database-level completions — online databases only
     /// (`state = 0`, the same filter as [`Self::list_databases`]).
     async fn completion_databases(&self) -> DriverResult<Vec<CompletionItem>> {
@@ -960,6 +1180,52 @@ impl MssqlSession {
             sql.push_str(" WHERE name NOT IN ('sys', 'information_schema')");
         }
         sql.push_str(" ORDER BY name");
+        sql
+    }
+
+    /// R3.3 #23: object-search SQL for `db` — pure builder. Single `USE`
+    /// (see [`Self::schemas_sql`]); same type set and shipped-filter as
+    /// [`Self::list_objects`]; `TOP (cap)` + LIKE-on-name with escaped
+    /// metacharacters; deterministic order (type rank, schema, name).
+    /// Pinned by `search_sql_builders_carry_use_prefix_and_filters`.
+    fn search_objects_sql(db: &str, include_system: bool) -> String {
+        let mut sql = format!(
+            "{} SELECT TOP ({SEARCH_RESULT_CAP}) o.name, \
+                 SCHEMA_NAME(o.schema_id) AS schema_name, \
+                 CASE o.type WHEN 'U' THEN 'table' WHEN 'V' THEN 'view' \
+                      WHEN 'P' THEN 'procedure' ELSE 'function' END AS kind \
+             FROM sys.objects o \
+             WHERE o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF') \
+               AND o.name LIKE @P1 ESCAPE '\\'",
+            use_target(db)
+        );
+        if !include_system {
+            sql.push_str(" AND o.is_ms_shipped = 0");
+        }
+        sql.push_str(
+            " ORDER BY CASE o.type WHEN 'U' THEN 0 WHEN 'V' THEN 1 \
+                  WHEN 'P' THEN 2 ELSE 3 END, SCHEMA_NAME(o.schema_id), o.name",
+        );
+        sql
+    }
+
+    /// R3.3 #23: column-search SQL for `db` — pure builder. Single `USE`;
+    /// tables/views only; shipped objects hidden unless `include_system`;
+    /// deterministic order (schema, table, column position).
+    fn search_columns_sql(db: &str, include_system: bool) -> String {
+        let mut sql = format!(
+            "{} SELECT TOP ({SEARCH_RESULT_CAP}) c.name, \
+                 SCHEMA_NAME(o.schema_id) AS schema_name, o.name AS table_name, \
+                 CASE o.type WHEN 'U' THEN 'table' ELSE 'view' END AS parent_kind \
+             FROM sys.columns c \
+             JOIN sys.objects o ON o.object_id = c.object_id \
+             WHERE o.type IN ('U', 'V') AND c.name LIKE @P1 ESCAPE '\\'",
+            use_target(db)
+        );
+        if !include_system {
+            sql.push_str(" AND o.is_ms_shipped = 0");
+        }
+        sql.push_str(" ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.column_id");
         sql
     }
 
@@ -3928,6 +4194,49 @@ mod tests {
         assert_eq!(quote_ident("]"), "[]]]");
         assert_eq!(quote_ident("]]"), "[]]]]]");
         assert_eq!(quote_ident(""), "[]");
+    }
+
+    #[test]
+    fn escape_like_escapes_metacharacters_and_backslash() {
+        // R3.3 #23: LIKE metacharacters escaped so user text matches
+        // literally; the backslash (the ESCAPE char) is doubled too, so
+        // `a\b` does not collapse to `ab`.
+        assert_eq!(escape_like("Attendance"), "Attendance");
+        assert_eq!(escape_like(""), "");
+        assert_eq!(escape_like("50%"), "50\\%");
+        assert_eq!(escape_like("a_b"), "a\\_b");
+        // `[` opens a character set; `]` alone is literal (only paired).
+        assert_eq!(escape_like("[abc]"), "\\[abc]");
+        assert_eq!(escape_like("a\\b"), "a\\\\b");
+        assert_eq!(escape_like("%_[]\\"), "\\%\\_\\[]\\\\");
+    }
+
+    #[test]
+    fn search_sql_builders_carry_use_prefix_and_filters() {
+        // R3.3 #23: pure builders pinned offline — single USE, shipped
+        // objects hidden, TOP cap, escaped LIKE, deterministic order (the
+        // live-regression class `schemas_sql_has_single_use` exists for).
+        let obj = MssqlSession::search_objects_sql("we]db", false);
+        assert!(obj.starts_with("USE [we]]db]; SELECT TOP (500) o.name"), "{obj}");
+        assert_eq!(obj.matches("USE ").count(), 1, "{obj}");
+        assert!(obj.contains("o.name LIKE @P1 ESCAPE '\\'"), "{obj}");
+        assert!(obj.contains("AND o.is_ms_shipped = 0"), "{obj}");
+        assert!(obj.contains("SCHEMA_NAME(o.schema_id)"), "{obj}");
+        assert!(obj.ends_with("SCHEMA_NAME(o.schema_id), o.name"), "{obj}");
+
+        let obj_all = MssqlSession::search_objects_sql("TestDb", true);
+        assert!(!obj_all.contains("is_ms_shipped"), "{obj_all}");
+
+        let col = MssqlSession::search_columns_sql("TestDb", false);
+        assert!(col.starts_with("USE [TestDb]; SELECT TOP (500) c.name"), "{col}");
+        assert_eq!(col.matches("USE ").count(), 1, "{col}");
+        assert!(col.contains("o.type IN ('U', 'V')"), "{col}");
+        assert!(col.contains("c.name LIKE @P1 ESCAPE '\\'"), "{col}");
+        assert!(col.contains("AND o.is_ms_shipped = 0"), "{col}");
+        // R3.3: the parent-kind column lets the frontend reveal a column hit
+        // under the right object ancestor (table vs view).
+        assert!(col.contains("CASE o.type WHEN 'U' THEN 'table' ELSE 'view' END AS parent_kind"), "{col}");
+        assert!(col.ends_with("o.name, c.column_id"), "{col}");
     }
 
     #[test]

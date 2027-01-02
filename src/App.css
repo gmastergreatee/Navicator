@@ -3277,6 +3277,93 @@ html[data-motion="party"] .nv-conn-row:hover .nv-conn-dot {
   word-break: break-word;
 }
 
+/* --- R3.3 #23: tree search + favorites -------------------------------------- */
+
+/* Toolbar search form: the input takes the remaining width (the icon
+   buttons stay fixed), mirroring .nv-history-toolbar input[type="search"]. */
+.nv-tree-toolbar .nv-tree-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--nv-bg);
+  border: 1px solid var(--nv-border);
+  border-radius: 0;
+  padding: 1px 6px;
+  color: var(--nv-text-faint);
+}
+
+.nv-tree-search input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: none;
+  border: none;
+  color: var(--nv-text);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 0;
+}
+
+.nv-tree-search input[type="search"]:focus {
+  outline: 1px solid var(--nv-accent);
+  outline-offset: -1px;
+}
+
+/* The native ✕ is replaced by the explicit clear button (same action). */
+.nv-tree-search input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+.nv-tree-search .nv-icon-btn {
+  width: 20px;
+  height: 20px;
+}
+
+/* Section headers for the favorites / search-results panels. */
+.nv-tree-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nv-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nv-tree-section-count {
+  font-weight: 400;
+  color: var(--nv-text-faint);
+}
+
+.nv-tree-fav-list,
+.nv-tree-search-results {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0 4px 0 8px;
+}
+
+/* Secondary hint on a search hit (qualified name / owning table) — faint,
+   truncated, never pushes the label out. */
+.nv-tree-hit-kind {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  font-size: 11px;
+  color: var(--nv-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pinned state: the star carries the accent color. */
+.nv-fav-on {
+  color: var(--nv-accent);
+}
+
 /* --- M2: node detail pane ------------------------------------------------- */
 
 .nv-node-kind-icon {

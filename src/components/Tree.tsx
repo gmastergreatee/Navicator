@@ -13,31 +13,44 @@
  * Pseudo-rows (non-treeitem `<li>`s) surface per-parent loading and
  * error+retry WITHOUT evicting cached children: a failed refresh keeps the
  * stale subtree and adds an error row under the parent.
+ *
+ * R3.3 #23 adds two sections above the tree: a catalog search (toolbar
+ * input; hits render as a flat list, click reveals-and-selects via
+ * `meta.ancestors`) and a favorites section (pinned nodes render and
+ * reveal the same way; the row context menu toggles the pin).
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { TreeNode } from "../api";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import type { FavoriteEntry, TreeNode } from "../api";
 import { en as t } from "../i18n/en";
 import {
+  clearSearch,
   collapseAll,
   expandAll,
   refreshConnection,
   refreshNode,
+  revealNode,
+  runSearch,
   selectConnection,
   selectNode,
+  toggleFavorite,
   toggleNode,
   useApp,
 } from "../state/store";
+import type { TreeAncestor } from "../state/store";
 import { openGridTab } from "../editor/workspace";
 import { copyText } from "../util/clipboard";
 import ContextMenu from "./ContextMenu";
 import { Icon, kindIcon } from "./icons";
 
-/** Fix #12: an open right-click context menu (viewport coords + target node). */
+/** Fix #12: an open right-click context menu (viewport coords + target node).
+ *  R3.3: `ancestors` is the pin's ancestor chain — tree rows derive it from
+ *  the visible path, search hits/favorites carry it in `meta.ancestors`. */
 interface CtxMenu {
   x: number;
   y: number;
   node: TreeNode;
+  ancestors: TreeAncestor[];
 }
 
 interface FlatRow {
@@ -102,6 +115,11 @@ export default function Tree({ connId }: { connId: string }) {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedFlash(false), 1500);
   };
+  // R3.3 #23: the search input's live text. The store holds the COMMITTED
+  // query (`tree.search.query`); this is what the user is typing.
+  const [searchInput, setSearchInput] = useState("");
+  const favorites = state.favorites[connId] ?? [];
+  const favoriteIds = new Set(favorites.map((f) => f.node_id));
 
   if (!tree) return null;
 
@@ -139,6 +157,78 @@ export default function Tree({ connId }: { connId: string }) {
   if (typeof rootErr === "string" && rootErr !== "") {
     items.push({ kind: "note", note: "error", parentId: "", level: 1 });
   }
+
+  // --- R3.3 #23 helpers: favorites <-> TreeNode, ancestor chains -----------
+
+  /** A favorite renders (and reveals) like a tree node: the denormalized
+   *  label/kind stand in for the tree node, `meta` carries the ancestors.
+   *  Leaf kinds (column/index/fk) never expand. */
+  const favToNode = (f: FavoriteEntry): TreeNode => ({
+    id: f.node_id,
+    kind: f.kind,
+    label: f.label,
+    has_children: f.kind !== "column" && f.kind !== "index" && f.kind !== "fk",
+    meta: (f.meta ?? {}) as Record<string, unknown>,
+  });
+
+  /** Ancestor chain carried in a node's `meta.ancestors` (search hits and
+   *  favorites); anything non-array degrades to an empty chain. */
+  const metaAncestors = (node: TreeNode): TreeAncestor[] => {
+    const raw = node.meta?.ancestors;
+    return Array.isArray(raw) ? (raw as TreeAncestor[]) : [];
+  };
+
+  /** Ancestor chain for a VISIBLE tree row, built from the flattened rows
+   *  (every parent in a chain is an expandable container). Used when pinning
+   *  from the row context menu — tree nodes carry no ancestors of their own. */
+  const rowAncestors = (row: FlatRow): TreeAncestor[] => {
+    const byId = new Map(rows.map((r) => [r.node.id, r]));
+    const out: TreeAncestor[] = [];
+    let cur = row.parentId === "" ? undefined : byId.get(row.parentId);
+    while (cur !== undefined) {
+      out.unshift({
+        id: cur.node.id,
+        kind: cur.node.kind,
+        label: cur.node.label,
+        has_children: true,
+      });
+      cur = cur.parentId === "" ? undefined : byId.get(cur.parentId);
+    }
+    return out;
+  };
+
+  /** Secondary hint for a search hit: the qualified name for objects, the
+   *  owning table's name for columns (the last ancestor). */
+  const hitHint = (hit: TreeNode): string | null => {
+    if (
+      (hit.kind === "table" || hit.kind === "view") &&
+      typeof hit.meta.qualified_name === "string"
+    ) {
+      return hit.meta.qualified_name as string;
+    }
+    if (hit.kind === "column") {
+      const anc = metaAncestors(hit);
+      const last = anc[anc.length - 1];
+      return last !== undefined && typeof last.label === "string" ? last.label : null;
+    }
+    return null;
+  };
+
+  /** Toggle a pin, swallowing storage failures (the star simply doesn't
+   *  change — favorites have no error slot of their own). */
+  const pinToggle = (connId_: string, node: TreeNode, ancestors: TreeAncestor[]): void => {
+    void toggleFavorite(connId_, node, ancestors).catch(() => {});
+  };
+
+  const submitSearch = (e: FormEvent): void => {
+    e.preventDefault();
+    void runSearch(connId, searchInput);
+  };
+
+  const clearSearchBox = (): void => {
+    setSearchInput("");
+    clearSearch(connId);
+  };
 
   const focusRow = (id: string): void => {
     typeAhead.current = { buf: "", at: 0 }; // focus moved: next typing starts fresh
@@ -284,6 +374,30 @@ export default function Tree({ connId }: { connId: string }) {
         </div>
       )}
       <div className="nv-tree-toolbar">
+        {/* R3.3 #23: catalog search — submit on Enter; the ✕ clears both the
+            input and the committed results. */}
+        <form className="nv-tree-search" onSubmit={submitSearch} role="search">
+          <Icon name="search" size={12} />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t.tree.searchPlaceholder}
+            aria-label={t.tree.searchLabel}
+          />
+          {searchInput !== "" && (
+            <button
+              type="button"
+              className="nv-icon-btn"
+              title={t.tree.clearSearch}
+              aria-label={t.tree.clearSearch}
+              tabIndex={-1}
+              onClick={clearSearchBox}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          )}
+        </form>
         {/* Audit #69: whole-tree expand/collapse affordances (lazy-friendly:
             expand-all fetches one level past the loaded subtree per press). */}
         <button
@@ -312,6 +426,133 @@ export default function Tree({ connId }: { connId: string }) {
           </span>
         )}
       </div>
+      {/* R3.3 #23: search results — a flat hit list above the tree. Clicking
+          a hit reveals-and-selects it (ancestors expand, the hit is selected);
+          double-click opens table/view hits in a grid tab. */}
+      {tree.search !== null && (
+        <div className="nv-tree-search-panel">
+          <div className="nv-tree-section-head">
+            <span>{t.tree.searchResults}</span>
+            <span className="nv-tree-section-count">
+              {tree.searchLoading ? "…" : String(tree.search.results.length)}
+            </span>
+          </div>
+          {tree.searchError !== null && (
+            <div className="nv-tree-note error">
+              <Icon name="alert" size={12} />
+              <span className="nv-tree-note-text">{tree.searchError}</span>
+              <button
+                className="nv-btn sm"
+                onClick={() => void runSearch(connId, tree.search?.query ?? searchInput)}
+              >
+                {t.tree.retry}
+              </button>
+            </div>
+          )}
+          {!tree.searchLoading && tree.searchError === null && tree.search.results.length === 0 && (
+            <div className="nv-tree-note">{t.tree.noMatches}</div>
+          )}
+          <ul className="nv-tree-search-results">
+            {tree.search.results.map((hit) => {
+              const hint = hitHint(hit);
+              const pinned = favoriteIds.has(hit.id);
+              return (
+                <li
+                  key={hit.id}
+                  className="nv-tree-row"
+                  onClick={() => void revealNode(connId, hit)}
+                  onDoubleClick={() => {
+                    if (hit.kind === "table" || hit.kind === "view") {
+                      selectConnection(connId);
+                      openGridTab(connId, hit.id, hit.label);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectNode(hit);
+                    setCtxMenu({ x: e.clientX, y: e.clientY, node: hit, ancestors: metaAncestors(hit) });
+                  }}
+                  title={hint ?? undefined}
+                >
+                  <span className="nv-tree-icon">
+                    <Icon name={kindIcon(hit.kind)} size={14} />
+                  </span>
+                  <span className="nv-tree-label">{hit.label}</span>
+                  {hint !== null && <span className="nv-tree-hit-kind">{hint}</span>}
+                  <span className="nv-tree-actions">
+                    <button
+                      className={pinned ? "nv-icon-btn nv-fav-on" : "nv-icon-btn"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pinToggle(connId, hit, metaAncestors(hit));
+                      }}
+                      title={pinned ? t.tree.removeFromFavorites : t.tree.addToFavorites}
+                      aria-label={pinned ? t.tree.removeFromFavorites : t.tree.addToFavorites}
+                      tabIndex={-1}
+                    >
+                      <Icon name="star" size={12} />
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {/* R3.3 #23: favorites — pinned nodes render (and reveal) like search
+          hits; the star unpins, the row context menu toggles. */}
+      {favorites.length > 0 && (
+        <div className="nv-tree-favs">
+          <div className="nv-tree-section-head">
+            <span>{t.tree.favorites}</span>
+            <span className="nv-tree-section-count">{String(favorites.length)}</span>
+          </div>
+          <ul className="nv-tree-fav-list">
+            {favorites.map((f) => {
+              const node = favToNode(f);
+              return (
+                <li
+                  key={f.id}
+                  className="nv-tree-row"
+                  onClick={() => void revealNode(connId, node)}
+                  onDoubleClick={() => {
+                    if (node.kind === "table" || node.kind === "view") {
+                      selectConnection(connId);
+                      openGridTab(connId, node.id, node.label);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectNode(node);
+                    setCtxMenu({ x: e.clientX, y: e.clientY, node, ancestors: metaAncestors(node) });
+                  }}
+                >
+                  <span className="nv-tree-icon">
+                    <Icon name={kindIcon(f.kind)} size={14} />
+                  </span>
+                  <span className="nv-tree-label">{f.label}</span>
+                  <span className="nv-tree-actions">
+                    <button
+                      className="nv-icon-btn nv-fav-on"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pinToggle(connId, node, metaAncestors(node));
+                      }}
+                      title={t.tree.removeFromFavorites}
+                      aria-label={t.tree.removeFromFavorites}
+                      tabIndex={-1}
+                    >
+                      <Icon name="star" size={12} />
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       <ul
       className="nv-tree"
       role="tree"
@@ -384,7 +625,9 @@ export default function Tree({ connId }: { connId: string }) {
               e.preventDefault();
               e.stopPropagation();
               selectNode(node);
-              setCtxMenu({ x: e.clientX, y: e.clientY, node });
+              // R3.3: capture the ancestor chain for the pin while the row's
+              // path is still visible.
+              setCtxMenu({ x: e.clientX, y: e.clientY, node, ancestors: rowAncestors(row) });
             }}
           >
             {node.has_children ? (
@@ -509,6 +752,20 @@ export default function Tree({ connId }: { connId: string }) {
               }}
             >
               {t.tree.copyName}
+            </button>
+            {/* R3.3 #23: pin/unpin the node (favorites). */}
+            <button
+              type="button"
+              className="nv-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null);
+                pinToggle(connId, ctxMenu.node, ctxMenu.ancestors);
+              }}
+            >
+              {favoriteIds.has(ctxMenu.node.id)
+                ? t.tree.removeFromFavorites
+                : t.tree.addToFavorites}
             </button>
             {(ctxMenu.node.kind === "table" || ctxMenu.node.kind === "view") &&
               typeof ctxMenu.node.meta.qualified_name === "string" && (

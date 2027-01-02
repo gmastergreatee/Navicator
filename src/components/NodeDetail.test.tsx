@@ -113,6 +113,9 @@ function resetStore(patch: Partial<AppState> = {}): void {
     nodeDdl: {},
     nodeDdlLoading: {},
     nodeDdlError: {},
+    // Favorites load once per connection at bootstrap; seed the key so the
+    // DDL round-trip tests below see only the commands they care about.
+    favorites: { conn1: [] },
     ...patch,
   });
 }

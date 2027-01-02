@@ -11,6 +11,7 @@ import type {
   ConnectionSummary,
   ConnectTest,
   EngineInfo,
+  FavoriteEntry,
   SaveConnectionRequest,
   SaveGroupRequest,
   SaveModeRequest,
@@ -41,6 +42,10 @@ export interface AppState {
   customs: api.UiMode[];
   /** Registered server groups (R3.1 #21). */
   groups: api.GroupSummary[];
+  /** Per-connection favorite pins (R3.3 #23), keyed by connection id. Loaded
+   *  when the connection's tree bootstraps; dropped when the connection is
+   *  deleted (the backend cascades too). */
+  favorites: Record<string, FavoriteEntry[]>;
   settings: UiSettings;
   /** I-8: hover-previewed base theme id (null = none). Previewed tokens are
    *  applied to the DOM but never persisted; click commits via setThemeBase. */
@@ -108,6 +113,21 @@ export interface TreeState {
   loading: Record<string, boolean>;
   /** Parent id -> last error text (null/absent = clean). */
   errors: Record<string, string | null>;
+  /** R3.3 #23: active catalog search (null = none). `query` is the trimmed
+   *  pattern that produced `results` — flat hits across every tree level,
+   *  each carrying `meta.ancestors` for reveal-and-select. */
+  search: TreeSearch | null;
+  /** An in-flight catalog search is running. */
+  searchLoading: boolean;
+  /** Last search error (null/absent = clean). */
+  searchError: string | null;
+}
+
+/** One completed catalog search: the pattern that produced the hits + the
+ *  hits themselves (backend order: database, schema, object, column per db). */
+export interface TreeSearch {
+  query: string;
+  results: TreeNode[];
 }
 
 export const WINDOW_SCOPE = "window:main";
@@ -119,6 +139,7 @@ const initialState: AppState = {
   engines: [],
   customs: [],
   groups: [],
+  favorites: {},
   settings: structuredClone(DEFAULT_SETTINGS),
   themePreview: null,
   prefersDark: true,
@@ -302,6 +323,7 @@ export async function deleteConnection(id: string): Promise<void> {
     selectedNode: wasSelected ? null : s.selectedNode,
     sessionsOpen: omit(id, s.sessionsOpen),
     trees: omit(id, s.trees),
+    favorites: omit(id, s.favorites),
     nodeDdl: pruneDdl(id, s.nodeDdl),
     nodeDdlLoading: pruneDdl(id, s.nodeDdlLoading),
     nodeDdlError: pruneDdl(id, s.nodeDdlError),
@@ -669,7 +691,15 @@ export function formTestRequest(
 // ---------------------------------------------------------------------------
 
 export function emptyTreeState(): TreeState {
-  return { nodes: {}, expanded: {}, loading: {}, errors: {} };
+  return {
+    nodes: {},
+    expanded: {},
+    loading: {},
+    errors: {},
+    search: null,
+    searchLoading: false,
+    searchError: null,
+  };
 }
 
 /** Drop a key from a record (returns the same reference when absent). */
@@ -785,6 +815,10 @@ async function loadChildren(connId: string, parentId: string): Promise<void> {
 /** Open the session (once) and load the tree root (once). Never rejects:
  * failures land in the root slot's error so the UI can offer a retry. */
 export async function bootstrapConnection(connId: string): Promise<void> {
+  // R3.3 #23: favorites are storage-only (no session needed) — load them
+  // fire-and-forget so the favorites section renders even when the session
+  // fails to open.
+  void loadFavorites(connId);
   try {
     await ensureSession(connId);
   } catch (e) {
@@ -956,6 +990,173 @@ export async function refreshNode(connId: string, parentId: string): Promise<voi
   const tree = store.getState().trees[connId];
   if (!tree) return;
   await loadChildren(connId, parentId);
+}
+
+// --- R3.3 #23: catalog search, favorites, reveal-and-select -----------------
+
+/** An entry of a search hit's ancestor chain (backend `meta.ancestors`):
+ *  expandable containers from the root down to (excluding) the hit itself. */
+export interface TreeAncestor {
+  id: string;
+  kind: string;
+  label: string;
+  has_children: boolean;
+}
+
+/** Load a connection's favorites. Never rejects — a failed load just leaves
+ *  the favorites section empty (pins are an optional convenience; session
+ *  errors surface through the tree itself). Idempotent per connection: a key
+ *  already present in the map (even an empty list) means it was loaded once —
+ *  re-bootstrapping a session must not refetch. */
+async function loadFavorites(connId: string): Promise<void> {
+  if (connId in store.getState().favorites) return;
+  try {
+    const favorites = await api.favoritesList(connId);
+    const s = store.getState();
+    store.set({ favorites: { ...s.favorites, [connId]: favorites } });
+  } catch {
+    // Silent by design (see doc comment).
+  }
+}
+
+/** Pin/unpin a tree node (SSMS "Favorite"). Toggles by node id: an existing
+ *  pin for (connId, node.id) is removed, otherwise the node is saved with the
+ *  given ancestor chain so a later reveal can expand the path. Rejects on
+ *  storage failure (the caller decides how to surface it). */
+export async function toggleFavorite(
+  connId: string,
+  node: TreeNode,
+  ancestors: TreeAncestor[] = [],
+): Promise<void> {
+  const s = store.getState();
+  const existing = (s.favorites[connId] ?? []).find((f) => f.node_id === node.id);
+  if (existing) {
+    await api.favoritesDelete(existing.id);
+    const cur = store.getState();
+    store.set({
+      favorites: {
+        ...cur.favorites,
+        [connId]: (cur.favorites[connId] ?? []).filter((f) => f.id !== existing.id),
+      },
+    });
+    return;
+  }
+  const meta: Record<string, unknown> | null = ancestors.length > 0 ? { ancestors } : null;
+  const saved = await api.favoritesSave({
+    id: null,
+    connection_id: connId,
+    node_id: node.id,
+    label: node.label,
+    kind: node.kind,
+    meta,
+  });
+  const cur = store.getState();
+  const list = cur.favorites[connId] ?? [];
+  // Upsert safety net: the backend keys on (connection, node), so a
+  // concurrent toggle could already have produced an entry for this node.
+  const next = list.some((f) => f.node_id === saved.node_id)
+    ? list.map((f) => (f.node_id === saved.node_id ? saved : f))
+    : [...list, saved];
+  store.set({ favorites: { ...cur.favorites, [connId]: next } });
+}
+
+/** Sentinel parent key for the search generation guard — never collides with
+ *  a real node id (those start with a kind literal followed by ":"). */
+const SEARCH_SEQ_KEY = "search";
+
+/** Run a catalog search on connId; a trimmed-empty pattern clears the
+ *  search. Stale results are discarded by the per-connection generation
+ *  guard (same machinery as child loads, under the sentinel parent key). */
+export async function runSearch(connId: string, pattern: string): Promise<void> {
+  const q = pattern.trim();
+  if (q === "") {
+    clearSearch(connId);
+    return;
+  }
+  const seq = bumpSeq(connId, SEARCH_SEQ_KEY);
+  const s = store.getState();
+  const tree = s.trees[connId] ?? emptyTreeState();
+  store.set({
+    trees: {
+      ...s.trees,
+      [connId]: {
+        ...tree,
+        searchLoading: true,
+        searchError: null,
+        search: { query: q, results: [] },
+      },
+    },
+  });
+  try {
+    const includeSystem = store.getState().settings.showSystemObjects;
+    const results = await api.catalogSearch(connId, q, includeSystem);
+    if (isStale(connId, SEARCH_SEQ_KEY, seq)) return;
+    const cur = store.getState();
+    const now = cur.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...cur.trees,
+        [connId]: { ...now, search: { query: q, results }, searchLoading: false },
+      },
+    });
+  } catch (e) {
+    if (isStale(connId, SEARCH_SEQ_KEY, seq)) return;
+    const cur = store.getState();
+    const now = cur.trees[connId] ?? emptyTreeState();
+    store.set({
+      trees: {
+        ...cur.trees,
+        [connId]: { ...now, searchLoading: false, searchError: errText(e) },
+      },
+    });
+  }
+}
+
+/** Drop the active search: the input clears and the tree returns to browse
+ *  mode (cached children and expansion survive). */
+export function clearSearch(connId: string): void {
+  const s = store.getState();
+  const tree = s.trees[connId];
+  if (!tree) return;
+  store.set({
+    trees: {
+      ...s.trees,
+      [connId]: { ...tree, search: null, searchLoading: false, searchError: null },
+    },
+  });
+}
+
+/** Reveal a node in the tree: load its ancestors' children (only the
+ *  uncached ones), expand every ancestor, and select the node. Used by both
+ *  search hits and favorites — both carry `meta.ancestors`. Ancestors are
+ *  expanded directly (not via `toggleNode`, which would collapse an
+ *  already-expanded one). */
+export async function revealNode(connId: string, node: TreeNode): Promise<void> {
+  const s = store.getState();
+  const tree = s.trees[connId];
+  if (!tree) return;
+  const raw = node.meta?.ancestors;
+  const ancestors: TreeAncestor[] = Array.isArray(raw)
+    ? (raw as TreeAncestor[]).filter((a) => a && typeof a.id === "string")
+    : [];
+  // Database-level ancestors live under the root slot — make sure it exists.
+  if (tree.nodes[""] === undefined && ancestors.length > 0) {
+    await loadChildren(connId, "");
+  }
+  for (const a of ancestors) {
+    const now = store.getState().trees[connId];
+    if (!now) return;
+    if (now.nodes[a.id] === undefined) await loadChildren(connId, a.id);
+    const after = store.getState().trees[connId];
+    if (!after || after.expanded[a.id]) continue;
+    store.set({
+      trees: {
+        ...store.getState().trees,
+        [connId]: { ...after, expanded: { ...after.expanded, [a.id]: true } },
+      },
+    });
+  }
+  selectNode(node);
 }
 
 /** Close the pooled session for a connection and drop all its local state.

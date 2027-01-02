@@ -430,6 +430,15 @@ export const en = {
     openInGrid: "Open in grid",
     // I-2: accessible label for the selected node's path breadcrumb.
     path: "Selected path",
+    // R3.3 #23: catalog search + favorites.
+    searchPlaceholder: "Search databases, schemas, objects, columns…",
+    searchLabel: "Search catalog",
+    clearSearch: "Clear search",
+    searchResults: "Search results",
+    noMatches: "No matches",
+    favorites: "Favorites",
+    addToFavorites: "Add to favorites",
+    removeFromFavorites: "Remove from favorites",
   },
   node: {
     ddl: "DDL",

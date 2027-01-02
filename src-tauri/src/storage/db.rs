@@ -32,7 +32,11 @@ use crate::storage::{
 /// 0 = automatic (name order); a drag writes 1..N over every row. Migrations
 /// are guarded by a column-exists check so hybrid databases (SCHEMA_SQL ran
 /// before the ALTER) do not hit "duplicate column".
-const SCHEMA_VERSION: i64 = 5;
+/// 5: added `connections.group_id` + `server_groups` (R3.1 #21).
+/// 6: added `favorites` (R3.3 #23, SSMS "Favorite" pins). The table itself is
+/// created by SCHEMA_SQL (`IF NOT EXISTS`) on every open, so no ALTER guard is
+/// needed — same posture as `server_groups`.
+const SCHEMA_VERSION: i64 = 6;
 
 /// True when `table` has a column named `column` (migration guard).
 fn table_has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -120,6 +124,21 @@ CREATE TABLE IF NOT EXISTS editor_tabs (
     updated_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_editor_tabs_connection ON editor_tabs(connection_id, created_at);
+
+CREATE TABLE IF NOT EXISTS favorites (
+    id            TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    node_id       TEXT NOT NULL,
+    label         TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    meta          TEXT,
+    sort_order    INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_favorites_node
+    ON favorites(connection_id, node_id);
+CREATE INDEX IF NOT EXISTS idx_favorites_connection ON favorites(connection_id, sort_order);
 "#;
 
 fn now_secs() -> i64 {
@@ -222,6 +241,43 @@ pub struct GroupConnectOutcome {
     pub latency_ms: Option<u128>,
     /// Present when `!ok`: the failure text.
     pub error: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Favorites (R3.3 #23, SSMS "Favorite" pins)
+// ---------------------------------------------------------------------------
+
+/// A pinned tree node. Keyed by `(connection_id, node_id)` — two servers can
+/// share a database name, so the pin belongs to the connection, not the node
+/// label. `label`/`kind` are denormalized copies of the tree node so the
+/// favorites list renders (and reveals) without a tree load. `meta` carries
+/// the node's extras (R3.3: `ancestors` for reveal-and-select) as JSON.
+#[derive(Debug, Clone, Serialize)]
+pub struct FavoriteEntry {
+    pub id: String,
+    pub connection_id: String,
+    pub node_id: String,
+    pub label: String,
+    pub kind: String,
+    /// Node extras (JSON); `Null` when the pin was saved without any.
+    pub meta: serde_json::Value,
+    pub sort_order: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Create-or-update request for a favorite. `id`: None = create. An existing
+/// pin for the same `(connection_id, node_id)` is updated in place (the
+/// unique index makes re-pinning the same node an update, never a duplicate).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveFavoriteRequest {
+    pub id: Option<String>,
+    pub connection_id: String,
+    pub node_id: String,
+    pub label: String,
+    pub kind: String,
+    /// Node extras (JSON); None stores SQL NULL.
+    pub meta: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -633,13 +689,15 @@ impl Storage {
     }
 
     /// Idempotent: removing an unknown id is not an error. Also drops the
-    /// secret and any persisted editor tabs for that connection.
+    /// secret, any persisted editor tabs, and any favorites for that
+    /// connection (R3.3 #23 — pins die with their server).
     pub fn delete_connection(&self, id: &str) -> Result<(), StorageError> {
         let conn = self.lock();
         conn.execute(
             "DELETE FROM editor_tabs WHERE connection_id = ?1",
             params![id],
         )?;
+        conn.execute("DELETE FROM favorites WHERE connection_id = ?1", params![id])?;
         conn.execute("DELETE FROM connections WHERE id = ?1", params![id])?;
         drop(conn);
         self.secrets.delete(&secret_key_for(id))
@@ -885,6 +943,126 @@ impl Storage {
     /// Drop the group's shared credentials (idempotent).
     pub fn group_credentials_delete(&self, group_id: &str) -> Result<(), StorageError> {
         self.secrets.delete(&Self::group_secret_key(group_id))
+    }
+
+    // -- favorites (R3.3 #23) --------------------------------------------------
+
+    /// One connection's favorites, in manual order then name. Unknown
+    /// connections simply have no favorites (empty list, never an error).
+    pub fn list_favorites(&self, connection_id: &str) -> Result<Vec<FavoriteEntry>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, connection_id, node_id, label, kind, sort_order, created_at, updated_at, meta \
+             FROM favorites WHERE connection_id = ?1 \
+             ORDER BY sort_order, label COLLATE NOCASE, id",
+        )?;
+        let rows = stmt.query_map(params![connection_id], |row| {
+            let meta_text: Option<String> = row.get(8)?;
+            Ok(FavoriteEntry {
+                id: row.get(0)?,
+                connection_id: row.get(1)?,
+                node_id: row.get(2)?,
+                label: row.get(3)?,
+                kind: row.get(4)?,
+                sort_order: row.get(5)?,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+                // Unparseable JSON degrades to Null (the pin still renders).
+                meta: meta_text
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or(serde_json::Value::Null),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StorageError::from)
+    }
+
+    /// Pin (or re-pin) a node. New pins append after the current max
+    /// `sort_order`; an existing pin for the same `(connection_id, node_id)`
+    /// updates label/kind in place (unique index). The connection must exist.
+    pub fn save_favorite(&self, req: &SaveFavoriteRequest) -> Result<FavoriteEntry, StorageError> {
+        let node_id = req.node_id.trim();
+        if node_id.is_empty() {
+            return Err(StorageError::Invalid("favorite node id must not be empty".into()));
+        }
+        let label = req.label.trim();
+        if label.is_empty() {
+            return Err(StorageError::Invalid("favorite label must not be empty".into()));
+        }
+        let id = req
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let now = now_secs();
+        let meta_text: Option<String> = match &req.meta {
+            Some(v) => Some(serde_json::to_string(v)?),
+            None => None,
+        };
+        {
+            let conn = self.lock();
+            let ok = conn
+                .query_row(
+                    "SELECT 1 FROM connections WHERE id = ?1",
+                    params![&req.connection_id],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if !ok {
+                return Err(StorageError::Invalid(format!(
+                    "unknown connection '{}'",
+                    req.connection_id
+                )));
+            }
+            let sort_order: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM favorites WHERE connection_id = ?1",
+                    params![&req.connection_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            conn.execute(
+                r#"INSERT INTO favorites (id, connection_id, node_id, label, kind, meta, sort_order, created_at, updated_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                   ON CONFLICT(connection_id, node_id) DO UPDATE SET
+                       label      = excluded.label,
+                       kind       = excluded.kind,
+                       meta       = excluded.meta,
+                       updated_at = excluded.updated_at"#,
+                params![id, &req.connection_id, node_id, label, &req.kind, meta_text, sort_order, now, now],
+            )?;
+        }
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT id, connection_id, node_id, label, kind, sort_order, created_at, updated_at, meta \
+             FROM favorites WHERE connection_id = ?1 AND node_id = ?2",
+            params![&req.connection_id, node_id],
+            |row| {
+                let meta_text: Option<String> = row.get(8)?;
+                Ok(FavoriteEntry {
+                    id: row.get(0)?,
+                    connection_id: row.get(1)?,
+                    node_id: row.get(2)?,
+                    label: row.get(3)?,
+                    kind: row.get(4)?,
+                    sort_order: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                    meta: meta_text
+                        .and_then(|t| serde_json::from_str(&t).ok())
+                        .unwrap_or(serde_json::Value::Null),
+                })
+            },
+        )
+        .map_err(StorageError::from)
+    }
+
+    /// Unpin a favorite. Idempotent for unknown ids.
+    pub fn delete_favorite(&self, id: &str) -> Result<(), StorageError> {
+        let conn = self.lock();
+        conn.execute("DELETE FROM favorites WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     fn connection_summary(&self, id: &str) -> Option<ConnectionSummary> {
@@ -2505,5 +2683,111 @@ mod tests {
         // The stored row agrees with the returned value.
         let listed = storage.snippets_list().expect("list");
         assert_eq!(listed.iter().find(|s| s.id == created.id).expect("row").created_at, 1000);
+    }
+
+    // -- favorites (R3.3 #23) --------------------------------------------------
+
+    #[test]
+    fn favorites_roundtrip_repin_and_connection_cleanup() {
+        let (storage, _dir) = store("favorites");
+        let conn = storage
+            .save_connection(&save_req(None, "Local", &mssql_sql_cfg(), None))
+            .expect("save connection");
+
+        // Pin two nodes; the list comes back in sort order. The first carries
+        // node extras (meta JSON) that must survive the round trip.
+        let first = storage
+            .save_favorite(&SaveFavoriteRequest {
+                id: None,
+                connection_id: conn.id.clone(),
+                node_id: "table:TestDb:dbo:Attendance".into(),
+                label: "Attendance".into(),
+                kind: "table".into(),
+                meta: Some(serde_json::json!({ "ancestors": [{ "id": "db:TestDb" }] })),
+            })
+            .expect("pin");
+        assert!(!first.id.is_empty());
+        assert_eq!(first.node_id, "table:TestDb:dbo:Attendance");
+        assert_eq!(first.sort_order, 1);
+        assert_eq!(
+            first.meta,
+            serde_json::json!({ "ancestors": [{ "id": "db:TestDb" }] }),
+            "meta must survive the pin round trip"
+        );
+        let second = storage
+            .save_favorite(&SaveFavoriteRequest {
+                id: None,
+                connection_id: conn.id.clone(),
+                node_id: "db:TestDb".into(),
+                label: "TestDb".into(),
+                kind: "database".into(),
+                meta: None,
+            })
+            .expect("pin 2");
+        assert_eq!(second.sort_order, 2);
+        assert_eq!(second.meta, serde_json::Value::Null, "absent meta is Null");
+        let listed = storage.list_favorites(&conn.id).expect("list");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].node_id, "table:TestDb:dbo:Attendance");
+        assert_eq!(listed[1].node_id, "db:TestDb");
+
+        // Re-pinning the same (connection, node) updates in place — the unique
+        // index keeps it one row, and the original id survives. Meta updates too.
+        let repinned = storage
+            .save_favorite(&SaveFavoriteRequest {
+                id: None,
+                connection_id: conn.id.clone(),
+                node_id: "table:TestDb:dbo:Attendance".into(),
+                label: "Attendance (renamed)".into(),
+                kind: "table".into(),
+                meta: Some(serde_json::json!({ "qualified_name": "dbo.Attendance" })),
+            })
+            .expect("repin");
+        assert_eq!(repinned.id, first.id, "re-pin keeps the row id");
+        assert_eq!(repinned.label, "Attendance (renamed)");
+        assert_eq!(repinned.created_at, first.created_at, "re-pin keeps created_at");
+        assert_eq!(
+            repinned.meta,
+            serde_json::json!({ "qualified_name": "dbo.Attendance" }),
+            "re-pin updates meta in place"
+        );
+        assert_eq!(storage.list_favorites(&conn.id).expect("list").len(), 2);
+
+        // Favorites are per connection: another server sees none.
+        let other = storage
+            .save_connection(&save_req(None, "Other", &mssql_sql_cfg(), None))
+            .expect("save other");
+        assert!(storage.list_favorites(&other.id).expect("list").is_empty());
+
+        // Unknown connection is rejected; empty node id / label are rejected.
+        assert!(matches!(
+            storage.save_favorite(&SaveFavoriteRequest {
+                id: None,
+                connection_id: "nope".into(),
+                node_id: "db:X".into(),
+                label: "X".into(),
+                kind: "database".into(),
+                meta: None,
+            }),
+            Err(StorageError::Invalid(_))
+        ));
+        assert!(matches!(
+            storage.save_favorite(&SaveFavoriteRequest {
+                id: None,
+                connection_id: conn.id.clone(),
+                node_id: "  ".into(),
+                label: "X".into(),
+                kind: "database".into(),
+                meta: None,
+            }),
+            Err(StorageError::Invalid(_))
+        ));
+
+        // Unpin is idempotent; deleting the connection drops its favorites.
+        storage.delete_favorite(&first.id).expect("unpin");
+        storage.delete_favorite("nope").expect("unpin unknown");
+        assert_eq!(storage.list_favorites(&conn.id).expect("list").len(), 1);
+        storage.delete_connection(&conn.id).expect("delete connection");
+        assert!(storage.list_favorites(&conn.id).expect("list").is_empty());
     }
 }

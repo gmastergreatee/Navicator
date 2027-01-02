@@ -758,6 +758,9 @@ describe("#169 visibility reconnect", () => {
             expanded: {},
             loading: {},
             errors: {},
+            search: null,
+            searchLoading: false,
+            searchError: null,
           },
         },
       });

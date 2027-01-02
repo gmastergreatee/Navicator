@@ -27,7 +27,7 @@ vi.mock("../theme/engine", () => ({
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
 }));
 
-import type { ConnectionSummary, GroupSummary, MssqlConfig, TreeNode } from "../api";
+import type { ConnectionSummary, FavoriteEntry, GroupSummary, MssqlConfig, TreeNode } from "../api";
 import { DEFAULT_SETTINGS } from "./settings";
 import { BUILTIN_MODES } from "../theme/modes";
 import type { AppState, TreeState } from "./store";
@@ -43,6 +43,7 @@ import {
   closeSession,
   closeSettings,
   closeWelcome,
+  clearSearch,
   requestCloseWelcome,
   deleteConnection,
   deleteGroup,
@@ -60,6 +61,8 @@ import {
   requestCloseManager,
   requestClosePalette,
   requestCloseSettings,
+  revealNode,
+  runSearch,
   saveConnection,
   saveGroup,
   saveScheme,
@@ -82,6 +85,7 @@ import {
   testConfig,
   testConnection,
   toggleNode,
+  toggleFavorite,
 } from "./store";
 
 function mssqlConfig(overrides: Partial<MssqlConfig> = {}): MssqlConfig {
@@ -131,6 +135,7 @@ function resetStore(): void {
     engines: [],
     customs: [],
     groups: [],
+    favorites: {},
     settings: structuredClone(DEFAULT_SETTINGS),
     prefersDark: true,
     managerOpen: false,
@@ -201,12 +206,18 @@ function seedTree(
     connections: [summary(connId, "local")],
     selectedConnectionId: connId,
     sessionsOpen: { [connId]: true },
+    // Favorites are loaded once per connection at bootstrap; a seeded
+    // connection is fully bootstrapped, so the key exists (empty list).
+    favorites: { [connId]: [] },
     trees: {
       [connId]: {
         nodes: { "": roots },
         expanded: {},
         loading: {},
         errors: {},
+        search: null,
+        searchLoading: false,
+        searchError: null,
         ...treeExtra,
       },
     },
@@ -946,7 +957,7 @@ describe("M2 schema browser — node ids and helpers", () => {
   it("emptyTreeState returns a fresh, empty TreeState every call", () => {
     const a = emptyTreeState();
     const b = emptyTreeState();
-    expect(a).toEqual({ nodes: {}, expanded: {}, loading: {}, errors: {} });
+    expect(a).toEqual({ nodes: {}, expanded: {}, loading: {}, errors: {}, search: null, searchLoading: false, searchError: null });
     expect(a).not.toBe(b);
   });
 
@@ -1163,8 +1174,8 @@ describe("M2 reconnectIfLost (#169)", () => {
       selectedConnectionId: "c1",
       sessionsOpen: { c1: true, c2: true },
       trees: {
-        c1: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {} },
-        c2: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {} },
+        c1: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {}, search: null, searchLoading: false, searchError: null },
+        c2: { nodes: { "": roots }, expanded: {}, loading: {}, errors: {}, search: null, searchLoading: false, searchError: null },
       },
     });
     invokeMock.mockImplementation(async (cmd: string, args: { id?: string }) => {
@@ -1220,6 +1231,7 @@ describe("M2 selectConnection auto-bootstrap", () => {
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "connection_open") return undefined;
       if (cmd === "catalog_browse") return roots;
+      if (cmd === "favorites_list") return []; // bootstrap fires it once
       throw new Error(`unexpected command ${cmd}`);
     });
 
@@ -1529,8 +1541,8 @@ describe("M2 closeSession", () => {
       connections: [summary("c1", "a"), summary("c2", "b")],
       sessionsOpen: { c1: true, c2: true },
       trees: {
-        c1: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {} },
-        c2: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {} },
+        c1: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {}, search: null, searchLoading: false, searchError: null },
+        c2: { nodes: { "": [] }, expanded: {}, loading: {}, errors: {}, search: null, searchLoading: false, searchError: null },
       },
       nodeDdl: { "c1\u0000n1": "ddl one", "c2\u0000n2": "ddl two" },
     });
@@ -1892,5 +1904,229 @@ describe("R1.8 defaults setters", () => {
     expect(s.editor.autoListCompletion).toBe(false);
     expect(s.grid.defaultIdentityEditing).toBe(true);
     expect(s.results.defaultOutputMode).toBe("file");
+  });
+});
+
+describe("R3.3 search & favorites", () => {
+  beforeEach(resetStore);
+
+  const db = treeNode("db:db_test", "db", "db_test", true);
+  const schema = treeNode("schema:db_test:dbo", "schema", "dbo", true);
+  const table = treeNode("table:db_test:dbo:Users", "table", "Users", true, {
+    qualified_name: "dbo.Users",
+  });
+
+  function fav(id: string, nodeId: string, label = "Users", kind = "table"): FavoriteEntry {
+    return {
+      id,
+      connection_id: "c1",
+      node_id: nodeId,
+      label,
+      kind,
+      meta: null,
+      sort_order: 0,
+      created_at: 0,
+      updated_at: 0,
+    };
+  }
+
+  it("runSearch trims the pattern and stores the results", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockResolvedValue([table]);
+
+    await runSearch("c1", "  Users  ");
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_search", {
+      id: "c1",
+      pattern: "Users",
+      includeSystem: false,
+    });
+    const tree = store.getState().trees["c1"];
+    expect(tree?.search).toEqual({ query: "Users", results: [table] });
+    expect(tree?.searchLoading).toBe(false);
+    expect(tree?.searchError).toBeNull();
+  });
+
+  it("a blank pattern clears an active search without a round trip", async () => {
+    seedTree("c1", [db], {}, { search: { query: "old", results: [table] } });
+
+    await runSearch("c1", "   ");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    const tree = store.getState().trees["c1"];
+    expect(tree?.search).toBeNull();
+    expect(tree?.searchLoading).toBe(false);
+    expect(tree?.searchError).toBeNull();
+  });
+
+  it("a stale search result is discarded when a newer search starts", async () => {
+    seedTree("c1", [db]);
+    const first = deferred<TreeNode[]>();
+    invokeMock
+      .mockImplementationOnce(() => first.promise) // first search
+      .mockResolvedValue([table]); // second search
+
+    const p1 = runSearch("c1", "old");
+    const p2 = runSearch("c1", "new");
+    first.resolve([db]); // the stale result lands last
+    await Promise.all([p1, p2]);
+
+    const tree = store.getState().trees["c1"];
+    expect(tree?.search?.query).toBe("new");
+    expect(tree?.search?.results).toEqual([table]);
+    expect(tree?.searchLoading).toBe(false);
+  });
+
+  it("a search failure records the error text", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockRejectedValue(new Error("search boom"));
+
+    await runSearch("c1", "Users");
+
+    const tree = store.getState().trees["c1"];
+    expect(tree?.searchError).toBe("search boom");
+    expect(tree?.searchLoading).toBe(false);
+    expect(tree?.search).toEqual({ query: "Users", results: [] });
+  });
+
+  it("clearSearch drops the results but keeps cached children", () => {
+    seedTree("c1", [db], {}, {
+      search: { query: "Users", results: [table] },
+      expanded: { "db:db_test": true },
+    });
+
+    clearSearch("c1");
+
+    const tree = store.getState().trees["c1"];
+    expect(tree?.search).toBeNull();
+    expect(tree?.searchLoading).toBe(false);
+    expect(tree?.searchError).toBeNull();
+    expect(tree?.nodes[""]).toEqual([db]);
+    expect(tree?.expanded["db:db_test"]).toBe(true);
+  });
+
+  it("bootstrap loads favorites exactly once per connection", async () => {
+    store.set({ connections: [summary("c1", "a")], selectedConnectionId: "c1" });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "connection_open") return undefined;
+      if (cmd === "favorites_list") return [];
+      if (cmd === "catalog_browse") return [db];
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await bootstrapConnection("c1");
+    await settle(); // the fire-and-forget favorites load resolves
+    await bootstrapConnection("c1"); // re-bootstrap must not refetch
+    await settle();
+
+    const favCalls = invokeMock.mock.calls.filter((call) => call[0] === "favorites_list");
+    expect(favCalls).toHaveLength(1);
+    expect(store.getState().favorites["c1"]).toEqual([]);
+  });
+
+  it("toggleFavorite saves a new pin with its ancestor chain", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockResolvedValue(fav("f1", table.id));
+
+    await toggleFavorite("c1", table, [db, schema]);
+
+    expect(invokeMock).toHaveBeenCalledWith("favorites_save", {
+      request: {
+        id: null,
+        connection_id: "c1",
+        node_id: table.id,
+        label: "Users",
+        kind: "table",
+        meta: { ancestors: [db, schema] },
+      },
+    });
+    expect(store.getState().favorites["c1"]).toEqual([fav("f1", table.id)]);
+  });
+
+  it("toggleFavorite without ancestors stores null meta", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockResolvedValue(fav("f1", table.id));
+
+    await toggleFavorite("c1", table);
+
+    expect(invokeMock).toHaveBeenCalledWith("favorites_save", {
+      request: expect.objectContaining({ meta: null }),
+    });
+  });
+
+  it("toggleFavorite removes an existing pin", async () => {
+    seedTree("c1", [db], { favorites: { c1: [fav("f1", table.id)] } });
+
+    await toggleFavorite("c1", table);
+
+    expect(invokeMock).toHaveBeenCalledWith("favorites_delete", { id: "f1" });
+    expect(store.getState().favorites["c1"]).toEqual([]);
+  });
+
+  it("a saved pin replaces an existing entry for the same node (no duplicate)", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockImplementation(async () => {
+      // A concurrent toggle landed the same node while this save was in
+      // flight; the post-save upsert must replace it, not append a duplicate.
+      store.set({ favorites: { c1: [fav("f1", table.id)] } });
+      return fav("f2", table.id);
+    });
+
+    await toggleFavorite("c1", table, [db]);
+
+    const list = store.getState().favorites["c1"];
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe("f2");
+  });
+
+  it("revealNode loads uncached ancestors, expands them, and selects the node", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockImplementation(async (cmd: string, args: { parent: string }) => {
+      if (cmd === "catalog_browse" && args.parent === db.id) return [schema];
+      if (cmd === "catalog_browse" && args.parent === schema.id) return [table];
+      throw new Error(`unexpected command ${cmd}`);
+    });
+
+    await revealNode("c1", { ...table, meta: { ancestors: [db, schema] } });
+
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: db.id,
+      includeSystem: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("catalog_browse", {
+      id: "c1",
+      parent: schema.id,
+      includeSystem: false,
+    });
+    const tree = store.getState().trees["c1"];
+    expect(tree?.expanded[db.id]).toBe(true);
+    expect(tree?.expanded[schema.id]).toBe(true);
+    expect(store.getState().selectedNode?.id).toBe(table.id);
+  });
+
+  it("revealNode skips loading cached ancestors", async () => {
+    seedTree("c1", [db], {}, {
+      nodes: { "": [db], "db:db_test": [schema], "schema:db_test:dbo": [table] },
+    });
+    invokeMock.mockResolvedValue([]);
+
+    await revealNode("c1", { ...table, meta: { ancestors: [db, schema] } });
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    const tree = store.getState().trees["c1"];
+    expect(tree?.expanded[db.id]).toBe(true);
+    expect(tree?.expanded[schema.id]).toBe(true);
+    expect(store.getState().selectedNode?.id).toBe(table.id);
+  });
+
+  it("a node without ancestors is only selected", async () => {
+    seedTree("c1", [db]);
+    invokeMock.mockResolvedValue([]);
+
+    await revealNode("c1", table);
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(store.getState().selectedNode?.id).toBe(table.id);
   });
 });

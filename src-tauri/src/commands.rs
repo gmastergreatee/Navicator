@@ -42,9 +42,10 @@ use crate::slow_queries::{
 };
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
-    ConnectionSummary, EditorTab, GroupConnectOutcome, GroupCredentials, GroupSummary, HistoryEntry,
-    HistoryRecord, SaveConnectionRequest, SaveEditorTabRequest, SaveGroupRequest, SaveModeRequest,
-    SaveSnippetRequest, SettingEntry, Snippet, Storage, StorageError, UiMode,
+    ConnectionSummary, EditorTab, FavoriteEntry, GroupConnectOutcome, GroupCredentials, GroupSummary,
+    HistoryEntry, HistoryRecord, SaveConnectionRequest, SaveEditorTabRequest, SaveFavoriteRequest,
+    SaveGroupRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry, Snippet, Storage, StorageError,
+    UiMode,
 };
 
 fn err(e: StorageError) -> String {
@@ -197,6 +198,34 @@ pub async fn groups_connect(
         }
     }
     Ok(outcomes)
+}
+
+// ---------------------------------------------------------------------------
+// Favorites (R3.3 #23, SSMS "Favorite" pins)
+// ---------------------------------------------------------------------------
+
+/// One connection's pinned tree nodes, in manual order then name.
+#[tauri::command]
+pub fn favorites_list(
+    storage: State<'_, Storage>,
+    connection_id: String,
+) -> Result<Vec<FavoriteEntry>, String> {
+    storage.list_favorites(&connection_id).map_err(err)
+}
+
+/// Pin a node (or update an existing pin for the same connection+node).
+#[tauri::command]
+pub fn favorites_save(
+    storage: State<'_, Storage>,
+    request: SaveFavoriteRequest,
+) -> Result<FavoriteEntry, String> {
+    storage.save_favorite(&request).map_err(err)
+}
+
+/// Unpin a favorite. Idempotent for unknown ids.
+#[tauri::command]
+pub fn favorites_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
+    storage.delete_favorite(&id).map_err(err)
 }
 
 /// Result of the connection-manager "Test" button: connect, run
@@ -401,6 +430,26 @@ pub async fn catalog_browse(
         .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
     session
         .browse(NodeId::new(parent), &BrowseOptions { include_system })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// R3.3 #23 (SSMS "Find in Object Explorer" parity): search connection `id`'s
+/// catalog for nodes whose name contains `pattern` (substring,
+/// case-insensitive). `include_system` mirrors [`catalog_browse`]. Results
+/// carry the same deterministic node ids `catalog_browse` produces.
+#[tauri::command]
+pub async fn catalog_search(
+    pool: State<'_, SessionPool>,
+    id: String,
+    pattern: String,
+    include_system: bool,
+) -> Result<Vec<TreeNode>, String> {
+    let session = pool
+        .get(&id)
+        .ok_or_else(|| format!("no open session for '{id}' — open it first"))?;
+    session
+        .catalog_search(&pattern, &BrowseOptions { include_system })
         .await
         .map_err(|e| e.to_string())
 }
