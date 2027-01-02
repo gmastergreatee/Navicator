@@ -209,3 +209,124 @@ search-on-Enter narrow a busy session down.
 **Captured results** — each editor entry carries a size-capped snapshot of
 its first result set (first 10 rows / 64 KB); the disclosure above expands it
 inline so a past query can be inspected without re-running it.
+
+## Query optimization (R2.1–R2.6)
+
+<img src="screenshots/r2-1-plan.png" alt="Graphical execution plan viewer" width="720">
+
+**Plan viewer (R2.1)** — graphical and tree views of the execution plan from
+plan XML, with cost / row / offset metrics per operator and tooltips on hover.
+
+<img src="screenshots/r2-1-details.png" alt="Plan node details" width="720">
+
+**Node details** — selecting a plan node shows its properties in the details
+pane; the empty state explains what the viewer needs before a run.
+
+<img src="screenshots/r2-1-empty.png" alt="Plan viewer empty state" width="720">
+
+**Empty state** — the viewer before any run: run a query with a plan hotkey
+(Ctrl+M / Ctrl+L) and the plan appears here.
+
+<img src="screenshots/r2-2-live.png" alt="Live query statistics overlay" width="720">
+
+**Live query statistics (R2.2)** — during a run, actual rows-in-flight stream
+onto the plan operators (Live Query Statistics); the overlay clears on stop.
+
+<img src="screenshots/r2-2-plan.png" alt="Plan with live overlay" width="720">
+
+**Overlay on the plan** — the live numbers sit on the same plan tree/graph, so
+skews between estimated and actual rows are visible per operator.
+
+<img src="screenshots/r2-2-details.png" alt="Node details with live rows" width="720">
+
+**Details with live rows** — the node details pane carries the streamed
+row counts alongside the estimated metrics.
+
+<img src="screenshots/r2-2-cleared.png" alt="Live overlay cleared" width="720">
+
+**Cleared overlay** — stopping the run clears the streamed numbers; the plan
+keeps its estimated metrics.
+
+<img src="screenshots/r2-3-saved.png" alt="Saved plan baselines" width="720">
+
+**Plan baselines (R2.3)** — save the current plan as a named baseline and keep
+a list of them per query shape.
+
+<img src="screenshots/r2-3-diff.png" alt="Baseline comparison with regression flags" width="720">
+
+**Comparison & regression flags** — diffing two plans highlights added /
+removed operators and flags regressions (row/logical-read growth).
+
+<img src="screenshots/r2-4-top.png" alt="Query Store top resource queries" width="720">
+
+**Query Store top queries (R2.4)** — top resource-consuming queries with
+duration, executions and logical reads, straight from Query Store.
+
+<img src="screenshots/r2-4-regressions.png" alt="Query Store regressions" width="720">
+
+**Regressions** — queries whose duration degraded between captured plans,
+with the before/after numbers.
+
+<img src="screenshots/r2-4-plans.png" alt="Query Store per-query plans" width="720">
+
+**Per-query plans** — every captured plan of a query with its force option.
+
+<img src="screenshots/r2-4-enable.png" alt="Query Store enabled state" width="720">
+
+**Enable / disable** — turning Query Store on (or off) for the database from
+the panel, with the server state reflected.
+
+<img src="screenshots/r2-4-disable-confirm.png" alt="Disable Query Store confirm" width="720">
+
+**Disable confirm** — disabling asks for confirmation first (the data capture
+stops), mirroring SSMS's guard.
+
+<img src="screenshots/r2-5-list.png" alt="Index management list" width="720">
+
+**Index management (R2.5)** — per-table index list with usage stats from
+`sys.dm_db_index_usage_stats`; create, edit, drop and rebuild/reorganize.
+
+<img src="screenshots/r2-5-create.png" alt="Index create form" width="720">
+
+**Create index** — form for columns, unique/filtered flags and fillfactor;
+filtered indexes carry their WHERE clause.
+
+<img src="screenshots/r2-5-edit.png" alt="Index edit" width="720">
+
+**Edit** — change an index's definition in place (drop + recreate under the
+hood, surfaced as one action).
+
+<img src="screenshots/r2-5-rebuild.png" alt="Index rebuild/reorganize" width="720">
+
+**Rebuild / reorganize** — on-demand maintenance with fillfactor; usage stats
+reset visibly after the operation.
+
+<img src="screenshots/r2-5-drop.png" alt="Index drop confirm" width="720">
+
+**Drop** — two-step inline confirm; the row leaves the list on confirm.
+
+<img src="screenshots/r2-6-list.png" alt="Statistics management list" width="720">
+
+**Statistics management (R2.6)** — per-table statistics with DMV history
+(rows sampled, steps, modifications, last updated) and a table picker that
+narrows the list.
+
+<img src="screenshots/r2-6-create.png" alt="Statistics create form" width="720">
+
+**Create statistics** — standalone statistics on chosen columns, with optional
+filter (WHERE) and FULLSCAN / SAMPLE sampling.
+
+<img src="screenshots/r2-6-update.png" alt="Statistics update (fullscan)" width="720">
+
+**Update** — refresh a statistic with FULLSCAN; last-updated moves, the row
+persists.
+
+<img src="screenshots/r2-6-norecompute.png" alt="No-recompute toggle" width="720">
+
+**No-recompute toggle** — flip the `no_recompute` flag per statistic (the
+server stops auto-refreshing it); the flag column shows yes/no.
+
+<img src="screenshots/r2-6-drop.png" alt="Statistics drop confirm" width="720">
+
+**Drop** — two-step inline confirm removes the standalone statistic; the row
+disappears on confirm.
