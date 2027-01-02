@@ -968,21 +968,21 @@ impl MssqlSession {
             let schema_sql = MssqlSession::schemas_sql(db, opts.include_system);
             for set in self.query(&QueryRequest::sql(schema_sql)).await? {
                 for row in set.rows {
-                    if let Some(name) = row.first().and_then(|v| v.as_str()) {
-                        if name.to_lowercase().contains(&needle) {
-                            let id = encode_id(&[KIND_SCHEMA, db, name]);
-                            let mut node = TreeNode::new(
-                                NodeId::new(id),
-                                "schema",
-                                name.to_owned(),
-                                true,
-                            );
-                            node.meta.insert(
-                                "ancestors".into(),
-                                serde_json::json!([Self::search_ancestor_db(db)]),
-                            );
-                            out.push(node);
-                        }
+                    if let Some(name) = row.first().and_then(|v| v.as_str())
+                        && name.to_lowercase().contains(&needle)
+                    {
+                        let id = encode_id(&[KIND_SCHEMA, db, name]);
+                        let mut node = TreeNode::new(
+                            NodeId::new(id),
+                            "schema",
+                            name.to_owned(),
+                            true,
+                        );
+                        node.meta.insert(
+                            "ancestors".into(),
+                            serde_json::json!([Self::search_ancestor_db(db)]),
+                        );
+                        out.push(node);
                     }
                     if out.len() >= SEARCH_RESULT_CAP as usize {
                         break;
