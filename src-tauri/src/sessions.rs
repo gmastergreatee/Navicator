@@ -6,7 +6,7 @@
 //!
 //! SQL Server 2025 facts verified live against TestDb (issue #18):
 //! - `sys.dm_exec_sessions` carries login_name / host_name / program_name /
-//!   status / database_id (DB_NAME maps it) / is_user_connection.
+//!   status / database_id (DB_NAME maps it) / is_user_process.
 //! - `sys.dm_exec_requests` carries wait_type directly for running requests
 //!   (no dm_os_waiting_tasks join needed); blocking_session_id = 0 means the
 //!   session is not blocked, NULL when the session has no request row.
@@ -59,7 +59,7 @@ pub fn sessions_list_sql() -> String {
             r.cpu_time, r.logical_reads, r.reads, r.writes \
      FROM sys.dm_exec_sessions s \
      LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id \
-     WHERE s.is_user_connection = 1 \
+     WHERE s.is_user_process = 1 \
      ORDER BY s.session_id;"
         .to_owned()
 }
@@ -233,7 +233,7 @@ mod tests {
         assert!(sql.contains("sys.dm_exec_requests"), "{sql}");
         // LEFT JOIN keeps sleeping sessions (request metrics NULL).
         assert!(sql.contains("LEFT JOIN"), "{sql}");
-        assert!(sql.contains("s.is_user_connection = 1"), "{sql}");
+        assert!(sql.contains("s.is_user_process = 1"), "{sql}");
         assert!(sql.contains("ORDER BY s.session_id"), "{sql}");
     }
 
