@@ -9,9 +9,14 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const runsMock = vi.hoisted(() => ({
+  runScript: vi.fn(),
+  cancelRun: vi.fn(),
+}));
+
 vi.mock("./runs", () => ({
-  runScript: vi.fn(async () => undefined),
-  cancelRun: vi.fn(async () => undefined),
+  runScript: (...a: unknown[]) => runsMock.runScript(...a),
+  cancelRun: (...a: unknown[]) => runsMock.cancelRun(...a),
 }));
 
 vi.mock("./ResultsPane", () => ({
@@ -29,7 +34,13 @@ const CONNS = [
   { id: "b", name: "Beta", engine: "mssql", config: {} },
 ] as unknown as ConnectionSummary[];
 
-beforeEach(() => resetMulti());
+beforeEach(() => {
+  resetMulti();
+  runsMock.runScript.mockReset();
+  runsMock.cancelRun.mockReset();
+  runsMock.runScript.mockResolvedValue(undefined);
+  runsMock.cancelRun.mockResolvedValue(undefined);
+});
 afterEach(cleanup);
 
 describe("MultiServerResults", () => {
@@ -72,5 +83,29 @@ describe("MultiServerResults", () => {
     const { getByRole } = render(<MultiServerResults connections={CONNS} heightPx={null} />);
     fireEvent.click(getByRole("button", { name: "Close multi-server results" }));
     expect(multi.getState().active).toBeNull();
+  });
+
+  it("shows cancel-all while running and signals every server", () => {
+    // Hold the run in flight so `running` stays true.
+    let resolveRun!: () => void;
+    runsMock.runScript.mockReturnValue(new Promise<void>((r) => (resolveRun = r)));
+    void runMultiServer(["a", "b"], "SELECT 1");
+    const { getByRole, getByLabelText } = render(
+      <MultiServerResults connections={CONNS} heightPx={null} />,
+    );
+    expect(multi.getState().active?.running).toBe(true);
+    fireEvent.click(getByRole("button", { name: "Cancel all servers" }));
+    expect(runsMock.cancelRun).toHaveBeenCalledTimes(2);
+    expect(runsMock.cancelRun).toHaveBeenCalledWith("a");
+    expect(runsMock.cancelRun).toHaveBeenCalledWith("b");
+    // Sanity: the stop icon button is present alongside the close button.
+    expect(getByLabelText("Cancel all servers")).toBeDefined();
+    resolveRun();
+  });
+
+  it("hides cancel-all once the run settles", async () => {
+    await runMultiServer(["a"], "SELECT 1");
+    const { queryByRole } = render(<MultiServerResults connections={CONNS} heightPx={null} />);
+    expect(queryByRole("button", { name: "Cancel all servers" })).toBeNull();
   });
 });

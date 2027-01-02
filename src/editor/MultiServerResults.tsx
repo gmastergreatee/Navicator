@@ -9,7 +9,7 @@ import type { ConnectionSummary } from "../api";
 import { en as t } from "../i18n/en";
 import { Icon } from "../components/icons";
 import ResultsPane from "./ResultsPane";
-import { closeMultiServer, selectMultiServer, useMultiServer } from "./multi";
+import { cancelMultiServer, closeMultiServer, selectMultiServer, useMultiServer } from "./multi";
 
 export interface MultiServerResultsProps {
   /** The app's connection list; ids not present are skipped. */
@@ -43,6 +43,17 @@ export default function MultiServerResults({ connections, heightPx }: MultiServe
             {c.name}
           </button>
         ))}
+        {active.running && (
+          <button
+            type="button"
+            className="nv-icon-btn nv-multi-cancel"
+            title={t.editor.multiServerCancelAll}
+            aria-label={t.editor.multiServerCancelAll}
+            onClick={() => cancelMultiServer()}
+          >
+            <Icon name="square" />
+          </button>
+        )}
         <button
           type="button"
           className="nv-icon-btn nv-multi-close"

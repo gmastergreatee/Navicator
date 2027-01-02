@@ -2537,8 +2537,12 @@ html[data-motion="off"] *::after {
   border-color: var(--nv-border-strong);
 }
 
-.nv-multi-close {
+.nv-multi-cancel {
   margin-left: auto;
+}
+
+.nv-multi-close {
+  margin-left: 4px;
 }
 
 /* Welcome dialog (startup-only overlay): a narrower centered modal. The

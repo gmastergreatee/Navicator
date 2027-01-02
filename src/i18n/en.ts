@@ -526,6 +526,7 @@ export const en = {
       "Run the current script on the selected servers. Each server gets its own results tab.",
     multiServerRun: "Run on selected servers",
     multiServerCancel: "Cancel",
+    multiServerCancelAll: "Cancel all servers",
     multiServerClose: "Close multi-server results",
     running: "Running…",
     runningBatch: "Running batch {a} of {b}",
