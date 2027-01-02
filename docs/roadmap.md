@@ -125,9 +125,15 @@ Issue tracking: one issue per R-item; milestone parent issues labelled
 |---|---|---|
 | 01 | R1.1–R1.4, R2.1 | ✅ done 2026-12-31 (4932ecd, 68c8324) |
 | 02 | R1.5 (#6), R1.6 (#7), R1.7 (#8), R1.8 (#9), R2.2 (#12) | ✅ done 2027-01-01 (e44a8ee … d7356c1) |
-| 03 | R2.3 (#13), R2.4 (#14), R2.5 (#15), R2.6 (#16) | 🔜 next |
-| 04 | R2.7 (#17), R2.8 (#18), R2.9 (#19), R2.10 (#20) | planned |
+| 03 | R2.3 (#13), R2.4 (#14), R2.5 (#15), R2.6 (#16), R2.7 (#17) | ✅ done 2027-01-02 (67dceb9 … 1f878d2) |
+| 04 | R2.8 (#18), R2.9 (#19), R2.10 (#20) | 🔜 next |
 | 05 | R3.1 (#21), R3.2 (#22), R3.3 (#23), R3.4 (#24) | planned |
 
 Batch 02 closed 2027-01-01: R2.2 live execution stats overlay in the plan
 viewer (fb07b98 + CI fix d7356c1, issue #12 closed with evidence).
+
+Batch 03 closed 2027-01-02: R2.3 plan baselines (#13, 67dceb9), R2.4 Query
+Store (#14, 963744d + 53c6815), R2.5 index management (#15, 32bb840 + c511974),
+R2.6 statistics management (#16, 8ec0b9a + 4fcfde2), R2.7 tuning advisor
+(#17, 61f9197 + d9256cc gallery + 1f878d2 clippy). All issues closed with
+pushed hashes; milestone GUI probes 26/26 (R2.6) and 17/17 (R2.7) ALL PASS.
