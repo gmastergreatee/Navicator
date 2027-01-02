@@ -284,7 +284,7 @@ export const en = {
   // R2.1: execution-plan viewer panel (estimated plans, vertical tree).
   plan: {
     title: "Execution Plan",
-    empty: "No plan yet — write a query, then press Show execution plan.",
+    empty: "No cached plan — run the query, then press Show execution plan.",
     noConnection: "Select a connection to see its plan.",
     loading: "Compiling plan…",
     estimatedNote: "Estimated plan (SET SHOWPLAN_XML) — nothing has run yet.",
