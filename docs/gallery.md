@@ -348,3 +348,34 @@ become `INCLUDE`.
 
 **Apply** — creating the suggested index consumes the DMV suggestion; the row
 leaves the list and the panel reloads the remaining suggestions.
+
+## Post-R2.7 milestone audit
+
+<img src="screenshots/audit-plan.png" alt="Plan viewer opened from the command palette" width="720">
+
+**Plan viewer via palette** — the audit's first find (#64): the palette had no
+execution-plan entry; after the fix, Ctrl+K → "execution plan" opens the viewer
+with the pre-combined tab strip and a sane tree/editor split.
+
+<img src="screenshots/audit-qs.png" alt="Query Store panel before the serialization fix" width="720">
+
+**Query Store before #62** — four concurrent catalog queries exhausted the
+Express named-pipe pool: raw driver error 233 ("All pipe instances are busy")
+and the banner stuck on "status unknown". Fixed by serializing `loadAll`.
+
+<img src="screenshots/audit-indexes.png" alt="Index management panel with 189 rows" width="720">
+
+**Index management** — 189 index rows render fully; columns align with their
+headers, usage stats populated.
+
+<img src="screenshots/audit-stats.png" alt="Statistics panel with 583 rows" width="720">
+
+**Statistics management** — 583 statistics rows scroll naturally at natural row
+height (the #63 fix keeps this behaviour for long lists too).
+
+<img src="screenshots/audit-tuning.png" alt="Tuning advisor before the row-stretch and label fixes" width="720">
+
+**Tuning advisor before #63/#66** — three suggestions stretched into tall empty
+bands (`flex:1` table inside the scrollable panel) and the "Statement" column
+showed the qualified object name `[TestDb].[dbo].[Attendance]`. Both fixed:
+rows keep natural height, the column is labelled "Object".
