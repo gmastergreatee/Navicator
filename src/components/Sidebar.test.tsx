@@ -12,7 +12,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Sidebar from "./Sidebar";
 import { applyTheme, store, type AppState } from "../state/store";
-import type { ConnectionSummary } from "../api";
+import type { ConnectionSummary, GroupSummary } from "../api";
 import { en as t } from "../i18n/en";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -32,6 +32,7 @@ function conn(id: string, name: string): ConnectionSummary {
     color: null,
     note: null,
     has_password: false,
+    group_id: null,
     created_at: 1,
     updated_at: 1,
     config: {} as ConnectionSummary["config"],
@@ -383,5 +384,167 @@ describe("sidebar arrow-key focus navigation (audit #140)", () => {
     fireEvent.keyDown(mainBtn("a"), { key: "ArrowDown" });
     expect(reorderCalls()).toHaveLength(0);
     expect(order()).toEqual(["a", "b", "c"]);
+  });
+});
+
+// R3.1 (#21): server-group sections — headers with member counts, Ungrouped
+// leftovers, drag/drop assignment, collapse, batch connect, context menu.
+describe("sidebar server groups (R3.1 #21)", () => {
+  function group(id: string, name: string): GroupSummary {
+    return { id, name, sort_order: 0, member_count: 0, has_credentials: false, created_at: 0, updated_at: 0 };
+  }
+
+  function grouped(id: string, name: string, groupId: string | null): ConnectionSummary {
+    return { ...conn(id, name), group_id: groupId };
+  }
+
+  function setup(groups: GroupSummary[], conns: ConnectionSummary[]): void {
+    act(() => {
+      store.set({ groups, connections: conns, selectedConnectionId: null });
+    });
+  }
+
+  const section = (id: string): HTMLElement =>
+    document.querySelector(`[data-group-id="${id}"]`) as HTMLElement;
+
+  const head = (id: string): HTMLElement =>
+    section(id).querySelector(".nv-group-head") as HTMLElement;
+
+  const rowsIn = (id: string): string[] =>
+    [...section(id).querySelectorAll("[data-conn-id]")].map((el) => (el as HTMLElement).dataset.connId!);
+
+  /** Routes the store actions a group interaction triggers (assign + reload). */
+  function routeGroupActions(reloaded: ConnectionSummary[]): void {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "groups_assign") return undefined;
+      if (cmd === "connections_list") return reloaded;
+      if (cmd === "groups_list") return store.getState().groups;
+      if (cmd === "connections_reorder") return store.getState().connections;
+      if (cmd === "catalog_browse") return [];
+      return undefined;
+    });
+  }
+
+  it("renders group sections with member counts and an Ungrouped leftover", () => {
+    setup(
+      [group("g1", "Prod")],
+      [grouped("a", "Alpha", "g1"), grouped("b", "Beta", null), grouped("c", "Charlie", "g1")],
+    );
+    expect(rowsIn("g1")).toEqual(["a", "c"]);
+    expect(section("g1").querySelector(".nv-group-count")?.textContent).toBe("2");
+    expect(rowsIn("")).toEqual(["b"]);
+    expect(section("").textContent).toContain(t.connections.ungrouped);
+  });
+
+  it("a stale group_id falls back to the Ungrouped section", () => {
+    setup([group("g1", "Prod")], [grouped("a", "Alpha", "ghost")]);
+    expect(rowsIn("g1")).toEqual([]);
+    expect(rowsIn("")).toEqual(["a"]);
+  });
+
+  it("with no groups the list renders flat (no section headers)", () => {
+    setup([], [conn("a", "Alpha"), conn("b", "Beta")]);
+    expect(document.querySelectorAll(".nv-group-section")).toHaveLength(0);
+    expect(document.querySelectorAll("[data-conn-id]")).toHaveLength(2);
+  });
+
+  it("dragging a row onto a group header assigns it to that group", async () => {
+    setup([group("g1", "Prod")], [grouped("a", "Alpha", null), grouped("b", "Beta", "g1")]);
+    routeGroupActions([grouped("a", "Alpha", "g1"), grouped("b", "Beta", "g1")]);
+
+    fireEvent.dragStart(rowEl("a"), { dataTransfer: dataTransfer() });
+    fireEvent.dragOver(head("g1"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(head("g1"), { dataTransfer: dataTransfer() });
+
+    await waitFor(() =>
+      expect(store.getState().connections.find((c) => c.id === "a")?.group_id).toBe("g1"),
+    );
+    const assign = invokeMock.mock.calls.filter((c) => c[0] === "groups_assign");
+    expect(assign).toHaveLength(1);
+    expect(assign[0][1]).toEqual({ connectionId: "a", groupId: "g1" });
+  });
+
+  it("dropping onto a row inside another group moves the dragged connection there", async () => {
+    setup([group("g1", "Prod")], [grouped("a", "Alpha", null), grouped("b", "Beta", "g1")]);
+    routeGroupActions([grouped("a", "Alpha", "g1"), grouped("b", "Beta", "g1")]);
+
+    fireEvent.dragStart(rowEl("a"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(rowEl("b"), { dataTransfer: dataTransfer() });
+
+    await waitFor(() =>
+      expect(store.getState().connections.find((c) => c.id === "a")?.group_id).toBe("g1"),
+    );
+  });
+
+  it("the group toggle collapses its members and flips aria-expanded", () => {
+    setup([group("g1", "Prod")], [grouped("a", "Alpha", "g1"), grouped("b", "Beta", null)]);
+    const toggle = head("g1").querySelector<HTMLButtonElement>(".nv-icon-btn")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(rowsIn("g1")).toEqual(["a"]);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(section("g1").querySelector(".nv-conn-list-group")).toBeNull();
+    expect(document.querySelectorAll("[data-conn-id]")).toHaveLength(1); // only b remains
+  });
+
+  it("batch connect folds member outcomes into the row feedback", async () => {
+    setup([group("g1", "Prod")], [grouped("a", "Alpha", "g1"), grouped("b", "Beta", "g1")]);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "groups_connect") {
+        return [
+          { connection_id: "a", name: "Alpha", ok: true, server_version: "16.0", latency_ms: 3, error: null },
+          { connection_id: "b", name: "Beta", ok: false, server_version: null, latency_ms: null, error: "login failed" },
+        ];
+      }
+      return undefined;
+    });
+
+    fireEvent.click(head("g1").querySelector<HTMLButtonElement>(".nv-group-batch")!);
+
+    await waitFor(() =>
+      expect(store.getState().testResults["a"]).toEqual({ server_version: "16.0", latency_ms: 3 }),
+    );
+    expect(store.getState().testResults["b"]).toBe("login failed");
+    expect(rowEl("a").querySelector(".nv-conn-result.ok")).not.toBeNull();
+    expect(rowEl("b").querySelector(".nv-conn-result.err")).not.toBeNull();
+  });
+
+  it("the context menu offers move-to-group items and assigns on click", async () => {
+    setup([group("g1", "Prod"), group("g2", "Dev")], [grouped("a", "Alpha", "g1"), grouped("b", "Beta", null)]);
+    routeGroupActions([grouped("a", "Alpha", "g1"), grouped("b", "Beta", "g2")]);
+
+    fireEvent.contextMenu(rowEl("b"));
+    // b is ungrouped: both groups are offered, and there is no "No group" item.
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".nv-ctx-item")];
+    expect(items.some((btn) => btn.textContent === t.connections.moveToGroup("Prod"))).toBe(true);
+    expect(items.some((btn) => btn.textContent === t.connections.moveToGroup("Dev"))).toBe(true);
+    expect(items.some((btn) => btn.textContent === t.connections.noGroupItem)).toBe(false);
+
+    const devItem = items.find((btn) => btn.textContent === t.connections.moveToGroup("Dev"))!;
+    fireEvent.click(devItem);
+    await waitFor(() =>
+      expect(store.getState().connections.find((c) => c.id === "b")?.group_id).toBe("g2"),
+    );
+    const assign = invokeMock.mock.calls.filter((c) => c[0] === "groups_assign");
+    expect(assign[0][1]).toEqual({ connectionId: "b", groupId: "g2" });
+  });
+
+  it("a grouped connection's menu skips its current group and offers 'No group'", async () => {
+    setup([group("g1", "Prod"), group("g2", "Dev")], [grouped("a", "Alpha", "g1"), grouped("b", "Beta", null)]);
+    routeGroupActions([grouped("a", "Alpha", null), grouped("b", "Beta", null)]);
+
+    fireEvent.contextMenu(rowEl("a"));
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".nv-ctx-item")].map((b) => b.textContent);
+    expect(items).toContain(t.connections.moveToGroup("Dev"));
+    expect(items).not.toContain(t.connections.moveToGroup("Prod"));
+    expect(items).toContain(t.connections.noGroupItem);
+
+    const leave = [...document.querySelectorAll<HTMLButtonElement>(".nv-ctx-item")].find(
+      (btn) => btn.textContent === t.connections.noGroupItem,
+    )!;
+    fireEvent.click(leave);
+    await waitFor(() =>
+      expect(store.getState().connections.find((c) => c.id === "a")?.group_id).toBeNull(),
+    );
   });
 });

@@ -74,6 +74,8 @@ const ENGINE_PRESETS: Record<string, Partial<FormState>> = {
 interface FormState {
   engine: string;
   name: string;
+  /** Group id; "" means ungrouped (R3.1 server groups). */
+  group: string;
   host: string;
   port: string;
   instance: string;
@@ -96,6 +98,7 @@ function configToForm(config: MssqlConfig): FormState {
   return {
     engine: config.engine,
     name: "",
+    group: "",
     host: config.host,
     port: config.port === null ? "" : String(config.port),
     instance: config.instance ?? "",
@@ -182,7 +185,13 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
   const initial = useMemo<FormState>(() => {
     const base = configToForm(editing ? (editing.config as MssqlConfig) : DEFAULT_CONFIG);
     return editing
-      ? { ...base, name: editing.name, color: editing.color ?? "", note: editing.note ?? "" }
+      ? {
+          ...base,
+          name: editing.name,
+          color: editing.color ?? "",
+          note: editing.note ?? "",
+          group: editing.group_id ?? "",
+        }
       : base;
     // Audit #154: state.editingId is listed on purpose even though the body
     // only reads `editing` (derived from it). Re-targeting to an id ABSENT
@@ -232,6 +241,9 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
       password: form.password === "" ? null : form.password,
       color: form.color || null,
       note: form.note || null,
+      // R3.1: only offer groups that still exist; a stale selection saves as
+      // ungrouped rather than tripping the backend's group validation.
+      group_id: state.groups.some((g) => g.id === form.group) ? form.group : null,
     };
   }
 
@@ -325,6 +337,24 @@ export default function ConnectionManager({ onClose }: { onClose: () => void }) 
                     </option>
                   ))
                 : <option value="mssql">{t.form.engineFallback}</option>}
+            </select>
+          </label>
+
+          {/* R3.1 (#21): server group assignment. Options come from the store's
+              group list; "" = ungrouped. A stale group_id (group deleted while
+              the manager was open) displays as ungrouped. */}
+          <label className="nv-field">
+            <span>{t.connections.group}</span>
+            <select
+              value={state.groups.some((g) => g.id === form.group) ? form.group : ""}
+              onChange={(e) => set("group", e.currentTarget.value)}
+            >
+              <option value="">{t.connections.groupNone}</option>
+              {state.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
             </select>
           </label>
 

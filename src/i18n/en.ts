@@ -42,6 +42,16 @@ export const en = {
     hasPassword: "Password stored",
     noPassword: "No password",
     countHint: "saved connection — pick one from the Connections panel or press {shortcut}.",
+    // R3.1 (#21): registered server groups.
+    group: "Group",
+    groupNone: "(No group)",
+    ungrouped: "Ungrouped",
+    newGroup: "New group…",
+    newGroupNamePlaceholder: "Group name",
+    addGroup: "Add group",
+    batchConnect: "Connect all in group",
+    moveToGroup: (name: string) => `Move to group “${name}”`,
+    noGroupItem: "No group",
   },
   form: {
     name: "Name",

@@ -97,6 +97,8 @@ beforeEach(() => {
         return [];
       case "modes_list":
         return [];
+      case "groups_list":
+        return [];
       case "settings_get":
         // Opt the welcome dialog out: it is the startup-only overlay, and
         // its modal guard would swallow every Ctrl+W/S chord in the tests
@@ -136,6 +138,7 @@ function conn(id: string) {
     color: null,
     note: null,
     has_password: true,
+    group_id: null,
     created_at: 0,
     updated_at: 0,
     config: {} as ConnectionSummary["config"],

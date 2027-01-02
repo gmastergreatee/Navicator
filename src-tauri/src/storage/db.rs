@@ -32,7 +32,7 @@ use crate::storage::{
 /// 0 = automatic (name order); a drag writes 1..N over every row. Migrations
 /// are guarded by a column-exists check so hybrid databases (SCHEMA_SQL ran
 /// before the ALTER) do not hit "duplicate column".
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// True when `table` has a column named `column` (migration guard).
 fn table_has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -59,7 +59,16 @@ CREATE TABLE IF NOT EXISTS connections (
     config_json TEXT NOT NULL,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,
-    sort_order  INTEGER NOT NULL DEFAULT 0
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    group_id    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS server_groups (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS history (
@@ -144,13 +153,17 @@ pub struct ConnectionSummary {
     pub has_password: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Registered-server group membership (R3.1 #21); None = ungrouped.
+    pub group_id: Option<String>,
     /// Full config; the password field is filled from the secret store.
     pub config: ConnectionConfig,
 }
 
 /// Create-or-update request. `password`: `Some` writes a new secret, `None`
 /// keeps the existing one (SQL auth only). Switching a connection to Windows
-/// auth drops any stored secret.
+/// auth drops any stored secret. `group_id` (R3.1 #21): the registered-server
+/// group the connection belongs to; `None` = ungrouped. Saving always writes
+/// the field (an explicit `None` moves the connection out of its group).
 #[derive(Debug, Clone, Deserialize)]
 pub struct SaveConnectionRequest {
     /// None = create (a uuid v4 is generated); Some = update that id.
@@ -160,6 +173,55 @@ pub struct SaveConnectionRequest {
     pub password: Option<String>,
     pub color: Option<String>,
     pub note: Option<String>,
+    /// Registered-server group membership (R3.1 #21). Missing on the wire
+    /// (older clients) deserializes as ungrouped.
+    #[serde(default)]
+    pub group_id: Option<String>,
+}
+
+/// A registered-server group (SSMS "Registered Servers", R3.1 #21). Groups
+/// organize connections and can carry a shared credential set applied when
+/// batch-connecting the group.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupSummary {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    /// Members of the group (connections whose `group_id` points here).
+    pub member_count: i64,
+    /// Whether a shared credential set is stored for the group.
+    pub has_credentials: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Create-or-update request for a group. `id`: None = create.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveGroupRequest {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+/// A group's shared credential set (SSMS applies group credentials to the
+/// servers inside the group on batch connect). Stored as one secret.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupCredentials {
+    pub user: String,
+    pub password: String,
+}
+
+/// One member's outcome inside a batch connect (R3.1 #21). `ok` distinguishes
+/// a failed member from a successful one without string-sniffing.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupConnectOutcome {
+    pub connection_id: String,
+    pub name: String,
+    pub ok: bool,
+    /// Present when `ok`: server version line + latency.
+    pub server_version: Option<String>,
+    pub latency_ms: Option<u128>,
+    /// Present when `!ok`: the failure text.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -402,6 +464,12 @@ impl Storage {
                 [],
             )?;
         }
+        // R3.1 (#21): registered-server groups. The server_groups table itself
+        // is created by SCHEMA_SQL (IF NOT EXISTS) on every open; only the
+        // connections.group_id column needs an ALTER for pre-existing stores.
+        if version > 0 && version < SCHEMA_VERSION && !table_has_column(&conn, "connections", "group_id")? {
+            conn.execute("ALTER TABLE connections ADD COLUMN group_id TEXT", [])?;
+        }
         // Record the schema version (future migrations read this).
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self {
@@ -431,6 +499,29 @@ impl Storage {
             ));
         }
         req.config.validate().map_err(StorageError::Config)?;
+
+        // R3.1 (#21): a group_id must reference an existing group. Whitespace
+        // and empty strings normalize to ungrouped.
+        let group_id = req
+            .group_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(gid) = group_id.as_deref() {
+            let exists = {
+                let conn = self.lock();
+                conn.query_row(
+                    "SELECT 1 FROM server_groups WHERE id = ?1",
+                    params![gid],
+                    |_| Ok(()),
+                )
+                .is_ok()
+            };
+            if !exists {
+                return Err(StorageError::Invalid(format!("unknown group '{gid}'")));
+            }
+        }
 
         let id = req
             .id
@@ -462,8 +553,8 @@ impl Storage {
             conn.execute(
                 r#"INSERT INTO connections
                        (id, name, engine, host, port, database, "user", auth_mode,
-                        tls, color, note, config_json, created_at, updated_at)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                        tls, color, note, config_json, created_at, updated_at, group_id)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                    ON CONFLICT(id) DO UPDATE SET
                        name        = excluded.name,
                        engine      = excluded.engine,
@@ -476,7 +567,8 @@ impl Storage {
                        color       = excluded.color,
                        note        = excluded.note,
                        config_json = excluded.config_json,
-                       updated_at  = excluded.updated_at"#,
+                       updated_at  = excluded.updated_at,
+                       group_id    = excluded.group_id"#,
                 params![
                     id,
                     name,
@@ -492,6 +584,7 @@ impl Storage {
                     config_json_for_storage(&req.config),
                     now,
                     now,
+                    group_id.as_deref(),
                 ],
             )?;
         }
@@ -572,12 +665,234 @@ impl Storage {
         self.list_connections()
     }
 
+    // -- registered server groups (R3.1 #21) ----------------------------------
+
+    /// Secret key for a group's shared credential set (namespaced so it can
+    /// never collide with a connection id).
+    fn group_secret_key(group_id: &str) -> String {
+        format!("navicator:group:{group_id}")
+    }
+
+    fn group_summary(&self, id: &str) -> Option<GroupSummary> {
+        let conn = self.lock();
+        let row = conn
+            .query_row(
+                "SELECT id, name, sort_order, created_at, updated_at FROM server_groups WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .ok()?;
+        let (gid, name, sort_order, created_at, updated_at) = row;
+        let member_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM connections WHERE group_id = ?1",
+                params![&gid],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let has_credentials = self
+            .secrets
+            .get(&Self::group_secret_key(&gid))
+            .ok()
+            .flatten()
+            .is_some();
+        Some(GroupSummary {
+            id: gid,
+            name,
+            sort_order,
+            member_count,
+            has_credentials,
+            created_at,
+            updated_at,
+        })
+    }
+
+    /// All groups, in manual order then name.
+    pub fn list_groups(&self) -> Result<Vec<GroupSummary>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM server_groups ORDER BY sort_order, name COLLATE NOCASE, id",
+        )?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        drop(conn);
+        ids.iter()
+            .map(|id| {
+                self.group_summary(id)
+                    .ok_or_else(|| StorageError::Sqlite(rusqlite::Error::QueryReturnedNoRows))
+            })
+            .collect()
+    }
+
+    /// Create or rename a group. New groups append after the current max
+    /// `sort_order`; renames keep position.
+    pub fn save_group(&self, req: &SaveGroupRequest) -> Result<GroupSummary, StorageError> {
+        let name = req.name.trim();
+        if name.is_empty() {
+            return Err(StorageError::Invalid("group name must not be empty".into()));
+        }
+        let id = req
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let now = now_secs();
+        {
+            let conn = self.lock();
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT sort_order FROM server_groups WHERE id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .ok();
+            let sort_order = existing.unwrap_or_else(|| {
+                conn.query_row(
+                    "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM server_groups",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1)
+            });
+            conn.execute(
+                r#"INSERT INTO server_groups (id, name, sort_order, created_at, updated_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5)
+                   ON CONFLICT(id) DO UPDATE SET
+                       name       = excluded.name,
+                       updated_at = excluded.updated_at"#,
+                params![id, name, sort_order, now, now],
+            )?;
+        }
+        self.group_summary(&id)
+            .ok_or_else(|| StorageError::Invalid(format!("group {id} vanished after save")))
+    }
+
+    /// Delete a group; its members become ungrouped (never deleted) and the
+    /// group credential secret is dropped. Idempotent for unknown ids.
+    pub fn delete_group(&self, id: &str) -> Result<(), StorageError> {
+        {
+            let conn = self.lock();
+            conn.execute(
+                "UPDATE connections SET group_id = NULL WHERE group_id = ?1",
+                params![id],
+            )?;
+            conn.execute("DELETE FROM server_groups WHERE id = ?1", params![id])?;
+        }
+        self.secrets.delete(&Self::group_secret_key(id))
+    }
+
+    /// Move a connection into (Some) or out of (None) a group. Both ids must
+    /// exist; an unknown connection or group is an error.
+    pub fn assign_connection(
+        &self,
+        connection_id: &str,
+        group_id: Option<&str>,
+    ) -> Result<(), StorageError> {
+        if let Some(gid) = group_id {
+            let conn = self.lock();
+            let ok = conn
+                .query_row(
+                    "SELECT 1 FROM server_groups WHERE id = ?1",
+                    params![gid],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if !ok {
+                return Err(StorageError::Invalid(format!("unknown group '{gid}'")));
+            }
+        }
+        let conn = self.lock();
+        let changed = conn.execute(
+            "UPDATE connections SET group_id = ?1 WHERE id = ?2",
+            params![group_id, connection_id],
+        )?;
+        if changed == 0 {
+            return Err(StorageError::Invalid(format!(
+                "unknown connection '{connection_id}'"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Members of a group, in the same order as `list_connections`.
+    pub fn connections_in_group(&self, group_id: &str) -> Result<Vec<ConnectionSummary>, StorageError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM connections WHERE group_id = ?1 ORDER BY sort_order, name COLLATE NOCASE, id",
+        )?;
+        let ids: Vec<String> = stmt
+            .query_map(params![group_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        drop(conn);
+        ids.iter()
+            .map(|id| {
+                self.connection_summary(id)
+                    .ok_or_else(|| StorageError::Sqlite(rusqlite::Error::QueryReturnedNoRows))
+            })
+            .collect()
+    }
+
+    /// The group's shared credentials, if stored.
+    pub fn group_credentials(&self, group_id: &str) -> Result<Option<GroupCredentials>, StorageError> {
+        match self.secrets.get(&Self::group_secret_key(group_id))? {
+            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Store (overwrite) the group's shared credential set. The group must
+    /// exist.
+    pub fn group_credentials_set(
+        &self,
+        group_id: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<(), StorageError> {
+        {
+            let conn = self.lock();
+            let ok = conn
+                .query_row(
+                    "SELECT 1 FROM server_groups WHERE id = ?1",
+                    params![group_id],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if !ok {
+                return Err(StorageError::Invalid(format!("unknown group '{group_id}'")));
+            }
+        }
+        let creds = GroupCredentials {
+            user: user.to_owned(),
+            password: password.to_owned(),
+        };
+        let json = serde_json::to_string(&creds)?;
+        self.secrets.set(&Self::group_secret_key(group_id), &json)
+    }
+
+    /// Drop the group's shared credentials (idempotent).
+    pub fn group_credentials_delete(&self, group_id: &str) -> Result<(), StorageError> {
+        self.secrets.delete(&Self::group_secret_key(group_id))
+    }
+
     fn connection_summary(&self, id: &str) -> Option<ConnectionSummary> {
         let conn = self.lock();
         let mut stmt = conn
             .prepare(
                 r#"SELECT id, name, engine, host, port, database, "user", auth_mode,
-                          tls, color, note, config_json, created_at, updated_at
+                          tls, color, note, config_json, created_at, updated_at, group_id
                    FROM connections WHERE id = ?1"#,
             )
             .ok()?;
@@ -598,6 +913,7 @@ impl Storage {
         let config_json: String = row.get(11).ok()?;
         let created_at: i64 = row.get(12).ok()?;
         let updated_at: i64 = row.get(13).ok()?;
+        let group_id: Option<String> = row.get(14).ok()?;
 
         let mut config: ConnectionConfig = serde_json::from_str(&config_json).ok()?;
 
@@ -634,6 +950,7 @@ impl Storage {
             has_password,
             created_at,
             updated_at,
+            group_id,
             config,
         })
     }
@@ -1161,6 +1478,7 @@ mod tests {
             password: password.map(str::to_owned),
             color: Some("#ff0000".into()),
             note: Some("test note".into()),
+            group_id: None,
         }
     }
 
@@ -1416,6 +1734,189 @@ mod tests {
             .expect("duplicates");
         let dup_ids: Vec<&str> = dup.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(dup_ids, vec![ids[0].as_str(), ids[1].as_str(), ids[2].as_str()]);
+    }
+
+    #[test]
+    fn group_crud_roundtrip_and_member_counts() {
+        let (storage, _dir) = store("groups");
+        // Empty list.
+        assert!(storage.list_groups().expect("list").is_empty());
+
+        let prod = storage
+            .save_group(&SaveGroupRequest {
+                id: None,
+                name: "  Production  ".into(),
+            })
+            .expect("create");
+        assert_eq!(prod.name, "Production", "name is trimmed");
+        assert_eq!(prod.member_count, 0);
+        assert!(!prod.has_credentials);
+
+        let dev = storage
+            .save_group(&SaveGroupRequest {
+                id: None,
+                name: "Dev".into(),
+            })
+            .expect("create");
+        let groups = storage.list_groups().expect("list");
+        assert_eq!(
+            groups.iter().map(|g| g.id.clone()).collect::<Vec<_>>(),
+            vec![prod.id.clone(), dev.id.clone()],
+            "creation order is preserved via sort_order",
+        );
+
+        // Rename keeps position and id.
+        let renamed = storage
+            .save_group(&SaveGroupRequest {
+                id: Some(prod.id.clone()),
+                name: "Prod (live)".into(),
+            })
+            .expect("rename");
+        assert_eq!(renamed.id, prod.id);
+        assert_eq!(renamed.name, "Prod (live)");
+        assert_eq!(
+            storage.list_groups().expect("list")[0].id,
+            prod.id,
+            "rename does not move the group",
+        );
+
+        // Empty name is rejected.
+        assert!(storage
+            .save_group(&SaveGroupRequest {
+                id: None,
+                name: "   ".into(),
+            })
+            .is_err());
+
+        // Members show up in member_count.
+        let mut req = save_req(None, "a", &mssql_sql_cfg(), None);
+        req.group_id = Some(prod.id.clone());
+        storage.save_connection(&req).expect("save a");
+        let mut req2 = save_req(None, "b", &mssql_sql_cfg(), None);
+        req2.group_id = Some(prod.id.clone());
+        storage.save_connection(&req2).expect("save b");
+        let groups = storage.list_groups().expect("list");
+        assert_eq!(groups[0].member_count, 2);
+        assert_eq!(groups[1].member_count, 0);
+    }
+
+    #[test]
+    fn group_assign_moves_connections_and_validates_ids() {
+        let (storage, _dir) = store("assign");
+        let _g = storage
+            .save_group(&SaveGroupRequest {
+                id: Some("g1".into()),
+                name: "G1".into(),
+            })
+            .expect("create");
+        let c = storage
+            .save_connection(&save_req(None, "c", &mssql_sql_cfg(), None))
+            .expect("save");
+        assert_eq!(c.group_id, None, "new connections start ungrouped");
+
+        storage.assign_connection(&c.id, Some("g1")).expect("assign");
+        let list = storage.list_connections().expect("list");
+        assert_eq!(list[0].group_id.as_deref(), Some("g1"));
+
+        // Ungroup back.
+        storage.assign_connection(&c.id, None).expect("ungroup");
+        assert_eq!(storage.list_connections().expect("list")[0].group_id, None);
+
+        // Unknown group / connection error cleanly.
+        assert!(storage.assign_connection(&c.id, Some("ghost")).is_err());
+        assert!(storage.assign_connection("ghost", Some("g1")).is_err());
+
+        // Saving a connection with an unknown group errors; with a known one
+        // it sticks (and save-without-group clears membership).
+        let mut req = save_req(Some(&c.id), "c", &mssql_sql_cfg(), None);
+        req.group_id = Some("ghost".into());
+        assert!(storage.save_connection(&req).is_err());
+        req.group_id = Some("g1".into());
+        let saved = storage.save_connection(&req).expect("save with group");
+        assert_eq!(saved.group_id.as_deref(), Some("g1"));
+        let mut req = save_req(Some(&c.id), "c", &mssql_sql_cfg(), None);
+        req.group_id = None;
+        let saved = storage.save_connection(&req).expect("save ungrouped");
+        assert_eq!(saved.group_id, None, "saving without a group ungroups");
+    }
+
+    #[test]
+    fn group_delete_ungroups_members_and_drops_credentials() {
+        let (storage, _dir) = store("group-delete");
+        let _g = storage
+            .save_group(&SaveGroupRequest {
+                id: Some("g1".into()),
+                name: "G1".into(),
+            })
+            .expect("create");
+        let c = storage
+            .save_connection(&save_req(None, "c", &mssql_sql_cfg(), None))
+            .expect("save");
+        storage.assign_connection(&c.id, Some("g1")).expect("assign");
+        storage
+            .group_credentials_set("g1", "sa", "pw")
+            .expect("creds");
+        assert_eq!(
+            storage.group_credentials("g1").expect("creds").map(|c| c.user),
+            Some("sa".into()),
+        );
+
+        storage.delete_group("g1").expect("delete");
+        assert!(storage.list_groups().expect("list").is_empty());
+        let list = storage.list_connections().expect("list");
+        assert_eq!(list.len(), 1, "members survive");
+        assert_eq!(list[0].group_id, None, "members are ungrouped, not deleted");
+        assert_eq!(storage.group_credentials("g1").expect("creds"), None);
+        // Idempotent for unknown ids.
+        storage.delete_group("ghost").expect("idempotent");
+    }
+
+    #[test]
+    fn group_credentials_roundtrip_and_connections_in_group_order() {
+        let (storage, _dir) = store("group-creds");
+        let _g = storage
+            .save_group(&SaveGroupRequest {
+                id: Some("g1".into()),
+                name: "G1".into(),
+            })
+            .expect("create");
+        assert_eq!(storage.group_credentials("g1").expect("creds"), None);
+
+        storage
+            .group_credentials_set("g1", "batch_user", "batch_pw")
+            .expect("set");
+        let creds = storage.group_credentials("g1").expect("get").expect("some");
+        assert_eq!(creds.user, "batch_user");
+        assert_eq!(creds.password, "batch_pw");
+        assert!(
+            storage.list_groups().expect("list")[0].has_credentials,
+            "has_credentials reflects the stored secret",
+        );
+
+        // Overwrite replaces.
+        storage
+            .group_credentials_set("g1", "u2", "p2")
+            .expect("overwrite");
+        assert_eq!(
+            storage.group_credentials("g1").expect("creds").expect("some").user,
+            "u2",
+        );
+
+        // Unknown group errors on set.
+        assert!(storage
+            .group_credentials_set("ghost", "u", "p")
+            .is_err());
+
+        // Members come back in the same order as list_connections.
+        for name in ["zeta", "alpha"] {
+            let mut req = save_req(None, name, &mssql_sql_cfg(), None);
+            req.group_id = Some("g1".into());
+            storage.save_connection(&req).expect("save");
+        }
+        let members = storage.connections_in_group("g1").expect("members");
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].name, "alpha", "name order within the group");
+        assert!(storage.connections_in_group("ghost").expect("empty").is_empty());
     }
 
     #[test]

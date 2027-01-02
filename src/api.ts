@@ -63,6 +63,8 @@ export interface ConnectionSummary {
   has_password: boolean;
   created_at: number;
   updated_at: number;
+  /** Registered-server group membership (R3.1 #21); null = ungrouped. */
+  group_id: string | null;
   config: ConnectionConfig;
 }
 
@@ -75,6 +77,44 @@ export interface SaveConnectionRequest {
   password: string | null;
   color: string | null;
   note: string | null;
+  /** Registered-server group membership (R3.1 #21); omitted/null = ungrouped
+   *  (the backend defaults it, so callers may leave it out). */
+  group_id?: string | null;
+}
+
+// --- R3.1 (#21): registered server groups -----------------------------------
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  sort_order: number;
+  member_count: number;
+  has_credentials: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SaveGroupRequest {
+  /** null = create. */
+  id: string | null;
+  name: string;
+}
+
+/** The group's shared credential set (applied to SQL-auth members on
+ *  batch connect). */
+export interface GroupCredentials {
+  user: string;
+  password: string;
+}
+
+/** One member's outcome inside a batch connect. */
+export interface GroupConnectOutcome {
+  connection_id: string;
+  name: string;
+  ok: boolean;
+  server_version: string | null;
+  latency_ms: number | null;
+  error: string | null;
 }
 
 export interface ConnectTest {
@@ -166,6 +206,46 @@ export async function connectionsConnect(id: string): Promise<ConnectTest> {
 /** Test a (possibly unsaved) form config without persisting it. */
 export async function connectionsTestConfig(request: SaveConnectionRequest): Promise<ConnectTest> {
   return invoke<ConnectTest>("connections_test_config", { request });
+}
+
+// --- R3.1 (#21): registered server groups -----------------------------------
+
+export async function groupsList(): Promise<GroupSummary[]> {
+  return invoke<GroupSummary[]>("groups_list");
+}
+
+export async function groupsSave(request: SaveGroupRequest): Promise<GroupSummary> {
+  return invoke<GroupSummary>("groups_save", { request });
+}
+
+export async function groupsDelete(id: string): Promise<void> {
+  await invoke<void>("groups_delete", { id });
+}
+
+/** Move a connection into a group (id) or out of it (null). */
+export async function groupsAssign(connectionId: string, groupId: string | null): Promise<void> {
+  await invoke<void>("groups_assign", { connectionId, groupId });
+}
+
+export async function groupCredentialsGet(groupId: string): Promise<GroupCredentials | null> {
+  return invoke<GroupCredentials | null>("group_credentials_get", { groupId });
+}
+
+export async function groupCredentialsSet(
+  groupId: string,
+  user: string,
+  password: string,
+): Promise<void> {
+  await invoke<void>("group_credentials_set", { groupId, user, password });
+}
+
+export async function groupCredentialsDelete(groupId: string): Promise<void> {
+  await invoke<void>("group_credentials_delete", { groupId });
+}
+
+/** Batch connect: test every member of the group sequentially. */
+export async function groupsConnect(groupId: string): Promise<GroupConnectOutcome[]> {
+  return invoke<GroupConnectOutcome[]>("groups_connect", { groupId });
 }
 
 export async function enginesList(): Promise<EngineInfo[]> {

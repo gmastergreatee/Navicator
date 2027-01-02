@@ -114,6 +114,7 @@ function makeConnection(id: string, name: string): ConnectionSummary {
     color: "#e06c75",
     note: "dev box",
     has_password: true,
+    group_id: null,
     created_at: 1_700_000_000,
     updated_at: 1_700_000_000,
     config: {

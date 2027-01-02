@@ -188,10 +188,11 @@ describe("App.css: keyframes and shorthands", () => {
     // Eight chrome transitions (menu items, icon buttons, ...) plus the
     // titlebar brand hover transition, plus the two M2 tree transitions (row
     // hover background, caret rotation), plus the M4 review-row hover/dim
-    // transition. Every entry must name a var duration so motion levels can
-    // scale or kill them globally. (GUI fix #192 removed the edge strip and
-    // the sidebar-rail removal dropped the rail width transition.)
-    expect(declarations).toHaveLength(11);
+    // transition, plus the R3.1 group-header hover transition. Every entry
+    // must name a var duration so motion levels can scale or kill them
+    // globally. (GUI fix #192 removed the edge strip and the sidebar-rail
+    // removal dropped the rail width transition.)
+    expect(declarations).toHaveLength(12);
     for (const declaration of declarations) {
       for (const entry of declaration.split(",")) {
         const parts = entry.trim().split(/\s+/);

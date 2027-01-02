@@ -14,8 +14,9 @@ pub mod db;
 pub mod secrets;
 
 pub use db::{
-    ConnectionSummary, EditorCursor, EditorSelection, EditorTab, HistoryEntry, HistoryRecord,
-    SaveConnectionRequest, SaveEditorTabRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry,
+    ConnectionSummary, EditorCursor, EditorSelection, EditorTab, GroupConnectOutcome,
+    GroupCredentials, GroupSummary, HistoryEntry, HistoryRecord, SaveConnectionRequest,
+    SaveEditorTabRequest, SaveGroupRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry,
     Snippet, Storage, UiMode,
 };
 pub use secrets::{

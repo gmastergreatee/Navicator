@@ -27,13 +27,15 @@ vi.mock("../theme/engine", () => ({
   currentVariant: (pref: string) => (pref === "light" ? "light" : "dark"),
 }));
 
-import type { ConnectionSummary, MssqlConfig, TreeNode } from "../api";
+import type { ConnectionSummary, GroupSummary, MssqlConfig, TreeNode } from "../api";
 import { DEFAULT_SETTINGS } from "./settings";
 import { BUILTIN_MODES } from "../theme/modes";
 import type { AppState, TreeState } from "./store";
 import {
   WINDOW_SCOPE,
   applyTheme,
+  assignConnection,
+  batchConnectGroup,
   bootstrapConnection,
   closeAbout,
   closeManager,
@@ -43,6 +45,7 @@ import {
   closeWelcome,
   requestCloseWelcome,
   deleteConnection,
+  deleteGroup,
   emptyTreeState,
   loadAll,
   loadNodeDdl,
@@ -58,6 +61,7 @@ import {
   requestClosePalette,
   requestCloseSettings,
   saveConnection,
+  saveGroup,
   saveScheme,
   selectConnection,
   selectNode,
@@ -111,6 +115,7 @@ function summary(id: string, name: string): ConnectionSummary {
     color: null,
     note: null,
     has_password: false,
+    group_id: null,
     created_at: 0,
     updated_at: 0,
     config: mssqlConfig(),
@@ -125,6 +130,7 @@ function resetStore(): void {
     connections: [],
     engines: [],
     customs: [],
+    groups: [],
     settings: structuredClone(DEFAULT_SETTINGS),
     prefersDark: true,
     managerOpen: false,
@@ -319,6 +325,8 @@ describe("loadAll", () => {
           ];
         case "modes_list":
           return [];
+        case "groups_list":
+          return [];
         case "settings_get":
           return null;
         default:
@@ -346,6 +354,8 @@ describe("loadAll", () => {
         case "engines_list":
           return [];
         case "modes_list":
+          return [];
+        case "groups_list":
           return [];
         case "settings_get":
           return { welcomeEnabled: false };
@@ -498,6 +508,116 @@ describe("saveConnection", () => {
     expect(threw).toBe(true);
     expect(store.getState().testResults["c9"]).toBe("bad config");
     expect(store.getState().busy).toBe(false);
+  });
+});
+
+// R3.1 (#21): registered server groups — save/delete/assign/batch-connect.
+describe("R3.1 server groups (#21)", () => {
+  beforeEach(resetStore);
+
+  function group(id: string, name: string): GroupSummary {
+    return { id, name, sort_order: 0, member_count: 0, has_credentials: false, created_at: 0, updated_at: 0 };
+  }
+
+  function grouped(id: string, name: string, groupId: string | null): ConnectionSummary {
+    return { ...summary(id, name), group_id: groupId };
+  }
+
+  it("saveGroup persists and refreshes the group list", async () => {
+    invokeMock.mockImplementation(async (cmd: string, args?: { request?: { id?: string | null; name?: string } }) => {
+      if (cmd === "groups_save") {
+        expect(args?.request).toEqual({ id: null, name: "Prod" });
+        return group("g1", "Prod");
+      }
+      if (cmd === "groups_list") return [group("g1", "Prod")];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    const saved = await saveGroup({ id: null, name: "Prod" });
+
+    expect(saved.id).toBe("g1");
+    expect(store.getState().groups.map((g) => g.id)).toEqual(["g1"]);
+  });
+
+  it("deleteGroup reloads both lists so members land ungrouped", async () => {
+    store.set({ connections: [grouped("c1", "A", "g1")], groups: [group("g1", "Prod")] });
+    invokeMock.mockImplementation(async (cmd: string, args?: { id?: string }) => {
+      if (cmd === "groups_delete") {
+        expect(args).toEqual({ id: "g1" });
+        return undefined;
+      }
+      if (cmd === "connections_list") return [grouped("c1", "A", null)];
+      if (cmd === "groups_list") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await deleteGroup("g1");
+
+    const s = store.getState();
+    expect(s.groups).toEqual([]);
+    expect(s.connections[0].group_id).toBeNull();
+  });
+
+  it("assignConnection is a no-op when the member already sits in the target group", async () => {
+    store.set({ connections: [grouped("c1", "A", "g1")], groups: [group("g1", "Prod")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await assignConnection("c1", "g1");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("assignConnection moves optimistically, then reloads connections and groups", async () => {
+    store.set({ connections: [grouped("c1", "A", null)], groups: [group("g1", "Prod")] });
+    invokeMock.mockImplementation(
+      async (cmd: string, args?: { connectionId?: string; groupId?: string | null }) => {
+        if (cmd === "groups_assign") {
+          expect(args).toEqual({ connectionId: "c1", groupId: "g1" });
+          return undefined;
+        }
+        if (cmd === "connections_list") return [grouped("c1", "A", "g1")];
+        if (cmd === "groups_list") return [group("g1", "Prod")];
+        throw new Error(`unexpected command: ${cmd}`);
+      },
+    );
+
+    await assignConnection("c1", "g1");
+
+    expect(store.getState().connections[0].group_id).toBe("g1");
+  });
+
+  it("assignConnection reverts the optimistic move on failure", async () => {
+    store.set({ connections: [grouped("c1", "A", null)], groups: [group("g1", "Prod")] });
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "groups_assign") throw new Error("boom");
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await expect(assignConnection("c1", "g1")).rejects.toThrow("boom");
+    expect(store.getState().connections[0].group_id).toBeNull();
+  });
+
+  it("batchConnectGroup folds outcomes into testResults (ok → ConnectTest, failure → error text)", async () => {
+    store.set({ connections: [grouped("c1", "A", "g1"), grouped("c2", "B", "g1")] });
+    invokeMock.mockImplementation(async (cmd: string, args?: { groupId?: string }) => {
+      if (cmd === "groups_connect") {
+        expect(args).toEqual({ groupId: "g1" });
+        return [
+          { connection_id: "c1", name: "A", ok: true, server_version: "16.0", latency_ms: 3, error: null },
+          { connection_id: "c2", name: "B", ok: false, server_version: null, latency_ms: null, error: "login failed for B" },
+        ];
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await batchConnectGroup("g1");
+
+    const s = store.getState();
+    expect(s.testResults["c1"]).toEqual({ server_version: "16.0", latency_ms: 3 });
+    expect(s.testResults["c2"]).toBe("login failed for B");
+    expect(s.busy).toBe(false);
   });
 });
 

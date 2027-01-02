@@ -12,6 +12,7 @@ import type {
   ConnectTest,
   EngineInfo,
   SaveConnectionRequest,
+  SaveGroupRequest,
   SaveModeRequest,
   TreeNode,
 } from "../api";
@@ -38,6 +39,8 @@ export interface AppState {
   engines: EngineInfo[];
   /** Custom modes from the backend. */
   customs: api.UiMode[];
+  /** Registered server groups (R3.1 #21). */
+  groups: api.GroupSummary[];
   settings: UiSettings;
   /** I-8: hover-previewed base theme id (null = none). Previewed tokens are
    *  applied to the DOM but never persisted; click commits via setThemeBase. */
@@ -115,6 +118,7 @@ const initialState: AppState = {
   connections: [],
   engines: [],
   customs: [],
+  groups: [],
   settings: structuredClone(DEFAULT_SETTINGS),
   themePreview: null,
   prefersDark: true,
@@ -217,10 +221,11 @@ function errText(e: unknown): string {
 
 export async function loadAll(): Promise<void> {
   try {
-    const [connections, engines, customs, settingsJson] = await Promise.all([
+    const [connections, engines, customs, groups, settingsJson] = await Promise.all([
       api.connectionsList(),
       api.enginesList(),
       api.modesList(),
+      api.groupsList(),
       api.settingsGet(SETTINGS_KEY),
     ]);
     const settings = mergeSettings(settingsJson);
@@ -230,6 +235,7 @@ export async function loadAll(): Promise<void> {
       connections,
       engines,
       customs,
+      groups,
       settings,
       // Startup-only dialog: open once per launch when the user hasn't
       // opted out (Settings panel / the dialog's own checkbox).
@@ -346,6 +352,67 @@ export async function testConnection(id: string): Promise<ConnectTest> {
   } catch (e) {
     const text = errText(e);
     store.set({ testResults: { ...store.getState().testResults, [id]: text }, busy: false });
+    throw e;
+  }
+}
+
+// --- R3.1 (#21): registered server groups ------------------------------------
+
+export async function saveGroup(req: SaveGroupRequest): Promise<api.GroupSummary> {
+  const group = await api.groupsSave(req);
+  const groups = await api.groupsList();
+  store.set({ groups });
+  return group;
+}
+
+/** Delete a group; its members become ungrouped (never deleted). Reloads
+ *  both lists so member counts and `group_id` stay consistent. */
+export async function deleteGroup(id: string): Promise<void> {
+  await api.groupsDelete(id);
+  const [connections, groups] = await Promise.all([api.connectionsList(), api.groupsList()]);
+  store.set({ connections, groups });
+}
+
+/** Move a connection into (id) or out of (null) a group. Optimistic: the
+ *  sidebar moves it immediately and reverts on failure. */
+export async function assignConnection(
+  connectionId: string,
+  groupId: string | null,
+): Promise<void> {
+  const s = store.getState();
+  // No-op when the connection already sits in the target group (a header
+  // drop on its own group, or a redundant context-menu pick).
+  const current = s.connections.find((c) => c.id === connectionId)?.group_id ?? null;
+  if (current === groupId) return;
+  const optimistic = s.connections.map((c) => (c.id === connectionId ? { ...c, group_id: groupId } : c));
+  store.set({ connections: optimistic });
+  try {
+    await api.groupsAssign(connectionId, groupId);
+    const [connections, groups] = await Promise.all([api.connectionsList(), api.groupsList()]);
+    store.set({ connections, groups });
+  } catch (e) {
+    store.set({ connections: s.connections });
+    throw e;
+  }
+}
+
+/** Batch connect (SSMS group Connect): test every member sequentially.
+ *  Outcomes fold into `testResults` keyed by connection id (ok = ConnectTest,
+ *  failure = error text) so the existing test-feedback UI shows them. One
+ *  member's failure never aborts the batch (the backend guarantees that). */
+export async function batchConnectGroup(groupId: string): Promise<void> {
+  store.set({ busy: true });
+  try {
+    const outcomes = await api.groupsConnect(groupId);
+    const testResults: Record<string, ConnectTest | string> = { ...store.getState().testResults };
+    for (const o of outcomes) {
+      testResults[o.connection_id] = o.ok
+        ? { server_version: o.server_version ?? "", latency_ms: o.latency_ms ?? 0 }
+        : (o.error ?? "connect failed");
+    }
+    store.set({ testResults, busy: false });
+  } catch (e) {
+    store.set({ busy: false });
     throw e;
   }
 }

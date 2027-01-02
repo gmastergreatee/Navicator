@@ -16,7 +16,7 @@ import ConnectionManager from "./ConnectionManager";
 import { store, type AppState } from "../state/store";
 import { DEFAULT_SETTINGS } from "../state/settings";
 import { en as t } from "../i18n/en";
-import type { Capabilities, ConnectionSummary, EngineInfo, MssqlConfig } from "../api";
+import type { Capabilities, ConnectionSummary, EngineInfo, GroupSummary, MssqlConfig } from "../api";
 import { CONFIG_SCHEMA_VERSION } from "../api";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -104,6 +104,7 @@ const CONN = {
   color: null,
   note: null,
   has_password: false,
+  group_id: null,
   created_at: 0,
   updated_at: 0,
   config: EDIT_CONFIG,
@@ -539,5 +540,73 @@ describe("focus trap + restore (audit #82/#83)", () => {
     view.unmount();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+// R3.1 (#21): the group select in the connection form.
+describe("server group select (R3.1 #21)", () => {
+  function group(id: string, name: string): GroupSummary {
+    return { id, name, sort_order: 0, member_count: 0, has_credentials: false, created_at: 0, updated_at: 0 };
+  }
+
+  /** The group <select> — found by its label so engine/field reordering can't break it. */
+  function groupSelect(view: View): HTMLSelectElement {
+    const label = [...view.container.querySelectorAll("label.nv-field")].find(
+      (l) => l.querySelector("span")?.textContent === t.connections.group,
+    );
+    return label!.querySelector("select")!;
+  }
+
+  function savedRequest(): { group_id?: string | null } {
+    const call = invokeMock.mock.calls.find((c) => c[0] === "connections_save");
+    return (call?.[1] as { request?: { group_id?: string | null } })?.request ?? {};
+  }
+
+  it("offers the registered groups and defaults to ungrouped", () => {
+    setup({ groups: [group("g1", "Prod"), group("g2", "Dev")], engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    const select = groupSelect(view);
+    expect(select.value).toBe("");
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      t.connections.groupNone,
+      "Prod",
+      "Dev",
+    ]);
+  });
+
+  it("selecting a group saves its id on the connection", async () => {
+    setup({ groups: [group("g1", "Prod")], engines: [engineInfo("mssql", "SQL Server")] });
+    const { view } = mount();
+    fillRequired(view);
+    fireEvent.change(groupSelect(view), { target: { value: "g1" } });
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    expect(savedRequest().group_id).toBe("g1");
+  });
+
+  it("editing a grouped connection preselects its group", () => {
+    setup({
+      connections: [{ ...CONN, group_id: "g1" }],
+      editingId: "c1",
+      groups: [group("g1", "Prod")],
+      engines: [engineInfo("mssql", "SQL Server")],
+    });
+    const { view } = mount();
+    expect(groupSelect(view).value).toBe("g1");
+  });
+
+  it("a stale group selection displays as ungrouped and saves null", async () => {
+    setup({
+      connections: [{ ...CONN, group_id: "ghost" }],
+      editingId: "c1",
+      groups: [],
+      engines: [engineInfo("mssql", "SQL Server")],
+    });
+    const { view } = mount();
+    expect(groupSelect(view).value).toBe("");
+    fillRequired(view);
+    clickSave(view);
+    await waitFor(() => expect(cmds()).toContain("connections_save"));
+    expect(savedRequest().group_id).toBeNull();
   });
 });

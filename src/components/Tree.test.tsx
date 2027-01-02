@@ -99,6 +99,7 @@ function makeConnection(id: string, name: string): ConnectionSummary {
     color: null,
     note: null,
     has_password: false,
+    group_id: null,
     created_at: 0,
     updated_at: 0,
     config: {

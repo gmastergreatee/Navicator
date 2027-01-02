@@ -34,6 +34,7 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     connections: [],
     engines: [],
     customs: [],
+    groups: [],
     settings: structuredClone(DEFAULT_SETTINGS),
     themePreview: null,
     prefersDark: true,

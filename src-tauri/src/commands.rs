@@ -42,9 +42,9 @@ use crate::slow_queries::{
 };
 use crate::editor::runner::BatchStatus;
 use crate::storage::{
-    ConnectionSummary, EditorTab, HistoryEntry, HistoryRecord, SaveConnectionRequest,
-    SaveEditorTabRequest, SaveModeRequest, SaveSnippetRequest, SettingEntry, Snippet, Storage,
-    StorageError, UiMode,
+    ConnectionSummary, EditorTab, GroupConnectOutcome, GroupCredentials, GroupSummary, HistoryEntry,
+    HistoryRecord, SaveConnectionRequest, SaveEditorTabRequest, SaveGroupRequest, SaveModeRequest,
+    SaveSnippetRequest, SettingEntry, Snippet, Storage, StorageError, UiMode,
 };
 
 fn err(e: StorageError) -> String {
@@ -80,6 +80,123 @@ pub fn connections_reorder(
     ids: Vec<String>,
 ) -> Result<Vec<ConnectionSummary>, String> {
     storage.reorder_connections(&ids).map_err(err)
+}
+
+// ---------------------------------------------------------------------------
+// Registered server groups (R3.1 #21, SSMS "Registered Servers")
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn groups_list(storage: State<'_, Storage>) -> Result<Vec<GroupSummary>, String> {
+    storage.list_groups().map_err(err)
+}
+
+#[tauri::command]
+pub fn groups_save(
+    storage: State<'_, Storage>,
+    request: SaveGroupRequest,
+) -> Result<GroupSummary, String> {
+    storage.save_group(&request).map_err(err)
+}
+
+#[tauri::command]
+pub fn groups_delete(storage: State<'_, Storage>, id: String) -> Result<(), String> {
+    storage.delete_group(&id).map_err(err)
+}
+
+/// Move a connection into a group (`Some`) or out of it (`None`).
+#[tauri::command]
+pub fn groups_assign(
+    storage: State<'_, Storage>,
+    connection_id: String,
+    group_id: Option<String>,
+) -> Result<(), String> {
+    storage
+        .assign_connection(&connection_id, group_id.as_deref())
+        .map_err(err)
+}
+
+/// The group's shared credential set (password included — same posture as
+/// the connection summaries, which re-inject stored passwords).
+#[tauri::command]
+pub fn group_credentials_get(
+    storage: State<'_, Storage>,
+    group_id: String,
+) -> Result<Option<GroupCredentials>, String> {
+    storage.group_credentials(&group_id).map_err(err)
+}
+
+/// Store the group's shared credential set (overwrites any existing).
+#[tauri::command]
+pub fn group_credentials_set(
+    storage: State<'_, Storage>,
+    group_id: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    storage
+        .group_credentials_set(&group_id, &user, &password)
+        .map_err(err)
+}
+
+/// Drop the group's shared credential set.
+#[tauri::command]
+pub fn group_credentials_delete(
+    storage: State<'_, Storage>,
+    group_id: String,
+) -> Result<(), String> {
+    storage.group_credentials_delete(&group_id).map_err(err)
+}
+
+/// Batch connect (SSMS group "Connect"): test every member of the group
+/// sequentially. Members keep their own auth unless the group carries a
+/// credential set, which overrides SQL-auth members' user/password (SSMS
+/// group credentials). One member's failure never aborts the batch.
+#[tauri::command]
+pub async fn groups_connect(
+    storage: State<'_, Storage>,
+    registry: State<'_, DriverRegistry>,
+    group_id: String,
+) -> Result<Vec<GroupConnectOutcome>, String> {
+    let groups = storage.list_groups().map_err(err)?;
+    if !groups.iter().any(|g| g.id == group_id) {
+        return Err(format!("unknown group '{group_id}'"));
+    }
+    let members = storage.connections_in_group(&group_id).map_err(err)?;
+    let creds = storage.group_credentials(&group_id).map_err(err)?;
+
+    let mut outcomes = Vec::with_capacity(members.len());
+    for member in &members {
+        let mut config = member.config.clone();
+        if let Some(c) = &creds {
+            let ConnectionConfig::Mssql { auth, .. } = &mut config;
+            if matches!(auth, MssqlAuth::SqlServer { .. }) {
+                *auth = MssqlAuth::SqlServer {
+                    user: c.user.clone(),
+                    password: c.password.clone(),
+                };
+            }
+        }
+        match connect_test(&config, &registry).await {
+            Ok(t) => outcomes.push(GroupConnectOutcome {
+                connection_id: member.id.clone(),
+                name: member.name.clone(),
+                ok: true,
+                server_version: Some(t.server_version),
+                latency_ms: Some(t.latency_ms),
+                error: None,
+            }),
+            Err(e) => outcomes.push(GroupConnectOutcome {
+                connection_id: member.id.clone(),
+                name: member.name.clone(),
+                ok: false,
+                server_version: None,
+                latency_ms: None,
+                error: Some(e),
+            }),
+        }
+    }
+    Ok(outcomes)
 }
 
 /// Result of the connection-manager "Test" button: connect, run
@@ -2489,6 +2606,7 @@ mod tests {
                 password: None,
                 color: None,
                 note: None,
+                group_id: None,
             })
             .expect("save conn");
 
