@@ -148,4 +148,21 @@ describe("TuningPanel component", () => {
     expect(screen.getByText("Attendance")).toBeTruthy();
     expect(tuningList).toHaveBeenCalledTimes(1);
   });
+
+  it("renders distinct rows when key columns match but INCLUDE lists differ", async () => {
+    // Audit: the DMV can emit two groups with identical key columns but
+    // different INCLUDE lists; the row key must not collide (React warns and
+    // reconciliation misbehaves on updates).
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    tuningList.mockResolvedValue([
+      sug({ included: ["Remark"] }),
+      sug({ included: ["Coords"], impact: 80 }),
+    ]);
+    render(<TuningPanel connId="c1" defaultDatabase="TestDb" />);
+    await waitFor(() => expect(screen.getByText("Remark")).toBeTruthy());
+    expect(screen.getByText("Coords")).toBeTruthy();
+    expect(document.querySelectorAll(".nv-st-table tbody tr").length).toBe(2);
+    expect(spy.mock.calls.some((c) => String(c[0]).includes("same key"))).toBe(false);
+    spy.mockRestore();
+  });
 });

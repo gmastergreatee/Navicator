@@ -183,7 +183,7 @@ export default function TuningPanel({ connId, defaultDatabase }: TuningPanelProp
           <tbody>
             {rows.map((r, i) => (
               <tr
-                key={`${r.table}:${r.equality.join(",")}:${r.inequality.join(",")}`}
+                key={`${r.table}:${r.equality.join(",")}:${r.inequality.join(",")}:${r.included.join(",")}`}
                 className={selected === i ? "nv-st-selected" : undefined}
                 onClick={() => setSelected(i)}
               >
