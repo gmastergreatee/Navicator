@@ -854,7 +854,7 @@ export const en = {
     impact: "Impact %",
     seeks: "Seeks",
     scans: "Scans",
-    statement: "Statement",
+    statement: "Object",
     apply: "Apply",
     ddl: "CREATE INDEX preview",
     actionFailed: "Tuning action failed",

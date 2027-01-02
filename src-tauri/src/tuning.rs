@@ -6,7 +6,8 @@
 //! SQL Server 2025 facts verified live against TestDb (issue #17):
 //! - `sys.dm_db_missing_index_details` columns: index_handle / database_id /
 //!   object_id / equality_columns / inequality_columns / included_columns /
-//!   statement. The column lists are bracketed, comma-separated strings
+//!   statement (a qualified OBJECT NAME like `[TestDb].[dbo].[Attendance]`, not
+//!   SQL text). The column lists are bracketed, comma-separated strings
 //!   (`[AcadSessId]`, `[AcadSessId], [PunchingDate]`) or NULL.
 //! - `sys.dm_db_missing_index_groups` columns: index_group_handle / index_handle.
 //! - `sys.dm_db_missing_index_group_stats` columns: group_handle /
@@ -43,7 +44,8 @@ pub struct TuningSuggestion {
     pub impact: f64,
     pub user_seeks: i64,
     pub user_scans: i64,
-    /// The statement text that produced the suggestion (truncated by the UI).
+    /// The qualified object name from `mid.statement` (e.g. `[TestDb].[dbo].[Attendance]`) —
+    /// NOT SQL text; the DMV column holds the table the suggestion belongs to.
     pub statement: String,
 }
 
